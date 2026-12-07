@@ -1,0 +1,61 @@
+# Measured Game Facts
+
+Every behavior Puppet King relies on is grounded either in a verified game file `[V]` or in an in-game measurement `[T]`. Unverified assumptions are marked `[?]` and listed explicitly below.
+
+**Tested environment:** Crusader Kings III **1.21.1.1**, Windows 11 (December 2026).
+
+## Launch, Console, Time, and Saves `[T]`
+
+- **`-loadsave=<name>`** (without `.ck3`) loads the specified save directly without navigating the main menu.
+- **`-disable_ai`** disables AI at startup: running the toggle command `AI.Enabled` replies `Enabled` on the first call when `-disable_ai` was passed, and `Disabled` without it.
+- **`--run_console_action="<cmd>"`** runs on the main menu before any save is loaded and then exits the game, so it cannot be used for in-game test runs.
+- **`logs/debug.log`** is recreated at launch. The line `Setting idler 'In Game'` signals that the save is loaded and the game UI is active.
+- **Background keystrokes**: `WM_KEYDOWN` / `WM_KEYUP` and `WM_CHAR` messages posted to the CK3 window are processed even when another window is in the foreground.
+- **Console key side effect**: toggling the console open also types the key's character into the console input field. Puppet King clears the input line with Backspace before typing each command.
+- **`console_history.txt`** is flushed immediately after each new command, whereas `debug.log` is buffered in batches (output from a command typed while paused may flush later).
+- **Repeated commands**: if a command is identical to the last entry in `console_history.txt`, the game does not rewrite `console_history.txt`.
+- **`tick_day <n>`** advances `n` days while keeping the game paused (~30 days/second); the next console command waits for the advance to complete. Measured intervals: `tick_day 30` moved `1066.9.15` to `1066.10.15`, and `tick_day 78` moved `1066.10.15` to `1067.1.1` (`meta_date=1067.1.1`).
+- **`save <name>`** writes `save games/<name>.ck3` without touching `autosave*.ck3`.
+- **Clean window close**: sending `WM_CLOSE` opens an in-game "Quit Game" confirmation dialog that posted messages do not click. Puppet King therefore terminates the process after the last save is written and moved, then restores player files with the guardian.
+- **Foreground restoration (`background=True`)**: restoring the user's previous foreground window once loading finishes keeps focus on the user's window (measured across 5 consecutive launches).
+
+## Keyboard Shortcuts `[T]`
+
+- **Function keys & Escape**: `F1`, `F2`, `F9`, and `ESCAPE` work in the background via `WM_KEYDOWN` / `WM_KEYUP`.
+- **Alt combinations**: `alt+t` and `alt+r` work via `WM_SYSKEYDOWN` (bit 29 set) on Alt then the key, `WM_SYSKEYUP` on the key, and `WM_KEYUP` on Alt.
+- **Ctrl combinations**: `ctrl+G` works via `WM_KEYDOWN` / `WM_KEYUP`.
+- **Shift combinations**: `Shift` is ignored by the game when posted to a background window, so combinations containing `shift` are rejected.
+- **Letter keys**: posting the letter's virtual key code works on AZERTY (`X`, `Z`, `q`).
+- **Extended keys**: `PAGE_UP` and `PAGE_DOWN` require bit 24 set in `lParam`.
+
+## Screen Capture, OCR, and Mouse Loans `[T]`
+
+- **Window capture borders**: Windows Graphics Capture of a 1920x1080 windowed CK3 frame returns a 1922x1112 image (1 px left/right/bottom border, 31 px title bar); the client area begins at `(1, 31)`. All zones in the public API use client coordinates.
+- **Out-of-process OCR worker**: reusing a single `asyncio` event loop avoids the abrupt exit observed when creating a new `asyncio.run()` loop per call. Even with one loop, `winocr` experienced native access violations in-game (2 out of 3 runs). OCR therefore runs in an isolated subprocess (`ocr_service.py`), restarted once on crash and logged to `pilot_log.txt`.
+- **Cursor position**: CK3 reads clicks and hovers from the real OS cursor position even when running in the background; posted mouse messages only wake the UI.
+- **Physical mouse freeze**: a `WH_MOUSE_LL` hook returning `1` for events without `LLMHF_INJECTED` freezes physical mouse input (3,285 physical events blocked in 10 s), while `SetCursorPos` and posted clicks still reach the game.
+- **Idle tracking**: `GetLastInputInfo` counts simulated gestures from the pilot, so `"shared"` mode tracks real user inactivity using the timestamp of the last physical event seen by the low-level hook.
+
+## Game Configuration Files `[V]`
+
+- **`game/gui/shortcuts.shortcuts`**: defines named shortcuts as `name = "combo"` lines with `#` comments.
+- **`pdx_settings.txt`**: stores the game language inside the `"System"` block as:
+
+```text
+"System"={
+	"language"={
+		version=0
+		value="l_french"
+	}
+}
+```
+
+## Not Yet Measured `[?]`
+
+The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:
+
+- `[?]` **Repeated console command logging**: whether repeating the exact same command twice in a row reliably writes a second `Running console command: <cmd>` line to `debug.log` (duplicate detection currently relies on this).
+- `[?]` **OCR worker after a mouse loan**: whether the out-of-process OCR worker stays healthy immediately following a low-level mouse loan.
+- `[?]` **QWERTY letter shortcuts**: virtual key codes for letter shortcuts were measured on AZERTY; QWERTY follows the same Win32 rule but has not yet been measured in-game.
+- `[?]` **Mod loading via `dlc_load.json`**: writing `enabled_mods` into `dlc_load.json` before launch is covered by offline tests but has not yet been verified with a live mod in-game.
+- `[?]` **Calendar leap years**: `dates.py` uses 365-day years (February = 28 days); `Game.save()` always checks the actual `meta_date` written by CK3 to catch any mismatch.

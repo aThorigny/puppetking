@@ -1,0 +1,31 @@
+name: Game update compatibility
+description: Report a Crusader Kings III patch that changed behavior or broke Puppet King
+labels: ["game-update"]
+body:
+  - type: input
+    id: game_version
+    attributes:
+      label: New Crusader Kings III version
+      placeholder: "e.g. 1.22.0"
+    validations:
+      required: true
+  - type: textarea
+    id: changed_behavior
+    attributes:
+      label: What changed?
+      description: Describe which feature broke (launch flags, debug.log markers, console keys, shortcuts, save format, UI capture, etc.).
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `python -m puppetking doctor`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Observed log lines or measurements
+      description: Paste relevant lines from `debug.log` or `pilot_log.txt` (do not attach copyrighted game files or screenshots).
+      render: text

@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "puppetking"
 version = "0.1.0"
 description = "Unofficial scripting and test automation for Crusader Kings III"
+readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [
