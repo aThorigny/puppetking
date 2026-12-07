@@ -17,6 +17,7 @@ Example::
 from __future__ import annotations
 
 import ctypes
+import difflib
 import json
 import os
 import re
@@ -24,6 +25,7 @@ import shutil
 import subprocess
 import time
 import winreg
+from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
 from typing import Self
@@ -37,9 +39,29 @@ DEFAULT_STEAM_EXE = Path(
 )
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 
+# Verified against a real CK3 pdx_settings.txt [V]:
+# inside "System"={ ... }:
+#     "language"={
+#         version=0
+#         value="l_french"
+#     }
+OCR_LANGUAGE_MAP: dict[str, str] = {
+    "l_english": "en",
+    "l_french": "fr",
+    "l_german": "de",
+    "l_spanish": "es",
+    "l_russian": "ru",
+    "l_korean": "ko",
+    "l_simp_chinese": "zh-Hans",
+}
+_PDX_LANGUAGE_RE = re.compile(r'"language"\s*=\s*\{[^{}]*?\bvalue\s*=\s*"([^"]+)"')
+
 
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
+
+
+from . import mouse, screen, shortcuts
 
 
 class _GUID(ctypes.Structure):
@@ -133,6 +155,19 @@ def find_user_dir() -> Path:
     return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
 
 
+def detect_ocr_language(user_dir: Path) -> str:
+    """Detect the Windows OCR language tag from ``pdx_settings.txt``, defaulting to ``'en'``."""
+    settings_path = Path(user_dir) / "pdx_settings.txt"
+    try:
+        text = settings_path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return "en"
+    match = _PDX_LANGUAGE_RE.search(text)
+    if not match:
+        return "en"
+    return OCR_LANGUAGE_MAP.get(match.group(1), "en")
+
+
 def _validate_console_scancode(scancode: int) -> int:
     if isinstance(scancode, bool) or not isinstance(scancode, int) or not (1 <= scancode <= 0x7F):
         raise ValueError(
@@ -182,6 +217,9 @@ class Game:
         self._console_scancode = _validate_console_scancode(console_scancode)
         self.hwnd: int | None = None
         self._keys: keys.WindowMessages | None = None
+        self.screen: screen.Screen | None = None
+        self.mouse: mouse.Mouse | None = None
+        self._shortcuts: dict[str, str] | None = None
         self._background: bool = True
         self._previous_window: int = 0
         self._foreground_failure_logged: bool = False
@@ -199,10 +237,16 @@ class Game:
         mods: tuple[str, ...] = (),
         options: tuple[str, ...] = (),
         load_timeout: float = 600,
+        mouse_policy: str = "shared",
         background: bool = True,
         console_scancode: int = keys.SC_CONSOLE,
+        ocr_language: str = "auto",
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait."""
+        if mouse_policy not in mouse.POLICIES:
+            raise ValueError(
+                f"unknown mouse policy: {mouse_policy!r} (expected: {', '.join(mouse.POLICIES)})"
+            )
         _validate_console_scancode(console_scancode)
         if is_game_running():
             raise PilotError(
@@ -235,6 +279,9 @@ class Game:
                 f"insufficient disk space on {probe_dir}: "
                 f"{free_bytes} bytes free, need at least {2 * total_bytes} bytes"
             )
+        resolved_ocr_language = (
+            detect_ocr_language(user_dir) if ocr_language == "auto" else ocr_language
+        )
         guardian.protect(loaded_save=save_file)
         dlc_load = user_dir / "dlc_load.json"
         dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
@@ -299,6 +346,13 @@ class Game:
                 raise PilotError("game window not found")
             game._restore_foreground_if_needed(game.hwnd)
             game._keys = keys.WindowMessages(game.hwnd)
+            game.screen = screen.Screen(
+                game.hwnd,
+                output_dir=output_path / "captures",
+                log=game._log,
+                language=resolved_ocr_language,
+            )
+            game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
         except BaseException:
             game.close()
             raise
@@ -348,6 +402,22 @@ class Game:
     def _ensure_alive(self) -> None:
         if self.process.poll() is not None:
             raise PilotError(f"game process exited (code {self.process.returncode})")
+
+    def shortcut(self, name: str) -> None:
+        """Send a named shortcut from ``game/gui/shortcuts.shortcuts``."""
+        if self._shortcuts is None:
+            self._shortcuts = shortcuts.read_shortcuts(shortcuts.shortcuts_file())
+        if name not in self._shortcuts:
+            close = difflib.get_close_matches(name, self._shortcuts.keys(), n=3)
+            hint = f"; did you mean: {', '.join(close)}" if close else ""
+            raise PilotError(f"unknown shortcut: {name!r}{hint}")
+        self._ensure_alive()
+        if self._keys is None:
+            raise PilotError("game window not initialized")
+        try:
+            self._keys.combo(self._shortcuts[name])
+        except ValueError as exc:
+            raise PilotError(f"shortcut {name!r}: {exc}") from exc
 
     # --- commands ------------------------------------------------------------
     def run(self, command: str, timeout: float = 15, duplicate_timeout: float = 60) -> None:
@@ -494,6 +564,12 @@ class Game:
         """Terminate CK3 and restore all player files through the guardian."""
         if self.report is not None:
             return self.report
+        if self.mouse is not None:
+            with suppress(Exception):
+                self.mouse.close()
+        if self.screen is not None:
+            with suppress(Exception):
+                self.screen.close()
         if self.process.poll() is None:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.

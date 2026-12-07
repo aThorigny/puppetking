@@ -1,0 +1,330 @@
+"""Short, bounded mouse loans for CK3 running in the background (Windows, experimental).
+
+Measured facts (CK3 1.21.1.1, Windows 11):
+- The game reads clicks and hovers at the real OS cursor position even when not
+  in the foreground; posted mouse messages only wake it up.
+- A ``WH_MOUSE_LL`` hook that returns ``1`` for events without ``LLMHF_INJECTED``
+  freezes physical mouse input while ``SetCursorPos`` still works.
+- ``GetLastInputInfo`` also counts simulated input, so user idleness is tracked
+  from the timestamp of the last physical event seen by the hook.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import threading
+import time
+import winsound
+from collections.abc import Iterator
+from contextlib import contextmanager
+from ctypes import wintypes
+
+from .game import PilotError
+
+POLICIES = ("autonomous", "shared", "keyboard_only")
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+WH_MOUSE_LL, WH_KEYBOARD_LL = 14, 13
+LLMHF_INJECTED = 0x01
+VK_PAUSE = 0x13
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT = 0x0200, 0x0201, 0x0202, 0x0012
+MK_LBUTTON = 0x0001
+
+LRESULT = ctypes.c_ssize_t
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = (ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD)
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.CallNextHookEx.argtypes = (wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.CallNextHookEx.restype = LRESULT
+user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+user32.PostThreadMessageW.argtypes = (
+    wintypes.DWORD,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+)
+user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+_DPI_INITIALIZED = False
+
+
+def _ensure_dpi() -> None:
+    global _DPI_INITIALIZED
+    if _DPI_INITIALIZED:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (OSError, AttributeError):
+        pass
+    _DPI_INITIALIZED = True
+
+
+def lparam(x: int, y: int) -> int:
+    return (y & 0xFFFF) << 16 | (x & 0xFFFF)
+
+
+def cursor_position() -> tuple[int, int]:
+    _ensure_dpi()
+    pt = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def set_cursor_position(x: int, y: int) -> None:
+    _ensure_dpi()
+    user32.SetCursorPos(int(x), int(y))
+
+
+def client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
+    _ensure_dpi()
+    pt = wintypes.POINT(int(x), int(y))
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> None:
+    user32.PostMessageW(hwnd, msg, wparam, lp)
+
+
+def beep() -> None:
+    try:
+        winsound.MessageBeep()
+    except RuntimeError:
+        pass
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("pt", wintypes.POINT),
+        ("mouseData", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class MouseHooks:
+    """Low-level mouse and keyboard hooks running in a dedicated message-loop thread."""
+
+    def __init__(self):
+        self.active = False
+        self.blocked = 0
+        self.aborted = False
+        self.ok = False
+        self.last_activity = time.monotonic()
+        self._tid: int | None = None
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        self._ready.wait(5)
+
+    def _loop(self) -> None:
+        self._tid = kernel32.GetCurrentThreadId()
+
+        def mouse_cb(n, w, lp):
+            if n == 0:
+                info = ctypes.cast(lp, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                if not (info.flags & LLMHF_INJECTED):
+                    self.last_activity = time.monotonic()
+                    if self.active:
+                        self.blocked += 1
+                        return 1  # swallow physical mouse move/click during loan
+            return user32.CallNextHookEx(None, n, w, lp)
+
+        def keyboard_cb(n, w, lp):
+            if n == 0 and ctypes.cast(lp, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents.vkCode == VK_PAUSE:
+                self.aborted = True
+                self.active = False
+            return user32.CallNextHookEx(None, n, w, lp)
+
+        self._cb = (HOOKPROC(mouse_cb), HOOKPROC(keyboard_cb))  # keep callbacks alive
+        h1 = user32.SetWindowsHookExW(WH_MOUSE_LL, self._cb[0], None, 0)
+        h2 = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._cb[1], None, 0)
+        self.ok = bool(h1 and h2)
+        self._ready.set()
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        if h1:
+            user32.UnhookWindowsHookEx(h1)
+        if h2:
+            user32.UnhookWindowsHookEx(h2)
+
+    def close(self) -> None:
+        self.active = False
+        if self._tid is not None:
+            user32.PostThreadMessageW(self._tid, WM_QUIT, 0, 0)
+        self._thread.join(3)
+
+
+class Loan:
+    """Permitted gestures during an active mouse loan (client coordinates)."""
+
+    def __init__(self, hwnd: int, hooks: MouseHooks, expired: threading.Event):
+        self._hwnd = hwnd
+        self._hooks = hooks
+        self._expired = expired
+
+    def _ensure_active(self) -> None:
+        if self._expired.is_set():
+            raise PilotError("mouse loan ended (cut after max_duration)")
+        if self._hooks.aborted:
+            raise PilotError("mouse loan ended (cut by Pause key)")
+        if not self._hooks.active:
+            raise PilotError("mouse loan ended")
+
+    def move(self, x: int, y: int) -> None:
+        """Move the cursor to client coordinates ``(x, y)`` and wake the game."""
+        self._ensure_active()
+        sx, sy = client_to_screen(self._hwnd, x, y)
+        set_cursor_position(sx, sy)
+        post_message(self._hwnd, WM_MOUSEMOVE, 0, lparam(x, y))
+        actual = cursor_position()
+        if actual != (sx, sy):
+            raise PilotError(
+                f"cursor is not at expected position ({sx}, {sy}): seen at {actual}"
+            )
+
+    def hover(self, x: int, y: int, wait: float = 1.0) -> None:
+        """Move the cursor to ``(x, y)`` and wait ``wait`` seconds."""
+        self.move(x, y)
+        deadline = time.monotonic() + wait
+        while True:
+            self._ensure_active()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.05, remaining))
+
+    def click(self, x: int, y: int) -> None:
+        """Move the cursor to ``(x, y)``, wait 0.15 s, then post a left click."""
+        self.move(x, y)
+        time.sleep(0.15)
+        self._ensure_active()
+        post_message(self._hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam(x, y))
+        time.sleep(0.05)
+        post_message(self._hwnd, WM_LBUTTONUP, 0, lparam(x, y))
+
+
+class Mouse:
+    """Coordinate bounded mouse loans according to the chosen policy."""
+
+    hooks_cls = MouseHooks
+
+    def __init__(
+        self,
+        hwnd: int,
+        policy: str = "shared",
+        log=print,
+        idle: float = 2.0,
+        max_wait: float = 30.0,
+        warning: float = 3.0,
+    ):
+        if policy not in POLICIES:
+            raise ValueError(
+                f"unknown mouse policy: {policy!r} (expected: {', '.join(POLICIES)})"
+            )
+        self.hwnd = hwnd
+        self.policy = policy
+        self.log = log
+        self.idle = idle
+        self.max_wait = max_wait
+        self.warning = warning
+        self._hooks: MouseHooks | None = None
+
+    def _ensure_hooks(self) -> MouseHooks:
+        if self._hooks is None:
+            hooks = self.hooks_cls()
+            if not getattr(hooks, "ok", True):
+                hooks.close()
+                raise PilotError("failed to install Windows low-level mouse/keyboard hooks")
+            self._hooks = hooks
+        return self._hooks
+
+    @contextmanager
+    def borrow(self, reason: str, max_duration: float = 3.0) -> Iterator[Loan]:
+        """Borrow the mouse for the duration of the block and always restore it."""
+        if self.policy == "keyboard_only":
+            msg = f"mouse loan refused (keyboard_only): {reason}"
+            self.log(msg)
+            raise PilotError(msg)
+
+        hooks = self._ensure_hooks()
+
+        if self.policy == "shared":
+            deadline = time.monotonic() + self.max_wait
+            while time.monotonic() - hooks.last_activity < self.idle:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    msg = f"mouse loan refused (mouse active after {self.max_wait:g} s): {reason}"
+                    self.log(msg)
+                    raise PilotError(msg)
+                time.sleep(min(0.05, remaining))
+
+            hooks.aborted = False
+            self.log(
+                f"mouse will be borrowed for {max_duration:g} s: {reason}; press Pause to refuse"
+            )
+            beep()
+            warn_deadline = time.monotonic() + self.warning
+            while True:
+                if hooks.aborted:
+                    msg = f"mouse loan refused by user: {reason}"
+                    self.log(msg)
+                    raise PilotError(msg)
+                remaining = warn_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+
+        origin = cursor_position()
+        hooks.blocked = 0
+        hooks.aborted = False
+        expired = threading.Event()
+        hooks.active = True
+
+        def _cut_timeout() -> None:
+            expired.set()
+            hooks.active = False
+
+        timer = threading.Timer(max_duration, _cut_timeout)
+        timer.daemon = True
+        timer.start()
+        started = time.monotonic()
+        try:
+            yield Loan(self.hwnd, hooks, expired)
+        finally:
+            timer.cancel()
+            try:
+                set_cursor_position(*origin)
+            finally:
+                hooks.active = False
+            duration = time.monotonic() - started
+            if hooks.aborted:
+                status = "cut by Pause key"
+            elif expired.is_set():
+                status = "cut after max_duration"
+            else:
+                status = "granted"
+            self.log(
+                f"loan: {reason}; {duration:.2f} s; {hooks.blocked} blocked events; {status}"
+            )
+
+    def close(self) -> None:
+        """Uninstall low-level hooks if they were installed."""
+        if self._hooks is not None:
+            self._hooks.close()
+            self._hooks = None

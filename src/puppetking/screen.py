@@ -1,0 +1,386 @@
+"""Background window capture and Windows OCR for Crusader Kings III (experimental).
+
+Measured facts (CK3 1.21.1.1, Windows 11):
+- Windows Graphics Capture on a 1920x1080 windowed frame returns 1922x1112
+  (1 px border on each side, 31 px title bar): the client area starts at (1, 31).
+- Windows OCR is isolated in a dedicated Python subprocess (``ocr_service.py``)
+  using a single asyncio event loop, and restarted once if ``winocr`` crashes
+  natively.
+
+Optional dependencies (``pillow``, ``numpy``, ``windows-capture``, ``winocr``)
+are imported lazily on first use.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import difflib
+import io
+import json
+import queue
+import struct
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from contextlib import suppress
+from ctypes import wintypes
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL import Image
+
+from .game import PilotError
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+_DPI_INITIALIZED = False
+_MSG_DEPS = "optional dependency missing: pip install puppetking[screen]"
+
+
+def _ensure_dpi() -> None:
+    global _DPI_INITIALIZED
+    if _DPI_INITIALIZED:
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (OSError, AttributeError):
+        pass
+    _DPI_INITIALIZED = True
+
+
+def _client_size(hwnd: int) -> tuple[int, int]:
+    _ensure_dpi()
+    rect = wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    return rect.right, rect.bottom
+
+
+def _normalize(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    no_accents = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in no_accents.lower())
+    return " ".join(cleaned.split())
+
+
+def crop_client(image: Image.Image, client_size: tuple[int, int]) -> Image.Image:
+    """Strip window borders and title bar to keep only the client area."""
+    client_w, client_h = client_size
+    border = (image.width - client_w) // 2
+    title_bar = image.height - client_h - border
+    if border < 0 or title_bar < 0:
+        return image
+    return image.crop((border, title_bar, border + client_w, title_bar + client_h))
+
+
+def text_matches(observed: str, expected: str, threshold: float = 0.8) -> bool:
+    """Fuzzy-compare OCR text against an expected string."""
+    target = _normalize(expected)
+    haystack = _normalize(observed)
+    if not target or not haystack:
+        return False
+    if target in haystack:
+        return True
+    if len(haystack) < len(target):
+        return difflib.SequenceMatcher(None, haystack, target).ratio() >= threshold
+    width = len(target)
+    best = 0.0
+    for i in range(len(haystack) - width + 1):
+        ratio = difflib.SequenceMatcher(None, haystack[i : i + width], target).ratio()
+        if ratio >= threshold:
+            return True
+        best = max(best, ratio)
+    return best >= threshold
+
+
+def _lines_contain(lines: list[str], expected: str, threshold: float) -> bool:
+    if any(text_matches(line, expected, threshold) for line in lines):
+        return True
+    return bool(lines and text_matches(" ".join(lines), expected, threshold))
+
+
+class OcrService:
+    """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
+
+    def __init__(
+        self,
+        command: list[str] | None = None,
+        timeout: float = 20.0,
+        log=None,
+        language: str = "en",
+    ):
+        self.language = language
+        self._command = (
+            list(command)
+            if command is not None
+            else [
+                sys.executable,
+                str(Path(__file__).with_name("ocr_service.py")),
+                "--language",
+                language,
+            ]
+        )
+        self.timeout = timeout
+        self._log = log
+        self.restarts: int = 0
+        self._proc: subprocess.Popen | None = None
+        self._queue: queue.Queue[bytes | None] | None = None
+
+    def _start(self) -> None:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(
+            self._command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        responses: queue.Queue[bytes | None] = queue.Queue()
+
+        def _read_stdout(stream, q: queue.Queue[bytes | None]) -> None:
+            try:
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    q.put(line)
+            except OSError:
+                pass
+            finally:
+                q.put(None)
+
+        thread = threading.Thread(target=_read_stdout, args=(proc.stdout, responses), daemon=True)
+        thread.start()
+        self._proc = proc
+        self._queue = responses
+
+    def _kill(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._queue = None
+        if proc is None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=3.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    def _send_and_read(self, packet: bytes) -> tuple[list[str] | None, str | None]:
+        if self._proc is None:
+            try:
+                self._start()
+            except OSError as exc:
+                return None, f"failed to start: {exc}"
+        proc = self._proc
+        responses = self._queue
+        if proc is None or proc.stdin is None or responses is None:
+            return None, "service not initialized"
+        try:
+            proc.stdin.write(packet)
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            return None, f"write failed: {exc}"
+        try:
+            line = responses.get(timeout=self.timeout)
+        except queue.Empty:
+            return None, f"timeout ({self.timeout:g} s)"
+        if line is None:
+            return None, "end of stream"
+        try:
+            reply = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, "unreadable response"
+        if not isinstance(reply, dict):
+            return None, "unreadable response"
+        if "error" in reply:
+            raise PilotError(str(reply["error"]))
+        lines = reply.get("lines")
+        if not isinstance(lines, list):
+            return None, "unreadable response"
+        return [str(x) for x in lines], None
+
+    def read(self, image) -> list[str]:
+        """Send a PIL ``image`` to the OCR worker and return recognized lines."""
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        payload = buf.getvalue()
+        packet = struct.pack(">I", len(payload)) + payload
+
+        for attempt in (0, 1):
+            lines, reason = self._send_and_read(packet)
+            if reason is None and lines is not None:
+                return lines
+            self._kill()
+            if attempt == 0:
+                self.restarts += 1
+                if self._log is not None:
+                    self._log(f"OCR service restarted ({reason})")
+            else:
+                raise PilotError(f"OCR unavailable: {reason}")
+        raise PilotError("OCR unavailable")  # pragma: no cover
+
+    def close(self) -> None:
+        """Close stdin, wait up to 3 s, then terminate the worker if needed."""
+        proc = self._proc
+        self._proc = None
+        self._queue = None
+        if proc is None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+
+class Screen:
+    """Windows Graphics Capture and OCR over the game's client area."""
+
+    def __init__(
+        self,
+        hwnd: int,
+        output_dir: Path | None = None,
+        ocr_command: list[str] | None = None,
+        log=None,
+        language: str = "en",
+    ):
+        self.hwnd = hwnd
+        self.output_dir = Path(output_dir) if output_dir is not None else None
+        self._service = OcrService(ocr_command, log=log, language=language)
+
+    def _capture_window(self, timeout: float = 5.0) -> Image.Image:
+        """Capture one raw frame via Windows Graphics Capture (no cursor or border)."""
+        try:
+            import numpy as np
+            from PIL import Image
+            from windows_capture import WindowsCapture
+        except ImportError as exc:
+            raise PilotError(_MSG_DEPS) from exc
+
+        _ensure_dpi()
+        box: dict[str, object] = {}
+        done = threading.Event()
+        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=self.hwnd)
+
+        @cap.event
+        def on_frame_arrived(frame, control):
+            box["img"] = np.array(frame.frame_buffer[:, :, :3][:, :, ::-1])  # BGRA -> RGB
+            done.set()
+            control.stop()
+
+        @cap.event
+        def on_closed():
+            done.set()
+
+        capture_control = cap.start_free_threaded()
+        if not done.wait(timeout) or "img" not in box:
+            if capture_control is not None:
+                with suppress(Exception):
+                    capture_control.stop()
+            raise PilotError("no frame received from the game window")
+        return Image.fromarray(box["img"]).convert("RGB")
+
+    def capture(self) -> Image.Image:
+        """Capture the game window client area as an RGB PIL image."""
+        raw = self._capture_window()
+        return crop_client(raw, _client_size(self.hwnd)).convert("RGB")
+
+    def _ocr(self, image: Image.Image) -> list[str]:
+        return self._service.read(image)
+
+    def read(
+        self,
+        zone: tuple[int, int, int, int] | None = None,
+        image: Image.Image | None = None,
+    ) -> list[str]:
+        """Run OCR on a client-coordinate ``zone`` (upscaled 2x)."""
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise PilotError(_MSG_DEPS) from exc
+        img = self.capture() if image is None else image
+        if zone is not None:
+            img = img.crop(zone)
+        img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+        return self._ocr(img)
+
+    def contains(
+        self,
+        expected: str,
+        zone: tuple[int, int, int, int] | None = None,
+        image: Image.Image | None = None,
+        threshold: float = 0.8,
+    ) -> bool:
+        """Return True if any OCR line (or the joined lines) matches ``expected``."""
+        lines = self.read(zone=zone, image=image)
+        return _lines_contain(lines, expected, threshold)
+
+    def wait_for_text(
+        self,
+        expected: str,
+        zone: tuple[int, int, int, int] | None = None,
+        timeout: float = 10.0,
+        poll: float = 0.4,
+        threshold: float = 0.8,
+    ) -> Image.Image:
+        """Poll screen captures until ``expected`` is read, or raise :class:`PilotError`."""
+        deadline = time.monotonic() + timeout
+        last_img: Image.Image | None = None
+        last_lines: list[str] = []
+        while True:
+            last_img = self.capture()
+            last_lines = self.read(zone=zone, image=last_img)
+            if _lines_contain(last_lines, expected, threshold):
+                return last_img
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(poll)
+
+        failure_path: Path | None = None
+        if self.output_dir is not None and last_img is not None:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+            failure_path = self.output_dir / f"failure_{timestamp}.png"
+            last_img.save(failure_path)
+
+        image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+        raise PilotError(
+            f"expected text not found after {timeout:g} s: {expected!r}; "
+            f"read lines: {last_lines!r}{image_detail}"
+        )
+
+    def close(self) -> None:
+        """Stop the out-of-process OCR worker."""
+        self._service.close()

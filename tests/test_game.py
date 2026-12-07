@@ -544,3 +544,151 @@ def test_launch_refuses_low_disk_space(tmp_path, monkeypatch):
     with pytest.raises(PilotError, match="disk space"):
         Game.launch("my_save", output=output)
     assert not (output / "_guardian_backup").exists()
+
+
+# --- Mouse policy & background focus restoration -----------------------------
+
+
+class _FakeAliveProcessWithWait:
+    def __init__(self, pid: int = 4242):
+        self.pid = pid
+        self.returncode: int | None = None
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.returncode = 0
+        return 0
+
+
+def test_launch_unknown_mouse_policy_does_not_launch(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    def _fake_popen(*args, **kwargs):
+        raise AssertionError("subprocess.Popen must not be called")
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    with pytest.raises(ValueError):
+        Game.launch("my_save", output=tmp_path / "output", mouse_policy="unknown")
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_background_restores_foreground(tmp_path, monkeypatch, background):
+    from puppetking import debug_log as debug_log_mod
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / f"ck3_{background}"
+    save = user_dir / "save games" / "my_save.ck3"
+    _write(save, "meta_date=1066.9.15\n")
+    output = (tmp_path / f"output_{background}").resolve()
+    debug_log_path = user_dir / "logs" / "debug.log"
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    prev_hwnd = 101
+    game_hwnd = 202
+    restored: list[int] = []
+    started = {"yes": False}
+
+    class _FakeUser32:
+        def GetForegroundWindow(self) -> int:
+            return game_hwnd if started["yes"] else prev_hwnd
+
+    monkeypatch.setattr(keys_mod, "user32", _FakeUser32())
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: game_hwnd)
+
+    def _fake_restore(hwnd: int) -> bool:
+        restored.append(hwnd)
+        return True
+
+    monkeypatch.setattr(keys_mod, "restore_foreground", _fake_restore)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen(*args, **kwargs):
+        started["yes"] = True
+        _write(debug_log_path, "[00:00:00] startup\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+
+    with Game.launch("my_save", output=output, background=background) as game:
+        assert game.hwnd == game_hwnd
+
+    pilot_log = output / "pilot_log.txt"
+    if background:
+        assert prev_hwnd in restored
+        assert pilot_log.is_file()
+        assert "foreground restored" in pilot_log.read_text(encoding="utf-8")
+    else:
+        assert restored == []
+        if pilot_log.exists():
+            assert "foreground restored" not in pilot_log.read_text(encoding="utf-8")
+
+
+def test_background_failure_logged_once_per_streak(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeAliveProcessWithWait(pid=4242),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        output,
+        None,
+    )
+    game._background = True
+    game._previous_window = 101
+    game_hwnd = 202
+
+    class _FakeUser32:
+        def GetForegroundWindow(self) -> int:
+            return game_hwnd
+
+    monkeypatch.setattr(keys_mod, "user32", _FakeUser32())
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: game_hwnd)
+
+    outcomes = iter([False, False, False, True, False, False])
+    monkeypatch.setattr(keys_mod, "restore_foreground", lambda hwnd: next(outcomes))
+
+    assert game._restore_foreground_if_needed() is False
+    assert game._restore_foreground_if_needed() is False
+    assert game._restore_foreground_if_needed() is False
+
+    lines = (output / "pilot_log.txt").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert "foreground not restored (game kept focus)" in lines[0]
+    assert not any("foreground restored" in line for line in lines)
+
+    assert game._restore_foreground_if_needed() is True
+    assert game._restore_foreground_if_needed() is False
+    assert game._restore_foreground_if_needed() is False
+
+    lines = (output / "pilot_log.txt").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    assert "foreground not restored (game kept focus)" in lines[0]
+    assert "foreground restored" in lines[1]
+    assert "foreground not restored (game kept focus)" in lines[2]
