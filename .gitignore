@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+.venv/
+*.ck3
+captures/
+_guardian_backup/
+pilot_log.txt
+.env*
