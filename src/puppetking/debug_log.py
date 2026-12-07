@@ -1,0 +1,85 @@
+"""Follow CK3's ``logs/debug.log`` to track game state without inspecting the screen.
+
+CK3 recreates ``debug.log`` on every launch, so the reader resets automatically
+whenever the file shrinks. Measured log lines (CK3 1.21.1.1):
+- ``Setting idler 'In Game'``: the save is loaded and the game UI is active;
+- ``Running console command: <cmd>`` followed by ``console_success: <reply>``
+  (or another ``console_...`` line): console command output.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+
+
+class LogTimeout(TimeoutError):
+    """Raised when an expected pattern does not appear in ``debug.log`` in time."""
+
+
+class DebugLog:
+    """Incremental line reader for CK3's ``logs/debug.log``."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._pos = 0
+        self._remainder = ""
+        self.lines: list[str] = []
+
+    def reset(self) -> None:
+        """Reset reader offset and buffered lines to the beginning of the file."""
+        self._pos = 0
+        self._remainder = ""
+        self.lines = []
+
+    def read(self) -> list[str]:
+        """Read any newly completed lines without blocking."""
+        try:
+            size = self.path.stat().st_size
+        except FileNotFoundError:
+            return []
+        if size < self._pos:  # file recreated on game relaunch
+            self.reset()
+        if size == self._pos:
+            return []
+        with open(self.path, "rb") as f:
+            f.seek(self._pos)
+            chunk = f.read(size - self._pos)
+        self._pos = size
+        text = self._remainder + chunk.decode("utf-8", errors="replace")
+        parts = text.split("\n")
+        self._remainder = parts.pop()
+        new_lines = [line.rstrip("\r") for line in parts]
+        self.lines.extend(new_lines)
+        return new_lines
+
+    def wait_for(
+        self,
+        pattern: str,
+        timeout: float,
+        start: int | None = None,
+        check_alive=None,
+        poll: float = 0.5,
+    ) -> re.Match[str]:
+        """Wait for a line matching regex ``pattern``.
+
+        ``start`` is the index in ``self.lines`` from which to start searching
+        (defaults to only future lines). ``check_alive`` is called on each poll
+        iteration and should raise if the game process exited.
+        """
+        rx = re.compile(pattern)
+        idx = len(self.lines) if start is None else start
+        deadline = time.monotonic() + timeout
+        while True:
+            self.read()
+            while idx < len(self.lines):
+                match = rx.search(self.lines[idx])
+                idx += 1
+                if match:
+                    return match
+            if check_alive is not None:
+                check_alive()
+            if time.monotonic() > deadline:
+                raise LogTimeout(f"pattern not found in debug.log after {timeout:.0f} s: {pattern}")
+            time.sleep(poll)

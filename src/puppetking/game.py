@@ -1,0 +1,528 @@
+"""Core API for launching and scripting Crusader Kings III.
+
+Example::
+
+    from puppetking import Game
+
+    with Game.launch("MySave_1066_09_15", output="results") as game:
+        game.run("observe")
+        game.advance_to("1067.1.2")
+        t0 = game.save("checkpoint_t0")
+        game.run("run my_test.txt")
+        game.advance(60)
+        t1 = game.save("checkpoint_t1")
+    # on exit: game closed, player files restored
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+from typing import Self
+
+from . import dates, keys
+from .debug_log import DebugLog
+from .guardian import Guardian, Report
+
+DEFAULT_STEAM_EXE = Path(
+    r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
+)
+_CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
+
+
+class PilotError(RuntimeError):
+    """Raised when an automation step fails or a safety check refuses an operation."""
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+# FOLDERID_Documents: {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
+_FOLDERID_DOCUMENTS = _GUID(
+    0xFDD39AD0,
+    0x238F,
+    0x46AF,
+    (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7),
+)
+
+
+def _steam_path() -> Path | None:
+    """Read Steam's install directory from the Windows registry, if present."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            value, _ = winreg.QueryValueEx(key, "SteamPath")
+            if value:
+                return Path(str(value))
+    except OSError:
+        return None
+    return None
+
+
+def _parse_library_folders(vdf_path: Path) -> list[Path]:
+    """Extract library folder paths from Steam's ``libraryfolders.vdf``."""
+    try:
+        text = vdf_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    paths: list[Path] = []
+    for match in re.finditer(r'"path"\s+"([^"]+)"', text):
+        raw = match.group(1).replace("\\\\", "\\")
+        candidate = Path(raw)
+        if candidate not in paths:
+            paths.append(candidate)
+    return paths
+
+
+def find_exe() -> Path:
+    """Locate ``ck3.exe`` via ``CK3_EXE``, Steam libraries, or the default Steam path."""
+    env_exe = os.environ.get("CK3_EXE")
+    if env_exe:
+        return Path(env_exe)
+
+    steam_dir = _steam_path()
+    if steam_dir is not None:
+        libraries = _parse_library_folders(steam_dir / "steamapps" / "libraryfolders.vdf")
+        if steam_dir not in libraries:
+            libraries.append(steam_dir)
+        for lib in libraries:
+            candidate = lib / _CK3_REL_EXE
+            if candidate.is_file():
+                return candidate
+
+    return DEFAULT_STEAM_EXE
+
+
+def _known_documents_dir() -> Path:
+    """Query Windows for the real Documents folder via ``SHGetKnownFolderPath``."""
+    try:
+        shell32 = ctypes.windll.shell32
+        ole32 = ctypes.windll.ole32
+        p_path = ctypes.c_wchar_p()
+        hr = shell32.SHGetKnownFolderPath(
+            ctypes.byref(_FOLDERID_DOCUMENTS), 0, None, ctypes.byref(p_path)
+        )
+        if hr == 0 and p_path.value:
+            try:
+                return Path(p_path.value)
+            finally:
+                ole32.CoTaskMemFree(p_path)
+    except (OSError, AttributeError):
+        return Path.home() / "Documents"
+    return Path.home() / "Documents"
+
+
+def find_user_dir() -> Path:
+    """Locate the CK3 user directory via ``CK3_USER_DIR`` or Windows Known Folder."""
+    env_dir = os.environ.get("CK3_USER_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
+
+
+def _validate_console_scancode(scancode: int) -> int:
+    if isinstance(scancode, bool) or not isinstance(scancode, int) or not (1 <= scancode <= 0x7F):
+        raise ValueError(
+            f"console_scancode must be an integer between 0x01 and 0x7F, got {scancode!r}"
+        )
+    return scancode
+
+
+def is_game_running() -> bool:
+    """Return True if a ``ck3.exe`` process is currently running."""
+    result = subprocess.run(
+        ["tasklist", "/FI", "IMAGENAME eq ck3.exe", "/NH"],
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    return "ck3.exe" in result.stdout.lower()
+
+
+def save_date(path: Path) -> str | None:
+    """Extract ``meta_date`` from the plaintext header of a non-Ironman save."""
+    with open(path, "rb") as f:
+        header = f.read(4096).decode("latin-1")
+    match = re.search(r"meta_date=(\d+\.\d+\.\d+)", header)
+    return match.group(1) if match else None
+
+
+class Game:
+    """Running Crusader Kings III session controlled through the debug console."""
+
+    def __init__(
+        self,
+        process: subprocess.Popen,
+        debug_log: DebugLog,
+        guardian: Guardian,
+        output: Path,
+        date: str | None,
+        *,
+        console_scancode: int = keys.SC_CONSOLE,
+    ):
+        self.process = process
+        self.debug_log = debug_log
+        self.guardian = guardian
+        self.output = Path(output)
+        self.date = date  # in-game date tracked by the pilot
+        self._console_scancode = _validate_console_scancode(console_scancode)
+        self.hwnd: int | None = None
+        self._keys: keys.WindowMessages | None = None
+        self._background: bool = True
+        self._previous_window: int = 0
+        self._foreground_failure_logged: bool = False
+        self.report: Report | None = None
+        self.history: list[tuple[float, str]] = []
+
+    # --- launch --------------------------------------------------------------
+    @classmethod
+    def launch(
+        cls,
+        save: str,
+        *,
+        output: str | Path,
+        ai: bool = False,
+        mods: tuple[str, ...] = (),
+        options: tuple[str, ...] = (),
+        load_timeout: float = 600,
+        background: bool = True,
+        console_scancode: int = keys.SC_CONSOLE,
+    ) -> Game:
+        """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait."""
+        _validate_console_scancode(console_scancode)
+        if is_game_running():
+            raise PilotError(
+                "CK3 is already running: refusing to start a second instance "
+                "(active player session?)."
+            )
+        exe, user_dir = find_exe(), find_user_dir()
+        save_file = user_dir / "save games" / f"{save}.ck3"
+        if not save_file.is_file():
+            raise PilotError(f"save file not found: {save_file}")
+        initial_date = save_date(save_file)
+        if initial_date is None:
+            raise PilotError("Ironman or binary save: console commands are not allowed")
+        output_path = Path(output).resolve()
+        save_games_dir = (user_dir / "save games").resolve()
+        if output_path == save_games_dir or save_games_dir in output_path.parents:
+            raise PilotError(
+                f"output directory cannot be inside 'save games': {output_path}"
+            )
+        guardian = Guardian(user_dir, output_path / "_guardian_backup")
+        total_bytes = sum(
+            path.stat().st_size for path in guardian.files_to_copy(loaded_save=save_file)
+        )
+        probe_dir = output_path
+        while not probe_dir.exists() and probe_dir != probe_dir.parent:
+            probe_dir = probe_dir.parent
+        free_bytes = shutil.disk_usage(probe_dir).free
+        if free_bytes < 2 * total_bytes:
+            raise PilotError(
+                f"insufficient disk space on {probe_dir}: "
+                f"{free_bytes} bytes free, need at least {2 * total_bytes} bytes"
+            )
+        guardian.protect(loaded_save=save_file)
+        dlc_load = user_dir / "dlc_load.json"
+        dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
+        dlc_modified = False
+        if mods:
+            disabled_dlcs: list = []
+            if dlc_load.is_file():
+                try:
+                    existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
+                    if isinstance(existing, dict) and isinstance(
+                        existing.get("disabled_dlcs"), list
+                    ):
+                        disabled_dlcs = list(existing["disabled_dlcs"])
+                except (OSError, json.JSONDecodeError):
+                    pass
+            dlc_content = json.dumps(
+                {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
+                indent=2,
+            )
+            dlc_load.write_text(dlc_content, encoding="utf-8")
+            dlc_modified = True
+        args = [str(exe), "-gdpr-compliant", "-debug_mode", f"-loadsave={save}"]
+        if not ai:
+            args.append("-disable_ai")
+        args += list(options)
+        debug_log = DebugLog(user_dir / "logs" / "debug.log")
+        previous_window = keys.user32.GetForegroundWindow() if background else 0
+        started = time.time()
+        try:
+            proc = subprocess.Popen(args, cwd=str(exe.parent))
+        except Exception as exc:
+            if dlc_modified:
+                if dlc_copy.is_file():
+                    shutil.copy2(dlc_copy, dlc_load)
+                elif dlc_load.exists():
+                    dlc_load.unlink()
+            shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+            raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+        game = cls(
+            proc,
+            debug_log,
+            guardian,
+            output_path,
+            initial_date,
+            console_scancode=console_scancode,
+        )
+        game._background = background
+        game._previous_window = previous_window
+        try:
+            game._wait_for_new_log(started)
+            debug_log.wait_for(
+                r"Setting idler 'In Game'",
+                load_timeout,
+                start=0,
+                check_alive=game._monitor_loading,
+            )
+            for _ in range(16):  # allow the UI to finish rendering (~8 s)
+                game._monitor_loading()
+                time.sleep(0.5)
+            game.hwnd = keys.process_window(proc.pid)
+            if not game.hwnd:
+                raise PilotError("game window not found")
+            game._restore_foreground_if_needed(game.hwnd)
+            game._keys = keys.WindowMessages(game.hwnd)
+        except BaseException:
+            game.close()
+            raise
+        return game
+
+    def _log(self, msg: str) -> None:
+        self.output.mkdir(parents=True, exist_ok=True)
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with (self.output / "pilot_log.txt").open("a", encoding="utf-8") as f:
+            f.write(f"[{timestamp}] {msg}\n")
+
+    def _restore_foreground_if_needed(self, game_hwnd: int | None = None) -> bool:
+        if not self._background or not self._previous_window:
+            return False
+        target = game_hwnd if game_hwnd is not None else keys.process_window(self.process.pid)
+        if not target or target == self._previous_window:
+            return False
+        if keys.user32.GetForegroundWindow() == target:
+            if keys.restore_foreground(self._previous_window):
+                self._foreground_failure_logged = False
+                self._log("foreground restored")
+                return True
+            if not self._foreground_failure_logged:
+                self._foreground_failure_logged = True
+                self._log("foreground not restored (game kept focus)")
+            return False
+        return False
+
+    def _monitor_loading(self) -> None:
+        self._ensure_alive()
+        self._restore_foreground_if_needed()
+
+    def _wait_for_new_log(self, started: float, timeout: float = 120) -> None:
+        """Wait until CK3 recreates ``debug.log`` on launch."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._monitor_loading()
+            try:
+                if self.debug_log.path.stat().st_mtime >= started - 1:
+                    self.debug_log.reset()
+                    return
+            except FileNotFoundError:
+                pass
+            time.sleep(0.5)
+        raise PilotError("debug.log was not recreated by the game")
+
+    def _ensure_alive(self) -> None:
+        if self.process.poll() is not None:
+            raise PilotError(f"game process exited (code {self.process.returncode})")
+
+    # --- commands ------------------------------------------------------------
+    def run(self, command: str, timeout: float = 15, duplicate_timeout: float = 60) -> None:
+        """Type a command into the console and wait for confirmation.
+
+        Confirmation comes from ``console_history.txt`` (flushed immediately),
+        unless ``command`` matches the last line already in the history: in that
+        case CK3 does not rewrite ``console_history.txt``, so confirmation falls
+        back to ``debug.log`` (flushed in batches, hence ``duplicate_timeout``).
+        """
+        if "\n" in command or not command.strip():
+            raise ValueError("expected a single non-empty line command")
+        self._ensure_alive()
+        target = command.strip()
+        hist_path = self.guardian.user_dir / "console_history.txt"
+        before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
+        is_duplicate = False
+        if hist_path.exists():
+            lines_before = [
+                line.strip()
+                for line in hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if line.strip()
+            ]
+            is_duplicate = bool(lines_before) and lines_before[-1] == target
+        dup_rx = None
+        expected_count = 0
+        if is_duplicate:
+            dup_rx = re.compile(r"Running console command: " + re.escape(target) + r"\s*$")
+            self.debug_log.read()
+            seen = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
+            sent = sum(1 for _, cmd in self.history if cmd.strip() == target)
+            expected_count = max(seen, sent) + 1
+        km = self._keys
+        assert km is not None
+        km.key(self._console_scancode)  # open console...
+        time.sleep(0.5)
+        for _ in range(80):  # ...and clear the character typed by the console key
+            km.key(keys.SC_BACKSPACE)
+        km.text(command)
+        km.key(keys.SC_ENTER)
+        time.sleep(0.3)
+        km.key(self._console_scancode)  # close console
+        if is_duplicate:
+            assert dup_rx is not None
+            deadline = time.monotonic() + duplicate_timeout
+            while True:
+                self._ensure_alive()
+                self.debug_log.read()
+                count_after = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
+                if count_after >= expected_count:
+                    self.history.append((time.time(), command))
+                    return
+                if time.monotonic() >= deadline:
+                    raise PilotError(
+                        f"no confirmation in debug.log after {duplicate_timeout:.0f} s for "
+                        f"repeated command {command!r}: it may have executed already, "
+                        "do not retry blindly"
+                    )
+                time.sleep(0.2)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._ensure_alive()
+            if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
+                lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if lines and lines[-1].strip() == target:
+                    self.history.append((time.time(), command))
+                    return
+            time.sleep(0.2)
+        raise PilotError(f"command not received by the game: {command}")
+
+    def response(self, command: str, timeout: float = 60) -> str:
+        """Return the console response to ``command`` read from ``debug.log``."""
+        match = self.debug_log.wait_for(
+            r"Running console command: " + re.escape(command) + r"\s*$",
+            timeout,
+            start=0,
+            check_alive=self._ensure_alive,
+        )
+        idx = self.debug_log.lines.index(match.string) + 1
+        reply = self.debug_log.wait_for(
+            r"\]: (.*)$",
+            timeout,
+            start=idx,
+            check_alive=self._ensure_alive,
+        )
+        return reply.group(1)
+
+    def advance(self, days: int) -> None:
+        """Advance ``days`` in-game days while paused via ``tick_day``."""
+        if days < 1:
+            raise ValueError("days must be at least 1")
+        self.run(f"tick_day {int(days)}")
+        if self.date:
+            self.date = dates.add_days(self.date, int(days))
+
+    def advance_to(self, date: str) -> None:
+        """Advance to the target CK3 ``date`` string (``YYYY.M.D``)."""
+        if not self.date:
+            raise PilotError("in-game date unknown: use advance(days)")
+        delta = dates.days_between(self.date, date)
+        if delta < 0:
+            raise PilotError(f"{date} is before the current in-game date {self.date}")
+        if delta:
+            self.advance(delta)
+
+    def save(self, name: str, timeout: float = 300) -> Path:
+        """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
+            raise ValueError("save name must contain only letters, digits, _ and -")
+        target = self.guardian.saves_dir / f"{name}.ck3"
+        if target.exists():
+            raise PilotError(f"save {target.name} already exists: choose a different name")
+        self.run(f"save {name}")
+        deadline, stable, last_size = time.time() + timeout, 0, -1
+        while time.time() < deadline:
+            self._ensure_alive()
+            if target.exists():
+                size = target.stat().st_size
+                stable = stable + 1 if (size == last_size and size > 0) else 0
+                last_size = size
+                if stable >= 4:  # size unchanged for ~2 s
+                    break
+            time.sleep(0.5)
+        else:
+            raise PilotError(f"save {target.name} not written after {timeout:.0f} s")
+        actual_date = save_date(target)
+        if self.date and actual_date and dates.to_days(actual_date) != dates.to_days(self.date):
+            raise PilotError(f"save date {actual_date} != expected date {self.date}")
+        self.date = actual_date or self.date
+        self.output.mkdir(parents=True, exist_ok=True)
+        dest = self.output / target.name
+        for _ in range(20):  # the game may keep the handle open briefly
+            try:
+                os.replace(target, dest)
+                break
+            except PermissionError:
+                time.sleep(0.5)
+        else:
+            raise PilotError(f"could not move {target}")
+        return dest
+
+    # --- shutdown ------------------------------------------------------------
+    def close(self) -> Report:
+        """Terminate CK3 and restore all player files through the guardian."""
+        if self.report is not None:
+            return self.report
+        if self.process.poll() is None:
+            # Force-terminate: closing the window opens a confirmation modal that
+            # posted messages cannot click.
+            subprocess.run(
+                ["taskkill", "/PID", str(self.process.pid), "/F"],
+                check=False,
+                capture_output=True,
+            )
+            try:
+                self.process.wait(60)
+            except subprocess.TimeoutExpired:
+                raise PilotError(
+                    "game did not exit: restore skipped, "
+                    f"backups kept in {self.guardian.backup_dir}"
+                )
+        time.sleep(2)
+        if is_game_running():
+            raise PilotError(
+                "another CK3 instance is running, player files not restored: "
+                "close CK3, then follow the recovery guide in docs/safety.md "
+                f"(backups in {self.guardian.backup_dir})."
+            )
+        self.report = self.guardian.restore(self.output)
+        if not self.report.anomalies:
+            shutil.rmtree(self.guardian.backup_dir, ignore_errors=True)
+        return self.report
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
