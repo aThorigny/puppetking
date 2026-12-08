@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 While the major version is `0`, the public API may change between minor releases.
 
+## [Unreleased]
+
+### Added
+
+- Project logo (`docs/assets/logo.svg`, `docs/assets/CREDITS.md`) and restructured bilingual README (`README.md`, `README.fr.md`) with badges, features table, architecture diagram, feedback, and roadmap sections.
+- Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
+- GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

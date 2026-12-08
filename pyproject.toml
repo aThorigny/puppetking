@@ -38,6 +38,12 @@ dev = [
     "ruff",
 ]
 
+[project.urls]
+Homepage = "https://github.com/aThorigny/puppetking"
+Documentation = "https://github.com/aThorigny/puppetking/blob/main/docs/README.md"
+Issues = "https://github.com/aThorigny/puppetking/issues"
+Changelog = "https://github.com/aThorigny/puppetking/blob/main/CHANGELOG.md"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/puppetking"]
 
