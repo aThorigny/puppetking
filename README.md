@@ -91,7 +91,7 @@ See [`docs/getting-started.md`](docs/getting-started.md) for a step-by-step walk
 
 ## Features
 
-| Core (zero dependencies) | Experimental (`[screen]`) |
+| Core (zero dependencies) | Experimental UI layer |
 |---|---|
 | Background launch in `-debug_mode` & console commands ([API](docs/api.md#game)) | Background window capture via Windows Graphics Capture ([API](docs/api.md#screen)) |
 | Paused time advance (`advance`, `advance_to`) & `debug.log` replies ([API](docs/api.md#game)) | Out-of-process Windows OCR with auto game-language detection ([API](docs/api.md#screen)) |
@@ -99,6 +99,8 @@ See [`docs/getting-started.md`](docs/getting-started.md) for a step-by-step walk
 | `Guardian` pre-launch backup, restore & crash recovery ([Safety](docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](docs/api.md#mouse), [Security](SECURITY.md)) |
 | Layout-independent console text & named shortcuts ([Keyboard](docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](examples/README.md)) |
 | Environment diagnostics via `python -m puppetking doctor` ([Getting started](docs/getting-started.md)) | — |
+
+Only screen capture and OCR require `pip install -e ".[screen]"`; mouse loans and named shortcuts use only the Python standard library.
 
 ## How It Works
 
@@ -120,7 +122,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 ## Keyboard and Experimental UI
 
 - **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default) — see [`docs/keyboard.md`](docs/keyboard.md).
-- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area, run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`), and coordinate bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) — see [`docs/api.md`](docs/api.md#screen) and [`SECURITY.md`](SECURITY.md).
+- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library — see [`docs/api.md`](docs/api.md#screen) and [`SECURITY.md`](SECURITY.md).
 
 ## Limitations
 
@@ -143,6 +145,8 @@ Puppet King is in **alpha** and early real-world feedback is very welcome. We ar
 - **Game updates**: anything that breaks after a Crusader Kings III patch.
 - **QWERTY and other keyboard layouts**: real-world reports on named shortcuts (`game.shortcut`) and `console_scancode`.
 - **Loaded mods**: testing `Game.launch(..., mods=(...))` with real mods.
+
+Where to reach us:
 
 - Ask questions or share ideas in **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
 - Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`.

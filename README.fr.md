@@ -91,7 +91,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 
 ## Fonctionnalités
 
-| Cœur (aucune dépendance) | Expérimental (`[screen]`) |
+| Cœur (aucune dépendance) | Couche d'interface expérimentale |
 |---|---|
 | Lancement en arrière-plan en `-debug_mode` et commandes console ([API](docs/api.md#game)) | Capture de la fenêtre en arrière-plan via Windows Graphics Capture ([API](docs/api.md#screen)) |
 | Avance du temps en pause (`advance`, `advance_to`) et lecture de `debug.log` ([API](docs/api.md#game)) | OCR Windows hors processus avec détection automatique de la langue ([API](docs/api.md#screen)) |
@@ -99,6 +99,8 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Sauvegarde, restauration et reprise après plantage via `Guardian` ([Sécurité](docs/safety.md)) | Prêts de souris bornés avec arrêt par `Pause` et retour du curseur ([API](docs/api.md#mouse), [Sécurité](SECURITY.md)) |
 | Commandes console indépendantes du clavier et raccourcis nommés ([Clavier](docs/keyboard.md)) | Exemple complet de lecture d'interface et d'infobulle ([Exemples](examples/README.md)) |
 | Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
+
+Seules la capture d'écran et l'OCR demandent `pip install -e ".[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.
 
 ## Fonctionnement
 
@@ -120,7 +122,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 ## Clavier et interface expérimentale
 
 - **Clavier** : le texte des commandes part en Unicode (`WM_CHAR`) et les raccourcis nommés à base de lettres utilisent leur code virtuel ; seule la touche d'ouverture de la console dépend de la position physique (`console_scancode=0x29` par défaut) — voir [`docs/keyboard.md`](docs/keyboard.md).
-- **Capture d'écran, OCR et prêts de souris** : installez `pip install -e ".[screen]"` pour capturer la zone client, exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) et encadrer les prêts de souris (`"shared"`, `"autonomous"` ou `"keyboard_only"`) — voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
+- **Capture d'écran, OCR et prêts de souris** : installez `pip install -e ".[screen]"` pour capturer la zone client et exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) ; les prêts de souris bornés (`"shared"`, `"autonomous"` ou `"keyboard_only"`) n'utilisent que la bibliothèque standard — voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
 
 ## Limites
 
@@ -143,6 +145,8 @@ Puppet King est en **alpha** et vos retours sur des cas réels sont précieux. N
 - **Mises à jour du jeu** : tout ce qui casse après un correctif de Crusader Kings III.
 - **Claviers QWERTY et autres dispositions** : retours en jeu sur les raccourcis nommés (`game.shortcut`) et `console_scancode`.
 - **Mods chargés** : essais de `Game.launch(..., mods=(...))` avec de vrais mods.
+
+Pour nous joindre :
 
 - Posez vos questions et proposez vos idées dans **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
 - Signalez les bugs ou régressions après mise à jour dans **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** en joignant la sortie de `python -m puppetking doctor`.
