@@ -57,24 +57,41 @@ def run_doctor(out: TextIO | None = None) -> int:
         stream.write(f"[{status:<7}] {label}: {detail}\n")
 
     exe = game.find_exe()
-    if exe.is_file():
-        emit("OK", "ck3.exe", str(exe))
-    else:
+    try:
+        exe_ok = exe.is_file()
+    except OSError as exc:
         missing_required = True
-        emit("MISSING", "ck3.exe", f"{exe} (set CK3_EXE to override)")
+        emit("MISSING", "ck3.exe", f"{exe} (access denied: {exc})")
+    else:
+        if exe_ok:
+            emit("OK", "ck3.exe", str(exe))
+        else:
+            missing_required = True
+            emit("MISSING", "ck3.exe", f"{exe} (set CK3_EXE to override)")
 
     user_dir = game.find_user_dir()
-    if user_dir.is_dir():
-        emit("OK", "user directory", str(user_dir))
-    else:
+    try:
+        user_dir_ok = user_dir.is_dir()
+    except OSError as exc:
         missing_required = True
-        emit("MISSING", "user directory", f"{user_dir} (set CK3_USER_DIR to override)")
+        emit("MISSING", "user directory", f"{user_dir} (access denied: {exc})")
+    else:
+        if user_dir_ok:
+            emit("OK", "user directory", str(user_dir))
+        else:
+            missing_required = True
+            emit("MISSING", "user directory", f"{user_dir} (set CK3_USER_DIR to override)")
 
     shortcuts_path = exe.parent.parent / "game" / "gui" / "shortcuts.shortcuts"
-    if shortcuts_path.is_file():
-        emit("OK", "shortcuts.shortcuts", str(shortcuts_path))
+    try:
+        shortcuts_ok = shortcuts_path.is_file()
+    except OSError as exc:
+        emit("MISSING", "shortcuts.shortcuts", f"{shortcuts_path} (access denied: {exc})")
     else:
-        emit("MISSING", "shortcuts.shortcuts", str(shortcuts_path))
+        if shortcuts_ok:
+            emit("OK", "shortcuts.shortcuts", str(shortcuts_path))
+        else:
+            emit("MISSING", "shortcuts.shortcuts", str(shortcuts_path))
 
     running = game.is_game_running()
     emit("INFO", "ck3.exe running", "yes" if running else "no")

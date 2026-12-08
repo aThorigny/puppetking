@@ -60,3 +60,35 @@ def test_doctor_ok_without_optional_deps(tmp_path, monkeypatch):
     assert "MISSING" in output
     assert "pillow" in output
     assert "winocr" in output
+
+
+def test_doctor_reports_unreadable_user_dir(tmp_path, monkeypatch):
+    game_root = tmp_path / "CK3"
+    exe = game_root / "binaries" / "ck3.exe"
+    _write(exe, "binary")
+    _write(game_root / "game" / "gui" / "shortcuts.shortcuts", 'close_window = "ESCAPE"\n')
+    user_dir = tmp_path / "user_ck3"
+    user_dir.mkdir()
+
+    monkeypatch.setattr(game_mod, "find_exe", lambda: exe)
+    monkeypatch.setattr(game_mod, "find_user_dir", lambda: user_dir)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    real_is_dir = Path.is_dir
+
+    def _raising_is_dir(self: Path) -> bool:
+        if self == user_dir:
+            raise PermissionError("folder is not readable")
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", _raising_is_dir)
+
+    buf = io.StringIO()
+    code = cli_mod.run_doctor(out=buf)
+    lines = buf.getvalue().splitlines()
+    assert code == 1
+    user_dir_lines = [line for line in lines if "user directory" in line]
+    assert len(user_dir_lines) == 1
+    assert "MISSING" in user_dir_lines[0]
+    assert "access denied" in user_dir_lines[0]
+    assert "folder is not readable" in user_dir_lines[0]
