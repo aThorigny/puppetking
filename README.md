@@ -10,6 +10,13 @@ Puppet King lets you drive **Crusader Kings III** from Python scripts: launch a 
 
 Requires **Windows** and **Python 3.11+**.
 
+Puppet King is not yet published on PyPI (planned for v0.2). Clone the repository first:
+
+```bash
+git clone https://github.com/aThorigny/puppetking.git
+cd puppetking
+```
+
 Core package (console, time, saves, guardian, shortcuts — zero third-party dependencies):
 
 ```bash
@@ -79,7 +86,7 @@ with Game.launch("MySave_1066_09_15", output="results", mouse_policy="shared") a
 
 - **OCR language**: `ocr_language="auto"` (default) reads the game language from `pdx_settings.txt` and falls back to `"en"`. You can also pass an explicit Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`).
 - **Mouse policies** (`mouse_policy`):
-  - `"shared"` (default): waits for physical mouse inactivity, sounds a beep and 3-second warning (cancelable with the `Pause` key), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor.
+  - `"shared"` (default): waits for physical mouse inactivity, sounds a beep and 3-second warning (cancelable with the `Pause` key), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. The low-level hooks (`WH_MOUSE_LL` and `WH_KEYBOARD_LL`) are installed on the first `Mouse.borrow()` and stay active until `Game.close()` or `Mouse.close()`; outside a loan they block nothing and only track the last physical mouse timestamp and the `Pause` key.
   - `"autonomous"`: grants the loan immediately (for dedicated test machines) while keeping the safety timer and cursor restoration.
   - `"keyboard_only"`: refuses all mouse loans without installing any hooks.
 

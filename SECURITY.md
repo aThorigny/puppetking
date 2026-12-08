@@ -5,10 +5,9 @@
 Puppet King automates Crusader Kings III using standard Windows APIs that security software sometimes flags heuristically:
 
 - **Posted window messages (`PostMessageW`)**: sent directly to the CK3 window handle (`hwnd`) to type console commands and trigger shortcuts.
-- **Low-level input hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`)**: installed **only** when the experimental `Mouse.borrow()` API is used (never under `mouse_policy="keyboard_only"` and never when `Mouse.borrow()` is not called). During a loan:
-  - physical mouse input is blocked for at most `max_duration` seconds (default `3.0` s) so cursor movements do not collide with the user;
-  - pressing the **`Pause`** key aborts the loan immediately and releases the mouse;
-  - the cursor is always restored to its original position in a `finally` block.
+- **Low-level input hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`)**: installed lazily on the **first** call to the experimental `Mouse.borrow()` API (never under `mouse_policy="keyboard_only"` and never if `Mouse.borrow()` is not called), and kept installed until `Game.close()` or `Mouse.close()` removes them:
+  - **Outside a loan**, neither hook blocks or modifies any input: `WH_MOUSE_LL` only records the timestamp of the last physical mouse event (used by `mouse_policy="shared"` to wait for user inactivity), and `WH_KEYBOARD_LL` only checks for the **`Pause`** key (never logging or inspecting other keystrokes).
+  - **During a loan**, physical mouse input is blocked for at most `max_duration` seconds (default `3.0` s) so cursor movements do not collide with the user, pressing the **`Pause`** key aborts the loan immediately and releases the mouse, and the cursor is always restored to its original position in a `finally` block.
 - **No pre-built executables**: Puppet King is distributed strictly as readable Python source code and never ships `.exe` binaries. You can inspect every Win32 call directly in `src/puppetking/keys.py` and `src/puppetking/mouse.py`.
 
 ## Scope and Intended Use

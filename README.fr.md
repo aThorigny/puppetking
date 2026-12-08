@@ -10,6 +10,13 @@ Puppet King permet de piloter **Crusader Kings III** depuis un script Python : l
 
 Nécessite **Windows** et **Python 3.11+**.
 
+Le paquet n'est pas encore publié sur PyPI (prévu en v0.2). Clonez d'abord le dépôt :
+
+```bash
+git clone https://github.com/aThorigny/puppetking.git
+cd puppetking
+```
+
 Paquet principal (console, temps, sauvegardes, gardien, raccourcis — aucune dépendance externe) :
 
 ```bash
@@ -79,7 +86,7 @@ with Game.launch("MySave_1066_09_15", output="results", mouse_policy="shared") a
 
 - **Langue de l'OCR** : `ocr_language="auto"` (par défaut) lit la langue du jeu dans `pdx_settings.txt` et se replie sur `"en"`. Vous pouvez aussi fournir un code de langue Windows OCR explicite (`"fr"`, `"en"`, `"de"`…).
 - **Politiques de souris** (`mouse_policy`) :
-  - `"shared"` (par défaut) : attend que la souris physique soit immobile, émet un bip et un préavis de 3 s (annulable par la touche `Pause`), bloque la souris physique au plus `max_duration` s puis remet le curseur en place.
+  - `"shared"` (par défaut) : attend que la souris physique soit immobile, émet un bip et un préavis de 3 s (annulable par la touche `Pause`), bloque la souris physique au plus `max_duration` s puis remet le curseur en place. Les crochets bas niveau (`WH_MOUSE_LL` et `WH_KEYBOARD_LL`) sont posés au premier `Mouse.borrow()` et restent en place jusqu'à `Game.close()` ou `Mouse.close()` ; hors prêt ils ne bloquent rien et ne relèvent que l'heure du dernier geste physique de la souris et la touche `Pause`.
   - `"autonomous"` : accorde le prêt immédiatement (machine dédiée) tout en gardant la minuterie de sécurité et la remise en place du curseur.
   - `"keyboard_only"` : refuse tout prêt de souris sans poser de crochet.
 

@@ -6,7 +6,11 @@ Thank you for your interest in contributing to Puppet King.
 
 Requires Windows and Python 3.11+.
 
+Puppet King is not yet published on PyPI (planned for v0.2). Clone the repository first:
+
 ```bash
+git clone https://github.com/aThorigny/puppetking.git
+cd puppetking
 pip install -e ".[screen,dev]"
 ```
 
