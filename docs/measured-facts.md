@@ -59,3 +59,10 @@ The following behaviors are plausible or partially inferred, and remain to be me
 - `[?]` **QWERTY letter shortcuts**: virtual key codes for letter shortcuts were measured on AZERTY; QWERTY follows the same Win32 rule but has not yet been measured in-game.
 - `[?]` **Mod loading via `dlc_load.json`**: writing `enabled_mods` into `dlc_load.json` before launch is covered by offline tests but has not yet been verified with a live mod in-game.
 - `[?]` **Calendar leap years**: `dates.py` uses 365-day years (February = 28 days); `Game.save()` always checks the actual `meta_date` written by CK3 to catch any mismatch.
+
+## See Also
+
+- [Documentation Index](README.md)
+- [API Reference](api.md)
+- [Keyboard Handling](keyboard.md)
+- [Contributing (Game Facts Rule)](../CONTRIBUTING.md#game-facts-rule)

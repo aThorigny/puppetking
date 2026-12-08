@@ -1,0 +1,93 @@
+# Getting Started
+
+This guide walks through installing Puppet King, verifying your environment with `doctor`, running your first automated session, and finding the files it produces.
+
+## Prerequisites
+
+- **Windows** (Win32 window messages, Windows Known Folders, optional Windows Graphics Capture and Windows OCR).
+- **Python 3.11 or newer**.
+- **Crusader Kings III** installed locally.
+- At least one **non-Ironman save** (plaintext `.ck3` file) in your CK3 `save games` folder.
+
+## 1. Install Puppet King
+
+Puppet King is not yet published on PyPI (planned for v0.2). Clone the repository and install it in editable mode:
+
+```bash
+git clone https://github.com/aThorigny/puppetking.git
+cd puppetking
+pip install -e .
+```
+
+The core package (`Game`, `Guardian`, `Mouse`, named shortcuts, and `doctor`) has zero third-party dependencies.
+
+If you also want the experimental screen capture and Windows OCR layer (`Screen`), install the `[screen]` extra (`pillow`, `numpy`, `windows-capture`, `winocr`):
+
+```bash
+pip install -e ".[screen]"
+```
+
+## 2. Check Your Environment with `doctor`
+
+Run the built-in diagnostic command without launching CK3:
+
+```bash
+python -m puppetking doctor
+```
+
+`doctor` checks and reports:
+
+- **`ck3.exe`**: discovered via `CK3_EXE`, Steam's registry entry (`HKCU\Software\Valve\Steam`) and `libraryfolders.vdf`, or the default Steam install path.
+- **CK3 user directory**: discovered via `CK3_USER_DIR` or Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`).
+- **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
+- **`ck3.exe running`**: whether an instance of CK3 is currently open.
+- **Keyboard layout**: active Windows keyboard layout KLID (`GetKeyboardLayoutNameW`).
+- **Optional `[screen]` packages**: installation status and version of `pillow`, `numpy`, `windows-capture`, and `winocr`.
+- **Environment versions**: Puppet King, Python, and Windows versions.
+
+`doctor` exits with code `0` when both `ck3.exe` and the user directory exist (even if optional `[screen]` dependencies are absent), and `1` otherwise.
+
+If `ck3.exe` or the user directory shows `[MISSING]`, set environment variables before running your script:
+
+```powershell
+$env:CK3_EXE = "D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3.exe"
+$env:CK3_USER_DIR = "C:\Users\<you>\Documents\Paradox Interactive\Crusader Kings III"
+python -m puppetking doctor
+```
+
+## 3. Run Your First Script
+
+1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
+2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\`. Note its filename **without** the `.ck3` extension (for example `MySave_1066_09_15`).
+3. **Edit [`examples/advance_and_save.py`](../examples/advance_and_save.py)**: set `SAVE_NAME` to your save name, and optionally change `OUTPUT_DIR` (any directory **outside** `save games`).
+4. **Run the script**:
+
+   ```bash
+   python examples/advance_and_save.py
+   ```
+
+What happens automatically during the run:
+
+1. `Guardian` verifies pre-launch safety rules (no running CK3, non-Ironman save, `output` outside `save games`, no leftover un-restored backup, at least 2x free disk space).
+2. `Guardian` snapshots `save games` and backs up your loaded save, autosaves, and launcher/settings files into `<output>/_guardian_backup/`.
+3. CK3 starts with `-gdpr-compliant -debug_mode -loadsave=<save>` (and `-disable_ai` by default). With `background=True` (default), Puppet King restores focus to your previous foreground window once the game loads.
+4. Puppet King waits for `Setting idler 'In Game'` in `logs/debug.log`, then sends console commands (`observe`, `tick_day`, `save`) directly to the game window.
+5. When the `with` block exits, Puppet King closes CK3, moves newly created saves into `output`, restores every backed-up player file, and deletes `_guardian_backup/` if no anomalies were detected.
+
+> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`. See [Keyboard Handling](keyboard.md).
+
+## 4. Where to Find the Produced Files
+
+Everything written by the session is collected inside your `output` directory (for example `results/`):
+
+- **`results/<name>.ck3`**: saves created with `game.save("<name>")` (and any other new saves written to `save games` during the run, moved out by `Guardian`).
+- **`results/pilot_log.txt`**: timestamped log of operational events (foreground restoration, OCR service restarts, and mouse loans).
+- **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
+- **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
+
+## Next Steps
+
+- Browse all runnable examples in [`examples/README.md`](../examples/README.md).
+- Read the full [API Reference](api.md).
+- Review [Save Safety and Crash Recovery](safety.md) and [Keyboard Handling](keyboard.md).
+- Check [Frequently Asked Questions](faq.md) for Ironman, mods, Steam Cloud, and game updates.

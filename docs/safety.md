@@ -43,3 +43,10 @@ print(report)
 ```
 
 3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
+
+## See Also
+
+- [Documentation Index](README.md)
+- [Getting Started](getting-started.md)
+- [API Reference (`Guardian` and `Report`)](api.md#guardian-and-report)
+- [Frequently Asked Questions](faq.md)

@@ -1,0 +1,424 @@
+# API Reference
+
+Public API exported by `puppetking` (`__all__` in `src/puppetking/__init__.py`) and the `python -m puppetking` CLI. All signatures and docstrings below match the source code directly.
+
+See also the [Documentation Index](README.md).
+
+## `Game`
+
+```python
+from puppetking import Game
+```
+
+Running Crusader Kings III session controlled through the debug console. Use `Game.launch(...)` as a context manager (`with Game.launch(...) as game:`) so `game.close()` always runs on exit.
+
+### `Game.launch`
+
+```python
+@classmethod
+def launch(
+    cls,
+    save: str,
+    *,
+    output: str | Path,
+    ai: bool = False,
+    mods: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
+    load_timeout: float = 600,
+    mouse_policy: str = "shared",
+    background: bool = True,
+    console_scancode: int = 0x29,
+    ocr_language: str = "auto",
+) -> Game
+```
+
+Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Must be a plaintext (non-Ironman) save. |
+| `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
+| `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
+| `mods` | `()` | Mod descriptors written to `enabled_mods` in `dlc_load.json` before launch (preserving existing `disabled_dlcs`; restored on exit). |
+| `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. |
+| `load_timeout` | `600` | Maximum seconds to wait for `Setting idler 'In Game'` in `logs/debug.log`. |
+| `mouse_policy` | `"shared"` | Mouse loan policy: `"shared"`, `"autonomous"`, or `"keyboard_only"`. |
+| `background` | `True` | Captures the current foreground window before launch and attempts to restore it once CK3 takes focus. |
+| `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
+| `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
+
+Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails or CK3 fails to load.
+
+### `Game` Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| `process` | `subprocess.Popen` | Running `ck3.exe` subprocess. |
+| `debug_log` | `DebugLog` | Incremental reader for `logs/debug.log`. |
+| `guardian` | `Guardian` | Backup and restoration guard for this session. |
+| `output` | `Path` | Resolved output directory. |
+| `date` | `str \| None` | In-game date (`YYYY.M.D`) tracked by the pilot. |
+| `hwnd` | `int \| None` | Win32 handle of the CK3 window. |
+| `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
+| `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
+| `report` | `Report \| None` | Restoration summary populated by `close()`. |
+| `history` | `list[tuple[float, str]]` | `(timestamp, command)` pairs confirmed by `run()`. |
+
+### `Game` Methods
+
+#### `Game.run`
+
+```python
+def run(self, command: str, timeout: float = 15, duplicate_timeout: float = 60) -> None
+```
+
+Type a command into the console and wait for confirmation.
+
+Confirmation comes from `console_history.txt` (flushed immediately), unless `command` matches the last line already in the history: in that case CK3 does not rewrite `console_history.txt`, so confirmation falls back to `debug.log` (flushed in batches, hence `duplicate_timeout`).
+
+Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
+
+#### `Game.response`
+
+```python
+def response(self, command: str, timeout: float = 60) -> str
+```
+
+Return the console response to `command` read from `debug.log`.
+
+#### `Game.advance`
+
+```python
+def advance(self, days: int) -> None
+```
+
+Advance `days` in-game days while paused via `tick_day`. Raises `ValueError` if `days < 1`.
+
+#### `Game.advance_to`
+
+```python
+def advance_to(self, date: str) -> None
+```
+
+Advance to the target CK3 `date` string (`YYYY.M.D`). Raises `PilotError` if `self.date` is unknown or `date` is before `self.date`.
+
+#### `Game.save`
+
+```python
+def save(self, name: str, timeout: float = 300) -> Path
+```
+
+Write save `name`, wait for completion, verify its date, and move it to `output`.
+
+`name` must match `[A-Za-z0-9_\-]+` (`ValueError` otherwise). Raises `PilotError` if `<name>.ck3` already exists in `save games`, times out, has a `meta_date` mismatch against `self.date`, or cannot be moved.
+
+#### `Game.shortcut`
+
+```python
+def shortcut(self, name: str) -> None
+```
+
+Send a named shortcut from `game/gui/shortcuts.shortcuts`. Raises `PilotError` if the shortcut name is unknown (with close-match suggestions) or uses an unsupported modifier such as `shift`. See [Keyboard Handling](keyboard.md).
+
+#### `Game.close`
+
+```python
+def close(self) -> Report
+```
+
+Terminate CK3 and restore all player files through the guardian. Called automatically when exiting a `with` block (`__enter__` / `__exit__`). Idempotent: subsequent calls return the existing `self.report`.
+
+---
+
+## `Screen`
+
+```python
+from puppetking import Screen, text_matches
+```
+
+Windows Graphics Capture and OCR over the game's client area (experimental; requires `pip install -e ".[screen]"`). Accessible as `game.screen` on a launched `Game`.
+
+All `zone` tuples use client-area pixel coordinates `(left, top, right, bottom)`. When `ocr_language="auto"` is passed to `Game.launch()`, `pdx_settings.txt` values map as follows (`OCR_LANGUAGE_MAP` in `game.py`, defaulting to `"en"`): `l_english` → `"en"`, `l_french` → `"fr"`, `l_german` → `"de"`, `l_spanish` → `"es"`, `l_russian` → `"ru"`, `l_korean` → `"ko"`, `l_simp_chinese` → `"zh-Hans"`.
+
+### `Screen.__init__`
+
+```python
+def __init__(
+    self,
+    hwnd: int,
+    output_dir: Path | None = None,
+    ocr_command: list[str] | None = None,
+    log=None,
+    language: str = "en",
+)
+```
+
+### `Screen` Methods
+
+#### `Screen.capture`
+
+```python
+def capture(self) -> Image.Image
+```
+
+Capture the game window client area as an RGB PIL image.
+
+#### `Screen.read`
+
+```python
+def read(
+    self,
+    zone: tuple[int, int, int, int] | None = None,
+    image: Image.Image | None = None,
+) -> list[str]
+```
+
+Run OCR on a client-coordinate `zone` (upscaled 2x). If `image` is omitted, captures a fresh frame first.
+
+#### `Screen.contains`
+
+```python
+def contains(
+    self,
+    expected: str,
+    zone: tuple[int, int, int, int] | None = None,
+    image: Image.Image | None = None,
+    threshold: float = 0.8,
+) -> bool
+```
+
+Return `True` if any OCR line (or the joined lines) matches `expected`.
+
+#### `Screen.wait_for_text`
+
+```python
+def wait_for_text(
+    self,
+    expected: str,
+    zone: tuple[int, int, int, int] | None = None,
+    timeout: float = 10.0,
+    poll: float = 0.4,
+    threshold: float = 0.8,
+) -> Image.Image
+```
+
+Poll screen captures until `expected` is read, or raise `PilotError`. If `output_dir` is set, saves a `failure_<timestamp>.png` screenshot on timeout and includes its path in the error message.
+
+#### `Screen.close`
+
+```python
+def close(self) -> None
+```
+
+Stop the out-of-process OCR worker.
+
+### `text_matches`
+
+```python
+def text_matches(observed: str, expected: str, threshold: float = 0.8) -> bool
+```
+
+Fuzzy-compare OCR text against an expected string.
+
+---
+
+## `Mouse`
+
+```python
+from puppetking import Mouse
+```
+
+Coordinate bounded mouse loans according to the chosen policy (experimental; uses only the Python standard library). Accessible as `game.mouse` on a launched `Game`.
+
+### Policies (`mouse_policy`)
+
+- **`"shared"`** *(default)*: waits until the physical mouse has been idle for `idle` seconds (up to `max_wait`), emits a beep and logs a `warning`-second notice (cancelable by pressing `Pause`), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. Low-level hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) are installed lazily on the first `borrow()` call and removed by `Mouse.close()` / `Game.close()`. See [Security Policy](../SECURITY.md) for exact hook behavior.
+- **`"autonomous"`**: grants the loan immediately without waiting for inactivity or warning (for dedicated test machines), while keeping the `max_duration` safety timer, `Pause` abort, and cursor restoration.
+- **`"keyboard_only"`**: refuses every `borrow()` call with `PilotError` without installing any hooks.
+
+### `Mouse.__init__`
+
+```python
+def __init__(
+    self,
+    hwnd: int,
+    policy: str = "shared",
+    log=print,
+    idle: float = 2.0,
+    max_wait: float = 30.0,
+    warning: float = 3.0,
+)
+```
+
+### `Mouse` Methods
+
+#### `Mouse.borrow`
+
+```python
+@contextmanager
+def borrow(self, reason: str, max_duration: float = 3.0) -> Iterator[Loan]
+```
+
+Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. Raises `PilotError` if refused by policy, user activity, `Pause` key, or if low-level hooks fail to install.
+
+#### `Mouse.close`
+
+```python
+def close(self) -> None
+```
+
+Uninstall low-level hooks if they were installed.
+
+### `Loan`
+
+Permitted gestures during an active mouse loan (client coordinates). Yielded by `Mouse.borrow(...)`. Every gesture verifies the loan is still active and raises `PilotError` if cut by `max_duration` or the `Pause` key.
+
+#### `Loan.move`
+
+```python
+def move(self, x: int, y: int) -> None
+```
+
+Move the cursor to client coordinates `(x, y)` and wake the game.
+
+#### `Loan.hover`
+
+```python
+def hover(self, x: int, y: int, wait: float = 1.0) -> None
+```
+
+Move the cursor to `(x, y)` and wait `wait` seconds.
+
+#### `Loan.click`
+
+```python
+def click(self, x: int, y: int) -> None
+```
+
+Move the cursor to `(x, y)`, wait 0.15 s, then post a left click.
+
+---
+
+## `Guardian` and `Report`
+
+```python
+from puppetking import Guardian, Report
+```
+
+### `Guardian`
+
+Back up and restore CK3 player files around an automated session. See [Save Safety and Crash Recovery](safety.md) for full behavior and recovery steps.
+
+#### `Guardian.__init__`
+
+```python
+def __init__(self, user_dir: Path, backup_dir: Path)
+```
+
+#### `Guardian.files_to_copy`
+
+```python
+def files_to_copy(self, loaded_save: Path | None = None) -> list[Path]
+```
+
+Return the existing files that `protect` will back up.
+
+#### `Guardian.protect`
+
+```python
+def protect(self, loaded_save: Path | None = None) -> None
+```
+
+Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`.
+
+#### `Guardian.resume`
+
+```python
+@classmethod
+def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian
+```
+
+Reload a guardian from its saved snapshot after an interrupted run.
+
+#### `Guardian.restore`
+
+```python
+def restore(self, output_dir: Path) -> Report
+```
+
+Restore player files and move newly produced saves. Call while CK3 is closed.
+
+### `Report`
+
+```python
+@dataclass
+class Report:
+    restored: list[str]
+    moved: list[Path]
+    anomalies: list[str]
+```
+
+Summary returned by `Guardian.restore`.
+
+---
+
+## `PilotError`
+
+```python
+from puppetking import PilotError
+```
+
+```python
+class PilotError(RuntimeError):
+    """Raised when an automation step fails or a safety check refuses an operation."""
+```
+
+---
+
+## Helper Functions
+
+```python
+from puppetking import find_exe, find_user_dir, is_game_running, save_date
+```
+
+#### `find_exe`
+
+```python
+def find_exe() -> Path
+```
+
+Locate `ck3.exe` via `CK3_EXE`, Steam libraries, or the default Steam path.
+
+#### `find_user_dir`
+
+```python
+def find_user_dir() -> Path
+```
+
+Locate the CK3 user directory via `CK3_USER_DIR` or Windows Known Folder.
+
+#### `is_game_running`
+
+```python
+def is_game_running() -> bool
+```
+
+Return `True` if a `ck3.exe` process is currently running.
+
+#### `save_date`
+
+```python
+def save_date(path: Path) -> str | None
+```
+
+Extract `meta_date` from the plaintext header of a non-Ironman save.
+
+---
+
+## CLI
+
+```bash
+python -m puppetking doctor
+```
+
+Print environment diagnostics without launching CK3. Returns `0` when `ck3.exe` and the user directory exist (even if optional screen/OCR dependencies are absent), or `1` otherwise.

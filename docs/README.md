@@ -1,0 +1,21 @@
+# Documentation
+
+Index of Puppet King documentation. See also the [main README](../README.md) ([version française](../README.fr.md)).
+
+## Guides and Reference
+
+- [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
+- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
+- [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
+- [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.
+- [Measured Game Facts](measured-facts.md) — verified game-file facts (`[V]`), in-game measurements (`[T]` on CK3 1.21.1.1), and open measurements (`[?]`).
+- [Frequently Asked Questions](faq.md) — Ironman, multiplayer, Steam achievements, Steam Cloud, macOS/Linux, mods, game updates, and crash recovery.
+- [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, and reading tooltips with OCR.
+
+## Project Policies and Metadata
+
+- [Security Policy](../SECURITY.md) — details on Windows hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`), `PostMessageW`, and reporting vulnerabilities.
+- [Contributing](../CONTRIBUTING.md) — local dev setup, offline tests, Conventional Commits, and the game facts rule.
+- [Code of Conduct](../CODE_OF_CONDUCT.md) — community guidelines.
+- [Changelog](../CHANGELOG.md) — release history.
+- [Visual Credits](assets/CREDITS.md) — source and license for the project logo.

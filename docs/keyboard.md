@@ -32,3 +32,10 @@ with Game.launch("MySave_1066_09_15", output="results", console_scancode=0x2B) a
 ```
 
 Run `python -m puppetking doctor` to inspect your active Windows keyboard layout KLID when reporting layout issues.
+
+## See Also
+
+- [Documentation Index](README.md)
+- [Getting Started](getting-started.md)
+- [API Reference (`Game.launch`, `Game.shortcut`)](api.md#game)
+- [Measured Game Facts](measured-facts.md)
