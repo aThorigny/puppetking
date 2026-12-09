@@ -8,13 +8,9 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-12-09
 
-- Project logo (`docs/assets/logo.svg`, `docs/assets/CREDITS.md`) and restructured bilingual README (`README.md`, `README.fr.md`) with badges, features table, architecture diagram, feedback, and roadmap sections.
-- Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
-- GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
-
-## [0.1.0] - 2026-12-07
+First public release.
 
 ### Added
 
@@ -26,3 +22,9 @@ While the major version is `0`, the public API may change between minor releases
 - Experimental bounded mouse loans (`Mouse`, policies `"shared"`, `"autonomous"`, `"keyboard_only"`), using only the Python standard library.
 - `python -m puppetking doctor` diagnostic command.
 - Experimental `[screen]` extra: Windows Graphics Capture (`Screen`) and out-of-process Windows OCR worker (`OcrService`, `ocr_service.py`) with automatic game language detection from `pdx_settings.txt` (`ocr_language="auto"`).
+- Project logo (`docs/assets/logo.svg`, `docs/assets/CREDITS.md`) and restructured bilingual README (`README.md`, `README.fr.md`) with badges, features table, architecture diagram, feedback, and roadmap sections.
+- Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
+- GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
+
+[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/aThorigny/puppetking/releases/tag/v0.1.0
