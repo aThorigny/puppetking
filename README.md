@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Puppet King logo" width="120">
+<img src="docs/assets/logo.svg" alt="Puppet King logo" width="160">
 
 # Puppet King
 
-**Script Crusader Kings III from Python, without risking your saves**
+### Playwright for Crusader Kings III
+
+**Write end-to-end tests and game experiments for CK3 mods and tools in Python, without risking your saves.**
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
@@ -13,7 +15,7 @@
 [![CK3 1.21.1.1 tested](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](docs/measured-facts.md)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
-[Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](docs/README.md) · [Feedback](#feedback)
+[Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](docs/README.md) · [Roadmap](ROADMAP.md) · [Contributing](#contributing)
 
 *[Version française](README.fr.md)*
 
@@ -21,17 +23,44 @@
 
 > Puppet King is an unofficial, fan-made tool. It is not affiliated with, endorsed by, or sponsored by Paradox Interactive. Crusader Kings III is a trademark of Paradox Interactive AB.
 
-<!-- ![Puppet King running a scripted test](docs/assets/demo.gif) -->
+Puppet King drives **Crusader Kings III** from Python scripts: launch a save in `-debug_mode`, run console commands in the background, advance in-game days, collect clean saves, and restore your player files when the run finishes.
 
-Puppet King drives **Crusader Kings III** from Python scripts: launch a save in `-debug_mode`, run console commands in the background, advance in-game days, collect clean saves, and automatically restore every modified player file when the run finishes.
+<!-- ![Puppet King running a scripted test](docs/assets/demo.gif) -->
 
 ## Why Puppet King?
 
-- **Reproducible experiments**: re-run the same scenario ten times from the exact same save and compare the resulting saves.
-- **No manual clicking**: console commands, time advance, and saves run in the background while you keep using your computer.
-- **No risk to your real campaign**: `Guardian` snapshots `save games` and backs up your saves and launcher files before launch, then restores them on exit.
-- **Clean output separation**: saves created during a run are moved to your `output` folder, away from `save games` and Steam Cloud.
-- **End-of-run report**: `game.report` lists every restored file, every moved save, and any unexpected anomaly.
+Puppet King was born while building tools and content for Crusader Kings III. The more the project grew, the more every change needed to be checked in the real game: does the effect fire, does the value move the way the wiki says, does the save still load after the last patch? Some mechanics are barely documented at all, so the only way to know is to observe them in game, again and again.
+
+On the web, this problem was solved long ago. Tools like **Playwright** and **Selenium** open a real browser, click through a real page, and check the result, so developers never have to repeat the same manual check. Puppet King brings that idea to CK3: it opens the real game, loads a real save, drives the console, advances time, and collects the resulting saves, then restores the loaded save, autosaves, and settings files when the run ends.
+
+Like Playwright, it is meant to be two things at once:
+
+- 🧪 **A simple end-to-end testing tool** for mod and content creators, so they can work faster, with more control and more peace of mind.
+- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, starting with Python scripts today and an [MCP server](ROADMAP.md#later) tomorrow.
+
+## Who Is It For?
+
+| You are... | Puppet King helps you... |
+|---|---|
+| 🛠️ **A mod author** | check that your events and effects actually work in a live game, after every change and every patch |
+| 💻 **A tool developer** | produce real saves from controlled scenarios to test your parser, planner, or analyzer |
+| 🔬 **A mechanics researcher** | measure how a value changes over days or years, from the exact same save, as many times as you need |
+| 🤖 **An AI or automation tinkerer** | give an agent a safe, scripted way to drive and observe the game without touching your real campaign |
+
+## What It Is Not
+
+- 🚫 **Not a bot.** Puppet King does not play your campaign for you, and it is not meant to.
+- 🚫 **Not for multiplayer or Ironman.** Console commands are disabled in Ironman, and Ironman saves are refused before launch. Never use it in a multiplayer game: Puppet King cannot detect a multiplayer session, so this rule is up to you.
+- 🚫 **Not a mod.** It does not modify the game's installation and ships no game files.
+
+## What It Does Today
+
+- 🔁 **Reproducible experiments**: re-run the same scenario ten times from the exact same save and compare the resulting saves.
+- ⚙️ **No manual clicking**: console commands, time advance, and saves run in the background while you keep using your computer.
+- 🛡️ **No risk to your real campaign**: `Guardian` snapshots `save games` and backs up the loaded save, autosaves, and launcher files before launch, then restores them on exit.
+- 📁 **Clean output separation**: saves created during a run are moved to your `output` folder, away from `save games` and Steam Cloud.
+- 📋 **End-of-run report**: `game.report` lists every restored file, every moved save, and any unexpected anomaly.
+- 👁️ **Experimental screen reading**: capture the game window in the background, read text with Windows OCR, and wait for a given text to appear on screen.
 
 ## Installation
 
@@ -121,15 +150,16 @@ When the `with` block exits, newly created saves are moved to `output` and every
 
 ## Keyboard and Experimental UI
 
-- **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default) — see [`docs/keyboard.md`](docs/keyboard.md).
-- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library — see [`docs/api.md`](docs/api.md#screen) and [`SECURITY.md`](SECURITY.md).
+- **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default). See [`docs/keyboard.md`](docs/keyboard.md).
+- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library. See [`docs/api.md`](docs/api.md#screen) and [`SECURITY.md`](SECURITY.md).
 
 ## Limitations
 
 - **Windows only**: relies on Win32 window messages, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR, and low-level hooks.
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
-- **Never use on Ironman or multiplayer**: Ironman/binary saves are rejected before launch because console commands are disabled in Ironman.
+- **Never use on Ironman or multiplayer**: Ironman/binary saves are rejected before launch because console commands are disabled in Ironman; multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
+- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](ROADMAP.md#disk-footprint-and-performance)).
 
 See [`docs/faq.md`](docs/faq.md) for answers to common questions.
 
@@ -137,34 +167,41 @@ See [`docs/faq.md`](docs/faq.md) for answers to common questions.
 
 All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the tested game version (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](docs/measured-facts.md).
 
-## Feedback
+## Roadmap
 
-Puppet King is in **alpha** and early real-world feedback is very welcome. We are especially interested in hearing about:
+Where Puppet King is heading, in short:
+
+- 🚀 **Now (v0.1)**: real-world feedback, closing the open `[?]` questions, a demo GIF recorded by Puppet King itself.
+- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, PyPI, and a smaller disk footprint.
+- 🔭 **Later**: an MCP server for AI agents, unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
+
+Read the full [ROADMAP.md](ROADMAP.md), and tell us what matters most to you.
+
+## Contributing
+
+Puppet King is young, and every bit of help counts: a bug report, a test on your keyboard layout, an example script, or a pull request.
+
+- Start with the [contributing guide](CONTRIBUTING.md), then look for items marked **good first issue** in the [roadmap](ROADMAP.md).
+- Ask questions or share ideas in **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
+- Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`.
+
+We are especially interested in hearing about:
 
 - **Your use cases**: mod-testing setups, balance experiments, or workflows that feel awkward today.
 - **Game updates**: anything that breaks after a Crusader Kings III patch.
 - **QWERTY and other keyboard layouts**: real-world reports on named shortcuts (`game.shortcut`) and `console_scancode`.
 - **Loaded mods**: testing `Game.launch(..., mods=(...))` with real mods.
 
-Where to reach us:
+If Puppet King saves you time, a star on GitHub helps other modders find it.
 
-- Ask questions or share ideas in **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
-- Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`.
+## Related Tools
 
-## Roadmap
+Puppet King works alongside other great tools from the Paradox modding community:
 
-- **v0.2**: publish Puppet King on PyPI (`pip install puppetking`).
-- **In-game measurements**: measure and verify the remaining `[?]` items in [`docs/measured-facts.md`](docs/measured-facts.md) (repeated console commands, OCR after mouse loans, QWERTY letter shortcuts, live mod loading via `dlc_load.json`, and calendar leap years).
-- **Later**: dedicated documentation site.
+- **[ck3-tiger](https://github.com/amtep/tiger)**: a static validator that checks mod files for errors without launching the game. Run it first, then use Puppet King to see how the mod behaves in a live game.
+- **[pdx-test-runner](https://github.com/kaiser-chris/pdx-test-runner)**: launches the game in the background, runs the engine's own scripted tests, and produces a report (its example targets Victoria 3).
 
-## Related Projects
-
-Puppet King complements existing CK3 modding tools:
-
-- **[pdx-test-runner](https://github.com/kaiser-chris/pdx-test-runner)** (Go, MIT): runs scripted game tests headlessly without console sessions, save management, or screen capture.
-- **[ck3-tiger](https://github.com/amtep/tiger)**: validates mod files statically without launching the game.
-
-Puppet King covers the live-session layer: loading a real save, driving console commands, advancing time, collecting saves, and optionally reading the UI.
+Puppet King takes a different angle: like Playwright for a browser, it drives a real game session from the outside. It loads a real save, types console commands, advances time, collects saves, and can read the screen, then restores your files when the run ends.
 
 ## Acknowledgements
 

@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Logo Puppet King" width="120">
+<img src="docs/assets/logo.svg" alt="Logo Puppet King" width="160">
 
 # Puppet King
 
-**Pilotez Crusader Kings III depuis Python, sans risquer vos sauvegardes**
+### Playwright pour Crusader Kings III
+
+**Écrivez en Python des tests de bout en bout et des expériences en jeu pour vos mods et outils CK3, sans risquer vos sauvegardes.**
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
@@ -13,7 +15,7 @@
 [![CK3 1.21.1.1 testé](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](docs/measured-facts.md)
 ![Statut : alpha](https://img.shields.io/badge/status-alpha-orange)
 
-[Installation](#installation) · [Démarrage rapide](#démarrage-rapide-en-5-minutes) · [Documentation](docs/README.md) · [Retours](#retours)
+[Pourquoi](#pourquoi-puppet-king-) · [Installation](#installation) · [Démarrage rapide](#démarrage-rapide-en-5-minutes) · [Documentation](docs/README.md) · [Feuille de route](ROADMAP.md) · [Contribuer](#contribuer)
 
 *[English version](README.md)*
 
@@ -21,17 +23,44 @@
 
 > Puppet King est un outil non officiel, créé par des joueurs. Il n'est ni affilié à, ni approuvé par, ni parrainé par Paradox Interactive. Crusader Kings III est une marque déposée de Paradox Interactive AB.
 
-<!-- ![Puppet King exécutant un test scripté](docs/assets/demo.gif) -->
+Puppet King pilote **Crusader Kings III** depuis des scripts Python : lancer une partie en `-debug_mode`, exécuter des commandes console en arrière-plan, faire avancer les jours en jeu, récupérer des sauvegardes propres et remettre en place les fichiers du joueur à la fin de la session.
 
-Puppet King permet de piloter **Crusader Kings III** depuis des scripts Python : lancer une partie en `-debug_mode`, exécuter des commandes console en arrière-plan, faire avancer les jours en jeu, récupérer des sauvegardes propres et remettre automatiquement en place tous les fichiers du joueur à la fermeture.
+<!-- ![Puppet King exécutant un test scripté](docs/assets/demo.gif) -->
 
 ## Pourquoi Puppet King ?
 
-- **Expériences reproductibles** : relancez dix fois le même scénario à partir de la même sauvegarde et comparez les résultats.
-- **Aucun clic manuel** : les commandes console, l'avance du temps et les sauvegardes tournent en arrière-plan pendant que vous continuez à utiliser votre PC.
-- **Sans risque pour votre vraie partie** : `Guardian` relève l'état de `save games` et copie vos sauvegardes et fichiers du lanceur avant le démarrage, puis les restaure à la sortie.
-- **Sauvegardes rangées à part** : les sauvegardes produites pendant la session sont déplacées dans votre dossier `output`, hors de `save games` et du Steam Cloud.
-- **Rapport de fin de session** : `game.report` indique chaque fichier restauré, chaque sauvegarde déplacée et toute anomalie éventuelle.
+Puppet King est né pendant le développement d'outils et de contenus pour Crusader Kings III. Plus le projet grandissait, plus chaque changement devait être vérifié dans le vrai jeu : l'effet se déclenche-t-il, la valeur évolue-t-elle comme le dit le wiki, la sauvegarde se charge-t-elle encore après le dernier correctif ? Certaines mécaniques sont à peine documentées : la seule façon de savoir est de les observer en jeu, encore et encore.
+
+Sur le web, ce problème est réglé depuis longtemps. Des outils comme **Playwright** et **Selenium** ouvrent un vrai navigateur, parcourent une vraie page et vérifient le résultat, pour que personne n'ait à refaire la même vérification à la main. Puppet King apporte cette idée à CK3 : il ouvre le vrai jeu, charge une vraie sauvegarde, pilote la console, fait avancer le temps et récupère les sauvegardes produites, puis restaure la sauvegarde chargée, les autosaves et les fichiers de réglages à la fin de la session.
+
+Comme Playwright, il veut être deux choses à la fois :
+
+- 🧪 **Un outil simple de tests de bout en bout** pour les créateurs de mods et de contenus, pour travailler plus vite, avec plus de contrôle et plus de sérénité.
+- 🤖 **Une porte d'entrée sûre pour les agents d'IA** qui veulent piloter et observer le jeu : des scripts Python aujourd'hui, un [serveur MCP](ROADMAP.md#later) demain.
+
+## À qui s'adresse-t-il ?
+
+| Vous êtes... | Puppet King vous aide à... |
+|---|---|
+| 🛠️ **Auteur de mods** | vérifier que vos évènements et effets fonctionnent vraiment dans une partie en cours, après chaque changement et chaque correctif |
+| 💻 **Développeur d'outils** | produire de vraies sauvegardes à partir de scénarios maîtrisés pour tester votre lecteur de sauvegardes, votre planificateur ou votre analyseur |
+| 🔬 **Chercheur de mécaniques** | mesurer l'évolution d'une valeur sur des jours ou des années, depuis la même sauvegarde, autant de fois que nécessaire |
+| 🤖 **Amateur d'IA ou d'automatisation** | donner à un agent un moyen sûr et scripté de piloter et d'observer le jeu sans toucher à votre vraie partie |
+
+## Ce qu'il n'est pas
+
+- 🚫 **Pas un bot.** Puppet King ne joue pas votre partie à votre place, et ce n'est pas son but.
+- 🚫 **Ni pour le multijoueur, ni pour l'Ironman.** La console est désactivée en Ironman, et les sauvegardes Ironman sont refusées avant le lancement. Ne l'utilisez jamais dans une partie multijoueur : Puppet King ne sait pas détecter une session multijoueur, cette règle dépend donc de vous.
+- 🚫 **Pas un mod.** Il ne modifie pas l'installation du jeu et ne distribue aucun fichier du jeu.
+
+## Ce qu'il fait aujourd'hui
+
+- 🔁 **Expériences reproductibles** : relancez dix fois le même scénario à partir de la même sauvegarde et comparez les résultats.
+- ⚙️ **Aucun clic manuel** : les commandes console, l'avance du temps et les sauvegardes tournent en arrière-plan pendant que vous continuez à utiliser votre PC.
+- 🛡️ **Sans risque pour votre vraie partie** : `Guardian` relève l'état de `save games` et copie la sauvegarde chargée, les autosaves et les fichiers du lanceur avant le démarrage, puis les restaure à la sortie.
+- 📁 **Sauvegardes rangées à part** : les sauvegardes produites pendant la session sont déplacées dans votre dossier `output`, hors de `save games` et du Steam Cloud.
+- 📋 **Rapport de fin de session** : `game.report` indique chaque fichier restauré, chaque sauvegarde déplacée et toute anomalie éventuelle.
+- 👁️ **Lecture d'écran expérimentale** : capturer la fenêtre du jeu en arrière-plan, lire le texte avec l'OCR Windows et attendre qu'un texte donné apparaisse.
 
 ## Installation
 
@@ -121,50 +150,58 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 
 ## Clavier et interface expérimentale
 
-- **Clavier** : le texte des commandes part en Unicode (`WM_CHAR`) et les raccourcis nommés à base de lettres utilisent leur code virtuel ; seule la touche d'ouverture de la console dépend de la position physique (`console_scancode=0x29` par défaut) — voir [`docs/keyboard.md`](docs/keyboard.md).
-- **Capture d'écran, OCR et prêts de souris** : installez `pip install -e ".[screen]"` pour capturer la zone client et exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) ; les prêts de souris bornés (`"shared"`, `"autonomous"` ou `"keyboard_only"`) n'utilisent que la bibliothèque standard — voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
+- **Clavier** : le texte des commandes part en Unicode (`WM_CHAR`) et les raccourcis nommés à base de lettres utilisent leur code virtuel ; seule la touche d'ouverture de la console dépend de la position physique (`console_scancode=0x29` par défaut) ; voir [`docs/keyboard.md`](docs/keyboard.md).
+- **Capture d'écran, OCR et prêts de souris** : installez `pip install -e ".[screen]"` pour capturer la zone client et exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) ; les prêts de souris bornés (`"shared"`, `"autonomous"` ou `"keyboard_only"`) n'utilisent que la bibliothèque standard ; voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
 
 ## Limites
 
 - **Windows uniquement** : s'appuie sur les messages de fenêtre Win32, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR et des crochets bas niveau.
 - **`-debug_mode` obligatoire** : les succès Steam sont désactivés pendant les sessions automatisées.
-- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman ou binaires sont refusées avant le lancement, car la console y est désactivée.
+- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman ou binaires sont refusées avant le lancement, car la console y est désactivée ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
 - **Couche UI expérimentale** : la capture et l'OCR demandent une fenêtre non réduite et les dépendances `[screen]`.
+- **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement (le nettoyage automatique est prévu dans la [feuille de route](ROADMAP.md#disk-footprint-and-performance)).
 
 Voir [`docs/faq.md`](docs/faq.md) pour les questions fréquentes.
 
 ## Faits mesurés
 
-Les comportements vérifiés sur **CK3 1.21.1.1** (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont regroupés dans [`docs/measured-facts.md`](docs/measured-facts.md).
+Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont consignées, avec la version testée (**CK3 1.21.1.1**), dans [`docs/measured-facts.md`](docs/measured-facts.md).
 
-## Retours
+## Feuille de route
 
-Puppet King est en **alpha** et vos retours sur des cas réels sont précieux. Nous cherchons notamment à savoir :
+En bref, la direction de Puppet King :
+
+- 🚀 **Maintenant (v0.1)** : retours d'usage réels, vérification des points `[?]` encore ouverts, une animation de démo enregistrée par Puppet King lui-même.
+- 🧭 **Ensuite** : intégration à pytest, rapport markdown et sauvegarde conservée en cas d'échec, lecture des sauvegardes et vérifications, traces et vidéo, scénarios sans code, tests de mods, filet de sécurité après un correctif du jeu, enregistreur de scripts, suivi de valeurs dans le temps, PyPI et une empreinte disque réduite.
+- 🔭 **Plus tard** : un serveur MCP pour les agents d'IA, des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
+
+Lisez la [feuille de route complète](ROADMAP.md) (en anglais) et dites-nous ce qui compte le plus pour vous.
+
+## Contribuer
+
+Puppet King est jeune, et toute aide compte : un signalement de bug, un essai sur votre disposition de clavier, un script d'exemple ou une pull request.
+
+- Commencez par le [guide de contribution](CONTRIBUTING.md), puis cherchez les éléments marqués **good first issue** dans la [feuille de route](ROADMAP.md).
+- Posez vos questions et proposez vos idées dans **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
+- Signalez les bugs ou régressions après mise à jour dans **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** en joignant la sortie de `python -m puppetking doctor`.
+
+Nous cherchons notamment à connaître :
 
 - **Vos usages** : tests de mods, expériences d'équilibrage ou enchaînements encore peu pratiques.
 - **Mises à jour du jeu** : tout ce qui casse après un correctif de Crusader Kings III.
 - **Claviers QWERTY et autres dispositions** : retours en jeu sur les raccourcis nommés (`game.shortcut`) et `console_scancode`.
 - **Mods chargés** : essais de `Game.launch(..., mods=(...))` avec de vrais mods.
 
-Pour nous joindre :
+Si Puppet King vous fait gagner du temps, une étoile sur GitHub aide d'autres moddeurs à le trouver.
 
-- Posez vos questions et proposez vos idées dans **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
-- Signalez les bugs ou régressions après mise à jour dans **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** en joignant la sortie de `python -m puppetking doctor`.
+## Outils voisins
 
-## Feuille de route
+Puppet King fonctionne aux côtés d'autres très bons outils de la communauté de modding Paradox :
 
-- **v0.2** : publication de Puppet King sur PyPI (`pip install puppetking`).
-- **Mesures en jeu** : vérifier les points marqués `[?]` dans [`docs/measured-facts.md`](docs/measured-facts.md) (commandes console répétées, stabilité de l'OCR après un prêt de souris, raccourcis lettres en QWERTY, chargement de mods via `dlc_load.json` et années bissextiles).
-- **Plus tard** : site de documentation dédié.
+- **[ck3-tiger](https://github.com/amtep/tiger)** : un validateur statique qui cherche les erreurs dans les fichiers d'un mod sans lancer le jeu. Lancez-le d'abord, puis utilisez Puppet King pour voir comment le mod se comporte dans une vraie partie.
+- **[pdx-test-runner](https://github.com/kaiser-chris/pdx-test-runner)** : lance le jeu en arrière-plan, exécute les tests scriptés du moteur et produit un rapport (son exemple porte sur Victoria 3).
 
-## Projets voisins
-
-Puppet King complète d'autres outils de modding CK3 :
-
-- **[pdx-test-runner](https://github.com/kaiser-chris/pdx-test-runner)** (Go, MIT) : exécute les tests scriptés du jeu sans console, gestion de sauvegardes ni capture d'écran.
-- **[ck3-tiger](https://github.com/amtep/tiger)** : vérifie statiquement les fichiers d'un mod sans lancer le jeu.
-
-Puppet King couvre l'exécution d'une vraie partie chargée : console, avance du temps, sauvegardes et lecture optionnelle de l'interface.
+Puppet King adopte un autre angle : comme Playwright pour un navigateur, il pilote une vraie partie depuis l'extérieur. Il charge une vraie sauvegarde, tape des commandes console, fait avancer le temps, récupère les sauvegardes et peut lire l'écran, puis restaure vos fichiers à la fin de la session.
 
 ## Remerciements
 
