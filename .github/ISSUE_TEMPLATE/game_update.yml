@@ -1,6 +1,6 @@
 name: Game update compatibility
 description: Report a Crusader Kings III patch that changed behavior or broke Puppet King
-labels: ["game-update"]
+labels: ["game-update", "status: needs triage"]
 body:
   - type: input
     id: game_version

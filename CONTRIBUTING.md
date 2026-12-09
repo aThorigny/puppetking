@@ -30,9 +30,15 @@ Several contributions are often in progress at the same time. These rules keep t
 ### 1. Start from an issue
 
 - Every change starts from an issue. Small fixes can use a bug report; planned work uses the **Development task** form.
+- Larger goals are written as an **Epic**: a user story ("As a mod author, I want ..., so that ...") with acceptance criteria. Each piece of work is a **Development task** attached to the epic as a GitHub sub-issue. Technical sub-steps stay as checkboxes inside a task, not as separate issues.
+- Task titles follow Conventional Commits with the area as scope, for example `feat(screen): read the date from the top bar`.
 - A task lists its acceptance criteria, its area and the files it is likely to touch. If you cannot fill those in, the task is not ready yet: discuss it first.
 - Issues labelled `status: ready` can be picked up. Comment on the issue before starting so it can be marked `status: in progress`; this avoids two people working on the same thing.
 - Two tasks in progress should not touch the same files. If they must, the second one waits (`status: blocked`, with "Depends on #N" in the issue).
+
+#### UX/UI mockups first
+
+Any feature with a graphical part (a report, a viewer, a chart, a window...) gets a UX/UI pass before development: mockups are added to the epic (or the task) in its **UX/UI mockups** field and approved by the maintainer. Development tasks with a graphical part are not marked `status: ready` before that. Mockups must not use generative AI or images from the game.
 
 ### 2. Branch
 
@@ -63,6 +69,10 @@ Several contributions are often in progress at the same time. These rules keep t
 | Label | Meaning |
 |---|---|
 | `bug`, `enhancement`, `documentation` | Kind of change |
+| `epic` | User-facing goal split into tasks (sub-issues) |
+| `task` | Scoped piece of work: one branch, one pull request |
+| `priority: P1`, `priority: P2`, `priority: P3` | P1: needed for the next release; P2: planned; P3: nice to have |
+| `needs: ux-ui` | Has a graphical part: mockups must be approved before development |
 | `game-update` | Behavior changed after a Crusader Kings III patch |
 | `area: core`, `area: guardian`, `area: screen`, `area: mouse`, `area: docs`, `area: ci` | Part of the code base touched; used to spot overlapping work |
 | `status: needs triage` | New issue, not reviewed yet |
@@ -72,7 +82,7 @@ Several contributions are often in progress at the same time. These rules keep t
 | `needs-game` | Needs a measurement in the real game; cannot be finished with unit tests alone |
 | `good first issue`, `help wanted` | Good entry points for new contributors |
 
-Milestones (`v0.2`, `v0.3`) follow [`ROADMAP.md`](ROADMAP.md).
+Milestones (`v0.2`, `v0.3`) follow [`ROADMAP.md`](ROADMAP.md): one milestone per version, set on epics and tasks.
 
 ## Game Facts Rule
 

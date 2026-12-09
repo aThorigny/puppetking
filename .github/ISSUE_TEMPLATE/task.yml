@@ -1,17 +1,36 @@
 name: Development task
-description: A scoped piece of work ready to be picked up (usually drawn from the roadmap)
-labels: ["status: needs triage"]
+description: A scoped piece of work ready to be picked up (usually part of an epic)
+title: "<type>(<area>): <short description>"
+labels: ["task", "status: needs triage"]
 body:
   - type: markdown
     attributes:
       value: |
         One task = one branch = one pull request. Keep it small enough to be reviewed in one sitting.
-        If you only have an idea, open a Discussion or a feature request instead.
+        **Title**: Conventional Commits style, for example `feat(screen): read the date from the top bar` or `fix(console): support QWERTY console key`.
+        Technical sub-steps go in the acceptance criteria as checkboxes, not in separate issues.
+        If you only have an idea, open a Feature idea instead.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this task exists. Link the parent epic and the ROADMAP.md section.
+      placeholder: |
+        Part of #12. Roadmap: https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#test-like-playwright
+    validations:
+      required: true
   - type: textarea
     id: goal
     attributes:
       label: Goal
-      description: What should be true once this task is done, and why it matters. Link the roadmap item if there is one.
+      description: What should be true once this task is done.
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: What this task must not do, to keep the pull request focused.
     validations:
       required: true
   - type: textarea
@@ -22,6 +41,26 @@ body:
       placeholder: |
         - [ ] `game.report()` writes `report.md` in the output folder
         - [ ] Unit tests cover a passed and a failed check
+        - [ ] `docs/api.md` documents `game.report()`
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Tests expected
+      description: Which unit tests to add or change, and any manual check.
+      placeholder: |
+        tests/test_report.py: passed check, failed check, empty scenario
+    validations:
+      required: true
+  - type: dropdown
+    id: needs_game
+    attributes:
+      label: Does this task need the game running?
+      description: Unit tests never launch the game. Pick "yes" only if a fact must be measured in game before or after the code change.
+      options:
+        - No, it can be done and tested offline
+        - Yes, an in-game measurement is needed
     validations:
       required: true
   - type: dropdown
@@ -50,28 +89,20 @@ body:
         docs/api.md
     validations:
       required: true
-  - type: textarea
-    id: out_of_scope
-    attributes:
-      label: Out of scope
-      description: What this task must not do, to keep the pull request focused.
   - type: input
     id: depends_on
     attributes:
-      label: Depends on
+      label: Dependencies
       description: Issues or pull requests that must be merged first (e.g. "#12"). Leave empty if none.
-  - type: dropdown
-    id: needs_game
-    attributes:
-      label: Does this task need the game?
-      description: Unit tests never launch the game. Pick "yes" only if a fact must be measured in game before or after the code change.
-      options:
-        - No, it can be done and tested offline
-        - Yes, an in-game measurement is needed
-    validations:
-      required: true
   - type: textarea
     id: game_facts
     attributes:
       label: Game facts involved
       description: Any Crusader Kings III behavior this task relies on, tagged `[V]` (verified in a game file), `[T]` (measured in game) or `[?]` (not measured yet). See CONTRIBUTING.md.
+  - type: textarea
+    id: ux_ui
+    attributes:
+      label: UX/UI mockups
+      description: |
+        Required if the task has a graphical part: link the approved mockups (usually in the parent epic). Development does not start before they are approved.
+        Leave empty if there is no graphical part.

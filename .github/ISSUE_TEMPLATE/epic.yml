@@ -1,0 +1,59 @@
+name: Epic
+description: A user-facing goal split into tasks (maintainers)
+title: "Epic: "
+labels: ["epic", "status: needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An epic describes **what users get**, not how it is built. Each piece of work is a separate **Development task**, attached to this epic as a sub-issue.
+        The epic is closed when all its sub-issues are closed and every acceptance criterion below is checked.
+  - type: textarea
+    id: user_story
+    attributes:
+      label: User story
+      placeholder: |
+        As a mod author, I want ..., so that ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why now, and the related item in ROADMAP.md (link to the section).
+      placeholder: |
+        Roadmap: https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#test-like-playwright
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What a user can observe once the epic is done. Each criterion must be checkable.
+      placeholder: |
+        - [ ] A failed scenario produces `report.md` listing each check and its result
+        - [ ] The report links the captures taken before and after each command
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: What this epic deliberately does not cover.
+  - type: textarea
+    id: ux_ui
+    attributes:
+      label: UX/UI mockups
+      description: |
+        Required if the epic has a graphical part (report, viewer, chart, window...): link or attach the mockups and the decisions taken.
+        Development tasks with a graphical part do not start before the mockups are approved. Leave empty if there is no graphical part.
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: |
+        Attach each task as a sub-issue (the "Create sub-issue" button below the description).
+        Use this field only for tasks that do not exist yet.
+      placeholder: |
+        - feat(report): write report.md at the end of a scenario
+        - docs(report): document the report format
