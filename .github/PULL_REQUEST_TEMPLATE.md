@@ -1,6 +1,17 @@
+<!-- PR title: Conventional Commits, e.g. "feat: add markdown report". It becomes the squashed commit on main. -->
+
+Closes #
+
 ## Summary
 
 - What does this pull request change and why?
+
+## Changelog entry
+
+<!-- One line for CHANGELOG.md, written for users, or "None" for internal changes. Do not edit CHANGELOG.md in this PR: entries are gathered at release time. -->
+
+- Section (Added / Changed / Fixed / Removed): 
+- Entry: 
 
 ## Tests Run
 
@@ -14,6 +25,7 @@
 
 ## Checklist
 
-- [ ] `CHANGELOG.md` updated (if user-visible)
+- [ ] Branch is up to date with `main` (rebased, no merge commits)
+- [ ] Only the files listed in the linked issue are touched, or the extra ones are explained above
 - [ ] Documentation updated (`README.md`, `docs/`) if needed
 - [ ] No private paths, saves, screenshots, or game files added
