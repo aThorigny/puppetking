@@ -23,15 +23,56 @@ ruff check
 
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
-## Pull Requests and Commits
+## Workflow
 
-- **One pull request per topic**: keep changes focused and reviewable.
-- **Conventional Commits**: write commit messages and PR titles in English, in the imperative mood, without a trailing period:
+Several contributions are often in progress at the same time. These rules keep them from colliding.
+
+### 1. Start from an issue
+
+- Every change starts from an issue. Small fixes can use a bug report; planned work uses the **Development task** form.
+- A task lists its acceptance criteria, its area and the files it is likely to touch. If you cannot fill those in, the task is not ready yet: discuss it first.
+- Issues labelled `status: ready` can be picked up. Comment on the issue before starting so it can be marked `status: in progress`; this avoids two people working on the same thing.
+- Two tasks in progress should not touch the same files. If they must, the second one waits (`status: blocked`, with "Depends on #N" in the issue).
+
+### 2. Branch
+
+- Branch from an up-to-date `main`, one branch per issue.
+- Name: `<type>/<issue-number>-<short-topic>`, for example `feat/14-markdown-report` or `fix/21-qwerty-console-key`.
+- Never commit directly to `main`; it is protected.
+
+### 3. Commits
+
+- **Conventional Commits**: write commit messages in English, in the imperative mood, without a trailing period:
   - `feat: add Steam library discovery`
   - `fix: restore dlc_load.json when launch fails`
   - `docs: document console scancode override`
   - `test: cover low disk space launch guard`
-- **Update `CHANGELOG.md`** under the relevant section for user-visible changes.
+- Commits on branches must be **signed** (SSH or GPG); `main` rejects unsigned commits.
+- Keep the branch up to date by rebasing on `main`, not by merging `main` into it.
+
+### 4. Pull request
+
+- **One pull request per issue**: keep changes focused and reviewable. Open it as a **draft** early, with `Closes #N` in the description.
+- The PR title follows Conventional Commits: it becomes the commit message on `main`, because pull requests are **squash-merged**.
+- Fill in the **Changelog entry** section of the template instead of editing `CHANGELOG.md`. Entries are gathered into `CHANGELOG.md` when a release is prepared, so parallel pull requests do not conflict on that file.
+- Mark the PR ready for review only when `pytest` and `ruff` pass locally and in CI (Windows, Python 3.11 and 3.12), and add a short comment saying what was done, what was tested, and what is still open.
+- All review conversations must be resolved before merging. The maintainer merges.
+
+## Labels
+
+| Label | Meaning |
+|---|---|
+| `bug`, `enhancement`, `documentation` | Kind of change |
+| `game-update` | Behavior changed after a Crusader Kings III patch |
+| `area: core`, `area: guardian`, `area: screen`, `area: mouse`, `area: docs`, `area: ci` | Part of the code base touched; used to spot overlapping work |
+| `status: needs triage` | New issue, not reviewed yet |
+| `status: ready` | Scoped and ready to be picked up |
+| `status: in progress` | Someone is working on it (see the linked branch or draft PR) |
+| `status: blocked` | Waiting on another issue or on a measurement |
+| `needs-game` | Needs a measurement in the real game; cannot be finished with unit tests alone |
+| `good first issue`, `help wanted` | Good entry points for new contributors |
+
+Milestones (`v0.2`, `v0.3`) follow [`ROADMAP.md`](ROADMAP.md).
 
 ## Game Facts Rule
 

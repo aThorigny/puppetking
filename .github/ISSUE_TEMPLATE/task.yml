@@ -1,0 +1,77 @@
+name: Development task
+description: A scoped piece of work ready to be picked up (usually drawn from the roadmap)
+labels: ["status: needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One task = one branch = one pull request. Keep it small enough to be reviewed in one sitting.
+        If you only have an idea, open a Discussion or a feature request instead.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should be true once this task is done, and why it matters. Link the roadmap item if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkable statements. Each one should be provable by a unit test, a command, or a documented measurement.
+      placeholder: |
+        - [ ] `game.report()` writes `report.md` in the output folder
+        - [ ] Unit tests cover a passed and a failed check
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Main part of the code base this task touches. Used to avoid two tasks editing the same files at the same time.
+      multiple: true
+      options:
+        - Core (launch, console, time, saves, doctor)
+        - Guardian (player file protection)
+        - Screen and OCR
+        - Mouse
+        - Documentation
+        - CI and tooling
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files likely touched
+      description: Paths relative to the repository root. New files count too.
+      placeholder: |
+        src/puppetking/report.py (new)
+        tests/test_report.py (new)
+        docs/api.md
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: What this task must not do, to keep the pull request focused.
+  - type: input
+    id: depends_on
+    attributes:
+      label: Depends on
+      description: Issues or pull requests that must be merged first (e.g. "#12"). Leave empty if none.
+  - type: dropdown
+    id: needs_game
+    attributes:
+      label: Does this task need the game?
+      description: Unit tests never launch the game. Pick "yes" only if a fact must be measured in game before or after the code change.
+      options:
+        - No, it can be done and tested offline
+        - Yes, an in-game measurement is needed
+    validations:
+      required: true
+  - type: textarea
+    id: game_facts
+    attributes:
+      label: Game facts involved
+      description: Any Crusader Kings III behavior this task relies on, tagged `[V]` (verified in a game file), `[T]` (measured in game) or `[?]` (not measured yet). See CONTRIBUTING.md.
