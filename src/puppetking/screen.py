@@ -38,7 +38,8 @@ from .game import PilotError
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 _DPI_INITIALIZED = False
-_MSG_DEPS = "optional dependency missing: pip install puppetking[screen]"
+# TODO(#36): switch to pip install "puppetking[screen]" once the package is on PyPI.
+_MSG_DEPS = 'optional dependency missing: pip install -e ".[screen]" (from the cloned repository)'
 
 
 def _ensure_dpi() -> None:

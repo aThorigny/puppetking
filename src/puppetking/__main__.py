@@ -36,7 +36,8 @@ def _check_optional_dep(dist_name: str, module_name: str) -> tuple[bool, str]:
     try:
         importlib.import_module(module_name)
     except ImportError:
-        return False, "not installed (optional: pip install puppetking[screen])"
+        # TODO(#36): switch to pip install "puppetking[screen]" once the package is on PyPI.
+        return False, 'not installed (optional: pip install -e ".[screen]" from the cloned repository)'
     try:
         ver = importlib.metadata.version(dist_name)
     except importlib.metadata.PackageNotFoundError:
