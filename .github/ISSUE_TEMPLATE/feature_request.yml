@@ -1,23 +1,35 @@
-name: Feature request
-description: Suggest an improvement or new capability for Puppet King
-labels: ["enhancement"]
+name: Feature idea
+description: Suggest a new capability or an improvement for Puppet King
+labels: ["enhancement", "status: needs triage"]
 body:
-  - type: textarea
-    id: problem
+  - type: markdown
     attributes:
-      label: Problem or use case
-      description: What automation workflow or mod-testing problem are you trying to solve?
+      value: |
+        Describe the need first, then your idea. The maintainer may turn an accepted idea into an epic with tasks.
+  - type: textarea
+    id: user_story
+    attributes:
+      label: Need (user story)
+      description: Who needs it, what they want, and why.
+      placeholder: |
+        As a mod author, I want to ..., so that ...
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: Proposed solution
-      description: Describe the API or behavior you have in mind.
+      description: Describe the API or behavior you have in mind. A code sketch is welcome.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
       label: Alternatives considered
-      description: Any workarounds or alternative designs you considered.
+      description: Workarounds you use today or other designs you thought about.
+  - type: checkboxes
+    id: graphical
+    attributes:
+      label: Graphical part
+      options:
+        - label: This idea includes a graphical part (report, viewer, chart, window...). It will need UX/UI mockups before development.

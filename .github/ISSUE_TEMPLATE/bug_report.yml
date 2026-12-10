@@ -1,27 +1,18 @@
 name: Bug report
 description: Report a bug or unexpected behavior in Puppet King
-labels: ["bug"]
+labels: ["bug", "status: needs triage"]
 body:
-  - type: textarea
-    id: description
+  - type: markdown
     attributes:
-      label: What happened?
-      description: Describe the bug and what you expected to happen instead.
-    validations:
-      required: true
-  - type: textarea
-    id: reproduction
+      value: |
+        Thanks for taking the time to report a bug. Please never attach game files, player saves or screenshots of the game.
+        Security issues go to private reporting instead (see SECURITY.md).
+  - type: input
+    id: puppetking_version
     attributes:
-      label: Steps to reproduce
-      description: Minimal Python snippet or steps to reproduce the issue.
-    validations:
-      required: true
-  - type: textarea
-    id: doctor
-    attributes:
-      label: Output of `python -m puppetking doctor`
-      description: Run `python -m puppetking doctor` and paste the output here (remove any private folder names if needed).
-      render: text
+      label: Puppet King version
+      description: "`python -c \"import puppetking; print(puppetking.__version__)\"`, or the commit hash if you installed from source."
+      placeholder: "e.g. 0.1.0"
     validations:
       required: true
   - type: input
@@ -36,6 +27,39 @@ body:
     attributes:
       label: Keyboard layout
       placeholder: "e.g. US QWERTY, French AZERTY, German QWERTZ"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal Python snippet or steps to reproduce the issue.
+      placeholder: |
+        1. Launch with `...`
+        2. Run `...`
+        3. See the error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `python -m puppetking doctor`
+      description: Remove any private folder names if needed.
+      render: text
     validations:
       required: true
   - type: textarea

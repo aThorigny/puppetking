@@ -2,6 +2,8 @@
 
 Closes #
 
+<!-- Part of epic: # (optional) -->
+
 ## Summary
 
 - What does this pull request change and why?
@@ -28,4 +30,5 @@ Closes #
 - [ ] Branch is up to date with `main` (rebased, no merge commits)
 - [ ] Only the files listed in the linked issue are touched, or the extra ones are explained above
 - [ ] Documentation updated (`README.md`, `docs/`) if needed
+- [ ] Graphical change: matches the approved UX/UI mockups linked in the issue (or not applicable)
 - [ ] No private paths, saves, screenshots, or game files added
