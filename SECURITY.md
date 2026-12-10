@@ -1,5 +1,16 @@
 # Security Policy
 
+## Supported Versions
+
+Puppet King is pre-1.0 (`0.x`). Only the latest minor release receives security fixes; older releases are not patched. Fixes are made on `main` and shipped in a new release.
+
+| Version | Supported |
+| ------- | --------- |
+| 0.1.x   | ✅ Yes    |
+| < 0.1   | ❌ No     |
+
+When a new minor version is released (for example `0.2.0`), it replaces `0.1.x` in this table.
+
 ## Transparency About Windows Hooks and Input Injection
 
 Puppet King automates Crusader Kings III using standard Windows APIs that security software sometimes flags heuristically:
@@ -23,3 +34,16 @@ Please include:
 - a description of the issue and its impact,
 - minimal steps to reproduce,
 - your Python and Windows versions (`python -m puppetking doctor`).
+
+Please do not include saves, game files, or screenshots of the game in your report.
+
+### What to expect
+
+Puppet King is maintained by one person in their spare time. These are targets, not guarantees:
+
+- **Acknowledgement** within 7 days of your report.
+- **Status update** (confirmed, needs more information, or declined, with the reason) within 30 days.
+- **Fix**: for a confirmed issue, a fix is prepared in the advisory's temporary private fork, released in a new version, and the advisory is then published with a CVE when it applies.
+- **Credit**: you are credited in the advisory and in `CHANGELOG.md`, unless you prefer to stay anonymous.
+
+Please keep the issue private until the advisory is published. If you get no answer within 7 days, you may open a public issue that only asks for contact, **without any vulnerability details**.
