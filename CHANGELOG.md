@@ -8,6 +8,26 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-11
+
+First release published on PyPI.
+
+### Added
+
+- Release workflow that builds and checks the sdist and wheel, then publishes to PyPI (on a published GitHub release) or TestPyPI (manual run) with trusted publishing.
+- PyPI badge in `README.md` and `README.fr.md`.
+
+### Changed
+
+- Install instructions and the optional-dependency hints printed by `doctor`, `Screen` and `OcrService` now use `pip install puppetking` and `pip install "puppetking[screen]"`; contributors keep the editable install described in `CONTRIBUTING.md`.
+- README links are absolute so they work on the PyPI project page.
+- `SECURITY.md` lists supported versions and response times.
+- Issue forms, epic form and the issue, branch and pull request workflow are documented in `CONTRIBUTING.md`.
+
+### Security
+
+- The CI workflow token is restricted to read-only permissions.
+
 ## [0.1.0] - 2026-12-09
 
 First public release.
@@ -26,5 +46,6 @@ First public release.
 - Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
 - GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
 
-[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/aThorigny/puppetking/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aThorigny/puppetking/releases/tag/v0.1.0
