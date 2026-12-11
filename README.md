@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Puppet King logo" width="160">
+<img src="https://raw.githubusercontent.com/aThorigny/puppetking/main/docs/assets/logo.svg" alt="Puppet King logo" width="160">
 
 # Puppet King
 
@@ -11,13 +11,13 @@
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![CK3 1.21.1.1 tested](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](docs/measured-facts.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/aThorigny/puppetking/blob/main/LICENSE)
+[![CK3 1.21.1.1 tested](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
-[Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](docs/README.md) · [Roadmap](ROADMAP.md) · [Contributing](#contributing)
+[Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](https://github.com/aThorigny/puppetking/blob/main/docs/README.md) · [Roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md) · [Contributing](#contributing)
 
-*[Version française](README.fr.md)*
+*[Version française](https://github.com/aThorigny/puppetking/blob/main/README.fr.md)*
 
 </div>
 
@@ -36,7 +36,7 @@ On the web, this problem was solved long ago. Tools like **Playwright** and **Se
 Like Playwright, it is meant to be two things at once:
 
 - 🧪 **A simple end-to-end testing tool** for mod and content creators, so they can work faster, with more control and more peace of mind.
-- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, starting with Python scripts today and an [MCP server](ROADMAP.md#later) tomorrow.
+- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, starting with Python scripts today and an [MCP server](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#later) tomorrow.
 
 ## Who Is It For?
 
@@ -92,7 +92,7 @@ pip install -e ".[screen]"
 
 2. **Prepare a non-Ironman save**: make sure CK3 is closed and pick an existing non-Ironman save in your `save games` folder.
 
-3. **Run the starter script**: open [`examples/advance_and_save.py`](examples/advance_and_save.py), set `SAVE_NAME` to your save name (without `.ck3`), and run:
+3. **Run the starter script**: open [`examples/advance_and_save.py`](https://github.com/aThorigny/puppetking/blob/main/examples/advance_and_save.py), set `SAVE_NAME` to your save name (without `.ck3`), and run:
 
    ```bash
    python examples/advance_and_save.py
@@ -116,18 +116,18 @@ with Game.launch("MySave_1066_09_15", output="results") as game:
 print(game.report)                        # player files restored
 ```
 
-See [`docs/getting-started.md`](docs/getting-started.md) for a step-by-step walkthrough and [`examples/README.md`](examples/README.md) for more runnable scripts.
+See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md) for a step-by-step walkthrough and [`examples/README.md`](https://github.com/aThorigny/puppetking/blob/main/examples/README.md) for more runnable scripts.
 
 ## Features
 
 | Core (zero dependencies) | Experimental UI layer |
 |---|---|
-| Background launch in `-debug_mode` & console commands ([API](docs/api.md#game)) | Background window capture via Windows Graphics Capture ([API](docs/api.md#screen)) |
-| Paused time advance (`advance`, `advance_to`) & `debug.log` replies ([API](docs/api.md#game)) | Out-of-process Windows OCR with auto game-language detection ([API](docs/api.md#screen)) |
-| Save collection, `meta_date` verification & output isolation ([API](docs/api.md#game)) | Fuzzy text matching & `wait_for_text` with failure screenshots ([API](docs/api.md#screen)) |
-| `Guardian` pre-launch backup, restore & crash recovery ([Safety](docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](docs/api.md#mouse), [Security](SECURITY.md)) |
-| Layout-independent console text & named shortcuts ([Keyboard](docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](examples/README.md)) |
-| Environment diagnostics via `python -m puppetking doctor` ([Getting started](docs/getting-started.md)) | — |
+| Background launch in `-debug_mode` & console commands ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#game)) | Background window capture via Windows Graphics Capture ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen)) |
+| Paused time advance (`advance`, `advance_to`) & `debug.log` replies ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#game)) | Out-of-process Windows OCR with auto game-language detection ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen)) |
+| Save collection, `meta_date` verification & output isolation ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#game)) | Fuzzy text matching & `wait_for_text` with failure screenshots ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen)) |
+| `Guardian` pre-launch backup, restore & crash recovery ([Safety](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#mouse), [Security](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md)) |
+| Layout-independent console text & named shortcuts ([Keyboard](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](https://github.com/aThorigny/puppetking/blob/main/examples/README.md)) |
+| Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
 
 Only screen capture and OCR require `pip install -e ".[screen]"`; mouse loans and named shortcuts use only the Python standard library.
 
@@ -146,12 +146,12 @@ flowchart LR
 
 Before launching CK3, `Guardian` snapshots your `save games` folder and backs up the loaded save, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`. Launch is refused if CK3 is already running, if the save is Ironman or binary, if `output` points inside `save games`, if an un-restored backup already exists, or if free disk space is below twice the backup size.
 
-When the `with` block exits, newly created saves are moved to `output` and every modified player file is restored. See [`docs/safety.md`](docs/safety.md) for full details and crash recovery instructions.
+When the `with` block exits, newly created saves are moved to `output` and every modified player file is restored. See [`docs/safety.md`](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md) for full details and crash recovery instructions.
 
 ## Keyboard and Experimental UI
 
-- **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default). See [`docs/keyboard.md`](docs/keyboard.md).
-- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library. See [`docs/api.md`](docs/api.md#screen) and [`SECURITY.md`](SECURITY.md).
+- **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default). See [`docs/keyboard.md`](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md).
+- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library. See [`docs/api.md`](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen) and [`SECURITY.md`](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md).
 
 ## Limitations
 
@@ -159,13 +159,13 @@ When the `with` block exits, newly created saves are moved to `output` and every
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
 - **Never use on Ironman or multiplayer**: Ironman/binary saves are rejected before launch because console commands are disabled in Ironman; multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
-- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](ROADMAP.md#disk-footprint-and-performance)).
+- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#disk-footprint-and-performance)).
 
-See [`docs/faq.md`](docs/faq.md) for answers to common questions.
+See [`docs/faq.md`](https://github.com/aThorigny/puppetking/blob/main/docs/faq.md) for answers to common questions.
 
 ## Measured Game Facts
 
-All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the tested game version (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](docs/measured-facts.md).
+All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the tested game version (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md).
 
 ## Roadmap
 
@@ -175,13 +175,13 @@ Where Puppet King is heading, in short:
 - 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, PyPI, and a smaller disk footprint.
 - 🔭 **Later**: an MCP server for AI agents, unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
-Read the full [ROADMAP.md](ROADMAP.md), and tell us what matters most to you.
+Read the full [ROADMAP.md](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md), and tell us what matters most to you.
 
 ## Contributing
 
 Puppet King is young, and every bit of help counts: a bug report, a test on your keyboard layout, an example script, or a pull request.
 
-- Start with the [contributing guide](CONTRIBUTING.md), then look for items marked **good first issue** in the [roadmap](ROADMAP.md).
+- Start with the [contributing guide](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md), then look for items marked **good first issue** in the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md).
 - Ask questions or share ideas in **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
 - Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`.
 
@@ -205,8 +205,8 @@ Puppet King takes a different angle: like Playwright for a browser, it drives a 
 
 ## Acknowledgements
 
-The code and documentation of Puppet King were written with the help of AI coding assistants: Claude (Anthropic) and Gemini (Google). Every change is reviewed and tested before it is merged. No generative AI was used to create images, sounds or any other media. The logo is adapted from the *Puppet* icon by Lorc ([game-icons.net](https://game-icons.net/1x1/lorc/puppet.html), CC BY 3.0); see [`docs/assets/CREDITS.md`](docs/assets/CREDITS.md).
+The code and documentation of Puppet King were written with the help of AI coding assistants: Claude (Anthropic) and Gemini (Google). Every change is reviewed and tested before it is merged. No generative AI was used to create images, sounds or any other media. The logo is adapted from the *Puppet* icon by Lorc ([game-icons.net](https://game-icons.net/1x1/lorc/puppet.html), CC BY 3.0); see [`docs/assets/CREDITS.md`](https://github.com/aThorigny/puppetking/blob/main/docs/assets/CREDITS.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/aThorigny/puppetking/blob/main/LICENSE)
