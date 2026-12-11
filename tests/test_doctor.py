@@ -60,8 +60,8 @@ def test_doctor_ok_without_optional_deps(tmp_path, monkeypatch):
     assert "MISSING" in output
     assert "pillow" in output
     assert "winocr" in output
-    assert 'pip install -e ".[screen]"' in output
-    assert "pip install puppetking[screen]" not in output
+    assert 'pip install "puppetking[screen]"' in output
+    assert "pip install -e" not in output
 
 
 def test_doctor_reports_unreadable_user_dir(tmp_path, monkeypatch):

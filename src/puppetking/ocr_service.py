@@ -16,8 +16,7 @@ import json
 import struct
 import sys
 
-# TODO(#36): switch to pip install "puppetking[screen]" once the package is on PyPI.
-_MSG_DEPS = 'optional dependency missing: pip install -e ".[screen]" (from the cloned repository)'
+_MSG_DEPS = 'optional dependency missing: pip install "puppetking[screen]"'
 _event_loop: asyncio.AbstractEventLoop | None = None
 
 

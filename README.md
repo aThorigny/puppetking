@@ -9,6 +9,7 @@
 **Write end-to-end tests and game experiments for CK3 mods and tools in Python, without risking your saves.**
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/puppetking)](https://pypi.org/project/puppetking/)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/aThorigny/puppetking/blob/main/LICENSE)
@@ -66,19 +67,19 @@ Like Playwright, it is meant to be two things at once:
 
 Requires **Windows** and **Python 3.11+**.
 
-Puppet King is not yet published on PyPI (planned for v0.2). Clone the repository and install in editable mode:
+Install Puppet King from PyPI:
 
 ```bash
-git clone https://github.com/aThorigny/puppetking.git
-cd puppetking
-pip install -e .
+pip install puppetking
 ```
 
 To include the experimental screen capture and Windows OCR layer:
 
 ```bash
-pip install -e ".[screen]"
+pip install "puppetking[screen]"
 ```
+
+To contribute or run the test suite, clone the repository instead and follow [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
 ## Quick Start in 5 Minutes
 
@@ -129,7 +130,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Layout-independent console text & named shortcuts ([Keyboard](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](https://github.com/aThorigny/puppetking/blob/main/examples/README.md)) |
 | Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
 
-Only screen capture and OCR require `pip install -e ".[screen]"`; mouse loans and named shortcuts use only the Python standard library.
+Only screen capture and OCR require `pip install "puppetking[screen]"`; mouse loans and named shortcuts use only the Python standard library.
 
 ## How It Works
 
@@ -151,7 +152,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 ## Keyboard and Experimental UI
 
 - **Keyboard**: console text is sent as Unicode (`WM_CHAR`) and named letter shortcuts use virtual key codes, so only the console toggle key depends on physical position (`console_scancode=0x29` by default). See [`docs/keyboard.md`](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md).
-- **Screen capture, OCR, and mouse loans**: install `pip install -e ".[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library. See [`docs/api.md`](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen) and [`SECURITY.md`](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md).
+- **Screen capture, OCR, and mouse loans**: install `pip install "puppetking[screen]"` to capture the client area and run isolated Windows OCR (auto-detecting the game language from `pdx_settings.txt`); bounded mouse loans (`"shared"`, `"autonomous"`, or `"keyboard_only"`) use only the Python standard library. See [`docs/api.md`](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen) and [`SECURITY.md`](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md).
 
 ## Limitations
 
@@ -172,7 +173,7 @@ All assumptions about CK3 behavior (launch flags, `debug.log` lines, background 
 Where Puppet King is heading, in short:
 
 - 🚀 **Now (v0.1)**: real-world feedback, closing the open `[?]` questions, a demo GIF recorded by Puppet King itself.
-- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, PyPI, and a smaller disk footprint.
+- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, and a smaller disk footprint.
 - 🔭 **Later**: an MCP server for AI agents, unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
 Read the full [ROADMAP.md](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md), and tell us what matters most to you.

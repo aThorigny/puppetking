@@ -136,7 +136,7 @@ Terminate CK3 and restore all player files through the guardian. Called automati
 from puppetking import Screen, text_matches
 ```
 
-Windows Graphics Capture and OCR over the game's client area (experimental; requires `pip install -e ".[screen]"`). Accessible as `game.screen` on a launched `Game`.
+Windows Graphics Capture and OCR over the game's client area (experimental; requires `pip install "puppetking[screen]"`). Accessible as `game.screen` on a launched `Game`.
 
 All `zone` tuples use client-area pixel coordinates `(left, top, right, bottom)`. When `ocr_language="auto"` is passed to `Game.launch()`, `pdx_settings.txt` values map as follows (`OCR_LANGUAGE_MAP` in `game.py`, defaulting to `"en"`): `l_english` → `"en"`, `l_french` → `"fr"`, `l_german` → `"de"`, `l_spanish` → `"es"`, `l_russian` → `"ru"`, `l_korean` → `"ko"`, `l_simp_chinese` → `"zh-Hans"`.
 
