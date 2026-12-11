@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "puppetking"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unofficial scripting and test automation for Crusader Kings III"
 readme = "README.md"
 license = { file = "LICENSE" }
