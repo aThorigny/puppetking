@@ -11,12 +11,10 @@ This guide walks through installing Puppet King, verifying your environment with
 
 ## 1. Install Puppet King
 
-Puppet King is not yet published on PyPI (planned for v0.2). Clone the repository and install it in editable mode:
+Install Puppet King from PyPI:
 
 ```bash
-git clone https://github.com/aThorigny/puppetking.git
-cd puppetking
-pip install -e .
+pip install puppetking
 ```
 
 The core package (`Game`, `Guardian`, `Mouse`, named shortcuts, and `doctor`) has zero third-party dependencies.
@@ -24,7 +22,7 @@ The core package (`Game`, `Guardian`, `Mouse`, named shortcuts, and `doctor`) ha
 If you also want the experimental screen capture and Windows OCR layer (`Screen`), install the `[screen]` extra (`pillow`, `numpy`, `windows-capture`, `winocr`):
 
 ```bash
-pip install -e ".[screen]"
+pip install "puppetking[screen]"
 ```
 
 ## 2. Check Your Environment with `doctor`

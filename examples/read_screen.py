@@ -1,6 +1,6 @@
 """Open a game panel via shortcut, hover a tooltip, and read text with Windows OCR.
 
-Requires the optional screen extra: ``pip install -e ".[screen]"``.
+Requires the optional screen extra: ``pip install "puppetking[screen]"``.
 """
 
 from puppetking import Game

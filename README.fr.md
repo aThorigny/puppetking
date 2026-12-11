@@ -9,6 +9,7 @@
 **Écrivez en Python des tests de bout en bout et des expériences en jeu pour vos mods et outils CK3, sans risquer vos sauvegardes.**
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/puppetking)](https://pypi.org/project/puppetking/)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![Licence : MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -66,19 +67,19 @@ Comme Playwright, il veut être deux choses à la fois :
 
 Nécessite **Windows** et **Python 3.11+**.
 
-Le paquet n'est pas encore publié sur PyPI (prévu en v0.2). Clonez le dépôt et installez-le en mode éditable :
+Installez Puppet King depuis PyPI :
 
 ```bash
-git clone https://github.com/aThorigny/puppetking.git
-cd puppetking
-pip install -e .
+pip install puppetking
 ```
 
 Pour inclure la couche expérimentale de capture d'écran et d'OCR Windows :
 
 ```bash
-pip install -e ".[screen]"
+pip install "puppetking[screen]"
 ```
+
+Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
 ## Démarrage rapide en 5 minutes
 
@@ -129,7 +130,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Commandes console indépendantes du clavier et raccourcis nommés ([Clavier](docs/keyboard.md)) | Exemple complet de lecture d'interface et d'infobulle ([Exemples](examples/README.md)) |
 | Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
 
-Seules la capture d'écran et l'OCR demandent `pip install -e ".[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.
+Seules la capture d'écran et l'OCR demandent `pip install "puppetking[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.
 
 ## Fonctionnement
 
@@ -151,7 +152,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 ## Clavier et interface expérimentale
 
 - **Clavier** : le texte des commandes part en Unicode (`WM_CHAR`) et les raccourcis nommés à base de lettres utilisent leur code virtuel ; seule la touche d'ouverture de la console dépend de la position physique (`console_scancode=0x29` par défaut) ; voir [`docs/keyboard.md`](docs/keyboard.md).
-- **Capture d'écran, OCR et prêts de souris** : installez `pip install -e ".[screen]"` pour capturer la zone client et exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) ; les prêts de souris bornés (`"shared"`, `"autonomous"` ou `"keyboard_only"`) n'utilisent que la bibliothèque standard ; voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
+- **Capture d'écran, OCR et prêts de souris** : installez `pip install "puppetking[screen]"` pour capturer la zone client et exécuter l'OCR Windows dans un processus isolé (avec détection automatique de la langue du jeu depuis `pdx_settings.txt`) ; les prêts de souris bornés (`"shared"`, `"autonomous"` ou `"keyboard_only"`) n'utilisent que la bibliothèque standard ; voir [`docs/api.md`](docs/api.md#screen) et [`SECURITY.md`](SECURITY.md).
 
 ## Limites
 
