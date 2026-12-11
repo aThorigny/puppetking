@@ -10,6 +10,7 @@
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/puppetking)](https://pypi.org/project/puppetking/)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/aThorigny/puppetking/badge)](https://scorecard.dev/viewer/?uri=github.com/aThorigny/puppetking)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![Licence : MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
