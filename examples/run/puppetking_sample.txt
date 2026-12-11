@@ -1,0 +1,9 @@
+# Puppet King sample effect file, written for the examples.
+#
+# Copy this file to <CK3 user directory>\run\ (create the "run" folder if it
+# does not exist), then run it from the console with:
+#     run puppetking_sample.txt
+#
+# It gives 100 gold to the character you play, so the change is easy to see
+# in the top bar and to check in the saves taken before and after.
+add_gold = 100

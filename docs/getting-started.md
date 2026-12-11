@@ -84,6 +84,28 @@ Everything written by the session is collected inside your `output` directory (f
 - **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
 - **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
 
+## 5. Test an Effect File
+
+Testing an effect is the main reason to drive the game from a script. The repository ships a tiny effect file to try it:
+
+1. **Copy** [`examples/run/puppetking_sample.txt`](../examples/run/puppetking_sample.txt) to `<CK3 user directory>\run\`. Create the `run` folder if it does not exist:
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:USERPROFILE\Documents\Paradox Interactive\Crusader Kings III\run"
+   Copy-Item examples\run\puppetking_sample.txt "$env:USERPROFILE\Documents\Paradox Interactive\Crusader Kings III\run\"
+   ```
+
+   Adjust the path if your CK3 user directory is elsewhere (the one `doctor` reports).
+2. **Run** [`examples/run_effect_file.py`](../examples/run_effect_file.py) with your save name:
+
+   ```bash
+   python examples/run_effect_file.py "MySave_1180_03_02"
+   ```
+
+3. **Check the result**: the script prints the console reply, then saves `before_effect` and `after_effect` in `results/`. The played character should have 100 more gold after the effect. If nothing changed, the file was probably not found: check its location.
+
+> Where CK3 reads `run` files and what the console prints when a file is missing are still to be measured in game (see [Measured Game Facts](measured-facts.md#not-yet-measured-)).
+
 ## Next Steps
 
 - Browse all runnable examples in [`examples/README.md`](../examples/README.md).
