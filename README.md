@@ -173,7 +173,7 @@ All assumptions about CK3 behavior (launch flags, `debug.log` lines, background 
 Where Puppet King is heading, in short:
 
 - 🚀 **Now (v0.1)**: real-world feedback, closing the open `[?]` questions, a demo GIF recorded by Puppet King itself.
-- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, PyPI, and a smaller disk footprint.
+- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, and a smaller disk footprint.
 - 🔭 **Later**: an MCP server for AI agents, unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
 Read the full [ROADMAP.md](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md), and tell us what matters most to you.

@@ -173,7 +173,7 @@ Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes 
 En bref, la direction de Puppet King :
 
 - 🚀 **Maintenant (v0.1)** : retours d'usage réels, vérification des points `[?]` encore ouverts, une animation de démo enregistrée par Puppet King lui-même.
-- 🧭 **Ensuite** : intégration à pytest, rapport markdown et sauvegarde conservée en cas d'échec, lecture des sauvegardes et vérifications, traces et vidéo, scénarios sans code, tests de mods, filet de sécurité après un correctif du jeu, enregistreur de scripts, suivi de valeurs dans le temps, PyPI et une empreinte disque réduite.
+- 🧭 **Ensuite** : intégration à pytest, rapport markdown et sauvegarde conservée en cas d'échec, lecture des sauvegardes et vérifications, traces et vidéo, scénarios sans code, tests de mods, filet de sécurité après un correctif du jeu, enregistreur de scripts, suivi de valeurs dans le temps et une empreinte disque réduite.
 - 🔭 **Plus tard** : un serveur MCP pour les agents d'IA, des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
 
 Lisez la [feuille de route complète](ROADMAP.md) (en anglais) et dites-nous ce qui compte le plus pour vous.
