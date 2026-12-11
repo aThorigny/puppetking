@@ -13,7 +13,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![Licence : MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![CK3 1.21.1.1 testé](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](docs/measured-facts.md)
+[![CK3 1.21.1.1 mesuré](https://img.shields.io/badge/CK3-1.21.1.1%20measured-7A1424)](docs/measured-facts.md)
 ![Statut : alpha](https://img.shields.io/badge/status-alpha-orange)
 
 [Pourquoi](#pourquoi-puppet-king-) · [Installation](#installation) · [Démarrage rapide](#démarrage-rapide-en-5-minutes) · [Documentation](docs/README.md) · [Feuille de route](ROADMAP.md) · [Contribuer](#contribuer)
@@ -166,7 +166,7 @@ Voir [`docs/faq.md`](docs/faq.md) pour les questions fréquentes.
 
 ## Faits mesurés
 
-Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont consignées, avec la version testée (**CK3 1.21.1.1**), dans [`docs/measured-facts.md`](docs/measured-facts.md).
+Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont consignées, avec la version du jeu sur laquelle elles ont été mesurées (**CK3 1.21.1.1**), dans [`docs/measured-facts.md`](docs/measured-facts.md).
 
 ## Feuille de route
 
