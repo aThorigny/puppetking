@@ -56,13 +56,14 @@ python -m puppetking doctor
 ## 3. Run Your First Script
 
 1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
-2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\`. Note its filename **without** the `.ck3` extension (for example `MySave_1066_09_15`).
-3. **Edit [`examples/advance_and_save.py`](../examples/advance_and_save.py)**: set `SAVE_NAME` to your save name, and optionally change `OUTPUT_DIR` (any directory **outside** `save games`).
-4. **Run the script**:
+2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\`. Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
+3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
 
    ```bash
-   python examples/advance_and_save.py
+   python examples/advance_and_save.py "MySave_1180_03_02"
    ```
+
+   Without an argument the script uses its `SAVE_NAME` constant. Edit `OUTPUT_DIR` in the script if you want the results somewhere else (any directory **outside** `save games`).
 
 What happens automatically during the run:
 
