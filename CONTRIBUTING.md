@@ -28,13 +28,13 @@ All unit tests must run offline without launching Crusader Kings III (using temp
 Tests that launch the real game are marked `game` and are skipped by default. CI never runs them. The maintainer runs them by hand before each release:
 
 ```bash
-python -m pytest -m game --run-game --game-save MyThrowaway_1066_09_15
+python -m pytest -m game --run-game --ck3-save MyThrowaway_1066_09_15
 ```
 
-- `--game-save` is the name of a save inside `save games`, without `.ck3`. You can set `PUPPETKING_TEST_SAVE` instead.
+- `--ck3-save` is the name of a save inside `save games`, without `.ck3`. You can set `PUPPETKING_TEST_SAVE` instead.
 - Use a throwaway, non-Ironman save made for testing, never one of your campaigns.
 - Close Crusader Kings III first: Puppet King refuses to start a second instance.
-- Player saves stay protected: the guardian backs up your files before the launch and restores them on close (see [docs/safety.md](docs/safety.md)). Test saves are written to a temporary folder, not to `save games`.
+- Player saves stay protected: the guardian backs up your files before the launch and restores them on close (see [docs/safety.md](docs/safety.md)). Test saves and guardian backups go to `puppetking-results/` at the repository root (change it with `--ck3-output`), never to `save games`. The folder is ignored by git.
 
 Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.game` for a whole file). Keep each one short and independent.
 

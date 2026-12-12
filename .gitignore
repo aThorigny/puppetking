@@ -9,5 +9,6 @@ build/
 *.ck3
 captures/
 _guardian_backup/
+puppetking-results/
 pilot_log.txt
 .env*
