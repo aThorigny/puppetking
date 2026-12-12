@@ -34,9 +34,9 @@ from puppetking.keys import user32
 
 pytestmark = pytest.mark.game
 
-# Toggle command with a known reply: the first call replies "Enabled" when the game
-# was launched with -disable_ai (the default), the second one turns the AI off again.
-AI_TOGGLE = "AI.Enabled"
+# Command with a known reply that keeps the game paused and the AI off: CK3 answers
+# "console_success: Game ticked 1 days." in debug.log.
+TICK = "tick_day 1"
 # Sample effect file shipped in examples/run/ (#49): gives 100 gold to the played
 # character. Copy it to <CK3 user directory>\run\ before the run.
 RUN_FILE = "puppetking_sample.txt"
@@ -166,29 +166,31 @@ def test_launch(session: Session) -> None:
 
 def test_run_and_response(session: Session) -> None:
     game = session.game
+    assert game.date is not None
+    expected = add_days(game.date, 1)
     start = time.monotonic()
-    game.run(AI_TOGGLE)
+    game.advance(1)  # game.run("tick_day 1"), plus date tracking
     session.timed("run_first", start)
-    assert game.history[-1][1] == AI_TOGGLE
-    reply = game.response(AI_TOGGLE)
-    session.facts["reply_first_ai_toggle"] = reply
-    assert reply == "Enabled"
+    assert game.history[-1][1] == TICK
+    assert game.date == expected
+    reply = game.response(TICK)
+    session.facts["reply_tick_day"] = reply
+    assert reply.endswith("Game ticked 1 days.")
 
 
 def test_same_command_twice(session: Session) -> None:
     """A repeated command is confirmed through debug.log and runs again."""
     game = session.game
-    assert _console_lines(game, AI_TOGGLE), "the previous test must run first"
+    assert _console_lines(game, TICK), "the previous test must run first"
     start = time.monotonic()
-    game.run(AI_TOGGLE)
+    game.advance(1)
     session.timed("run_repeated", start)
-    assert [cmd for _, cmd in game.history[-2:]] == [AI_TOGGLE, AI_TOGGLE]
-    lines = _console_lines(game, AI_TOGGLE)
+    assert [cmd for _, cmd in game.history[-2:]] == [TICK, TICK]
+    lines = _console_lines(game, TICK)
     assert len(lines) == 2
-    # The second toggle turns the AI off again: the test world stays calm.
-    reply = game.debug_log.wait_for(r"\]: (.*)$", 60, start=lines[1] + 1)
-    session.facts["reply_second_ai_toggle"] = reply.group(1)
-    assert reply.group(1) == "Disabled"
+    reply = game.debug_log.wait_for(r"console_success: (.*)$", 60, start=lines[1] + 1)
+    session.facts["reply_repeated_tick_day"] = reply.group(1)
+    assert reply.group(1) == "Game ticked 1 days."
 
 
 def test_advance(session: Session) -> None:
