@@ -33,10 +33,16 @@ screen = [
     "windows-capture",
     "winocr",
 ]
+pytest = [
+    "pytest>=8",
+]
 dev = [
     "pytest",
     "ruff",
 ]
+
+[project.entry-points.pytest11]
+puppetking = "puppetking.pytest_plugin"
 
 [project.urls]
 Homepage = "https://github.com/aThorigny/puppetking"
@@ -49,9 +55,6 @@ packages = ["src/puppetking"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = [
-    "game: launches the real Crusader Kings III; skipped unless --run-game is passed",
-]
 
 [tool.ruff]
 target-version = "py311"

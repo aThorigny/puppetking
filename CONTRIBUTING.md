@@ -36,7 +36,7 @@ python -m pytest -m game --run-game --ck3-save MyThrowaway_1066_09_15
 - Close Crusader Kings III first: Puppet King refuses to start a second instance.
 - Player saves stay protected: the guardian backs up your files before the launch and restores them on close (see [docs/safety.md](docs/safety.md)). Test saves and guardian backups go to `puppetking-results/` at the repository root (change it with `--ck3-output`), never to `save games`. The folder is ignored by git.
 
-Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.game` for a whole file). Keep each one short and independent.
+Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.game` for a whole file), or use the shared `game` fixture. Keep each one short and independent. The marker, the options and the fixtures come from the package's pytest plugin (`src/puppetking/pytest_plugin.py`, see [docs/api.md](docs/api.md#pytest-plugin)), so install the package with `pip install -e .` before running the tests.
 
 ## Workflow
 

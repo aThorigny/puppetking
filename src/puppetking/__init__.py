@@ -1,14 +1,31 @@
 """Puppet King: unofficial scripting and test automation for Crusader Kings III.
 
 Windows only (window messages, screen capture, and low-level input hooks).
+
+The public names below are imported on first use, so that importing a submodule
+such as ``puppetking.pytest_plugin`` does not load the Windows-only modules.
 """
 
-from .game import Game, PilotError, find_exe, find_user_dir, is_game_running, save_date
-from .guardian import Guardian, Report
-from .mouse import Mouse
-from .screen import Screen, text_matches
+from __future__ import annotations
+
+from importlib import import_module
+from typing import TYPE_CHECKING
 
 __version__ = "0.1.1"
+
+_EXPORTS = {
+    "Game": "game",
+    "PilotError": "game",
+    "find_exe": "game",
+    "find_user_dir": "game",
+    "is_game_running": "game",
+    "save_date": "game",
+    "Guardian": "guardian",
+    "Report": "guardian",
+    "Mouse": "mouse",
+    "Screen": "screen",
+    "text_matches": "screen",
+}
 
 __all__ = [
     "Game",
@@ -24,3 +41,22 @@ __all__ = [
     "save_date",
     "text_matches",
 ]
+
+if TYPE_CHECKING:
+    from .game import Game, PilotError, find_exe, find_user_dir, is_game_running, save_date
+    from .guardian import Guardian, Report
+    from .mouse import Mouse
+    from .screen import Screen, text_matches
+
+
+def __getattr__(name: str) -> object:
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted([*globals(), *_EXPORTS])

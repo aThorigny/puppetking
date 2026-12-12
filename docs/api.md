@@ -415,6 +415,36 @@ Extract `meta_date` from the plaintext header of a non-Ironman save.
 
 ---
 
+## pytest plugin
+
+```bash
+pip install "puppetking[pytest]"
+```
+
+The plugin is loaded automatically through the `pytest11` entry point (turn it off with `-p no:puppetking`). It adds a `game` marker, a `game` fixture and four options:
+
+| Option | Meaning |
+|---|---|
+| `--run-game` | Run the tests that use the game. Without it, they are skipped. |
+| `--ck3-save NAME` | Throwaway save to load (name inside `save games`, without `.ck3`). Defaults to `PUPPETKING_TEST_SAVE`. Required with `--run-game`. |
+| `--ck3-output DIR` | Folder for saves and guardian backups, relative to the rootdir. Default: `puppetking-results`. |
+| `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
+
+```python
+def test_console_answers(game):
+    game.run("observe")
+```
+
+```bash
+python -m pytest --run-game --ck3-save MyThrowaway_1066_09_15
+```
+
+The `game` fixture is session-scoped: the game is launched once and **all tests that use it share the same running game**, so a change made by one test (date, console commands, characters) is still there in the next one. Keep such tests independent of their order, or call `Game.launch` yourself when a test needs a fresh save. The game is closed and the player files restored at the end of the session, also after a failed test or Ctrl+C.
+
+Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output` and `ck3_mods` give the option values.
+
+---
+
 ## CLI
 
 ```bash
