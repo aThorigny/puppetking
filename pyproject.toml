@@ -49,6 +49,9 @@ packages = ["src/puppetking"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "game: launches the real Crusader Kings III; skipped unless --run-game is passed",
+]
 
 [tool.ruff]
 target-version = "py311"
