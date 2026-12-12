@@ -175,7 +175,7 @@ def test_run_and_response(session: Session) -> None:
     assert game.date == expected
     reply = game.response(TICK)
     session.facts["reply_tick_day"] = reply
-    assert reply.endswith("Game ticked 1 days.")
+    assert reply == "Game ticked 1 days."
 
 
 def test_same_command_twice(session: Session) -> None:
@@ -188,9 +188,9 @@ def test_same_command_twice(session: Session) -> None:
     assert [cmd for _, cmd in game.history[-2:]] == [TICK, TICK]
     lines = _console_lines(game, TICK)
     assert len(lines) == 2
-    reply = game.debug_log.wait_for(r"console_success: (.*)$", 60, start=lines[1] + 1)
-    session.facts["reply_repeated_tick_day"] = reply.group(1)
-    assert reply.group(1) == "Game ticked 1 days."
+    reply = game.response(TICK)
+    session.facts["reply_repeated_tick_day"] = reply
+    assert reply == "Game ticked 1 days."
 
 
 def test_advance(session: Session) -> None:

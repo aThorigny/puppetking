@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
-from puppetking.debug_log import DebugLog
+from puppetking.debug_log import DebugLog, LogTimeout
 from puppetking.game import Game, PilotError, find_exe, find_user_dir
 from puppetking.guardian import Guardian
 
@@ -394,6 +395,106 @@ def test_run_duplicate_two_lines_in_one_flush(tmp_path, monkeypatch):
     game.run("tick_day 10", duplicate_timeout=0.5)
     assert flushed is True
     assert [cmd for _, cmd in game.history] == ["tick_day 10", "tick_day 10"]
+
+
+# --- Console replies ---------------------------------------------------------
+
+_CMD_LINE = "[21:04:10][console.cpp:94]: Running console command: tick_day 1\n"
+
+
+def _reply_line(reply: str) -> str:
+    return f"[21:04:10][console.cpp:94]: {reply}\n"
+
+
+def _game_with_log(tmp_path, monkeypatch, log_text: str, runs: int = 1) -> tuple[Game, Path]:
+    """A Game whose debug.log holds ``log_text`` and whose history has ``runs`` x tick_day 1."""
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, log_text)
+    orig_sleep = time.sleep
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.01)))
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.01)))
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", None)
+    game.history = [(time.time(), "tick_day 1")] * runs
+    return game, debug_log_path
+
+
+def test_response_removes_console_success_prefix(tmp_path, monkeypatch):
+    log = _CMD_LINE + _reply_line("console_success: Game ticked 1 days.")
+    game, _ = _game_with_log(tmp_path, monkeypatch, log)
+    assert game.response("tick_day 1") == "Game ticked 1 days."
+
+
+def test_response_keeps_other_reply_lines(tmp_path, monkeypatch):
+    warning = "File 'run/x.txt' should be in utf8-bom encoding (will try to use it anyways)"
+    log = _CMD_LINE.replace("tick_day 1", "run x.txt") + _reply_line(warning)
+    game, _ = _game_with_log(tmp_path, monkeypatch, log, runs=0)
+    game.history = [(time.time(), "run x.txt")]
+    assert game.response("run x.txt") == warning
+
+
+def test_response_to_repeated_command_reads_latest_run(tmp_path, monkeypatch):
+    log = (
+        _CMD_LINE
+        + _reply_line("console_success: first")
+        + "[21:04:11][console.cpp:94]: Running console command: tick_day 1\n"
+        + _reply_line("console_success: second")
+    )
+    game, _ = _game_with_log(tmp_path, monkeypatch, log, runs=2)
+    assert game.response("tick_day 1") == "second"
+
+
+def test_response_waits_for_latest_run_not_yet_flushed(tmp_path, monkeypatch):
+    game, log_path = _game_with_log(
+        tmp_path, monkeypatch, _CMD_LINE + _reply_line("console_success: first"), runs=2
+    )
+    orig_read = game.debug_log.read
+    reads = 0
+
+    def _read_with_late_flush():
+        nonlocal reads
+        reads += 1
+        if reads == 3:  # the second run reaches debug.log after response started waiting
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(_CMD_LINE + _reply_line("console_success: second"))
+        return orig_read()
+
+    monkeypatch.setattr(game.debug_log, "read", _read_with_late_flush)
+    assert game.response("tick_day 1") == "second"
+    assert reads >= 3
+
+
+def test_response_times_out_instead_of_returning_previous_run(tmp_path, monkeypatch):
+    game, _ = _game_with_log(
+        tmp_path, monkeypatch, _CMD_LINE + _reply_line("console_success: first"), runs=2
+    )
+    with pytest.raises(LogTimeout):
+        game.response("tick_day 1", timeout=0.1)
+
+
+def test_response_tells_identical_command_lines_apart(tmp_path, monkeypatch):
+    # Two runs in the same second give two identical lines in debug.log.
+    log = (
+        _CMD_LINE
+        + _reply_line("console_success: first")
+        + _CMD_LINE
+        + _reply_line("console_success: second")
+    )
+    game, _ = _game_with_log(tmp_path, monkeypatch, log, runs=2)
+    assert game.response("tick_day 1") == "second"
+    game.history = game.history[:1]
+    assert game.response("tick_day 1") == "first"
+
+
+def test_response_without_run_reads_latest_line_present(tmp_path, monkeypatch):
+    log = (
+        _CMD_LINE
+        + _reply_line("console_success: first")
+        + _CMD_LINE
+        + _reply_line("console_success: second")
+    )
+    game, _ = _game_with_log(tmp_path, monkeypatch, log, runs=0)
+    assert game.response("tick_day 1") == "second"
 
 
 # --- Discovery (Section 4.1 & 4.2) -------------------------------------------
