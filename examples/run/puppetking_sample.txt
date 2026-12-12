@@ -1,4 +1,4 @@
-# Puppet King sample effect file, written for the examples.
+﻿# Puppet King sample effect file, written for the examples.
 #
 # Copy this file to <CK3 user directory>\run\ (create the "run" folder if it
 # does not exist), then run it from the console with:

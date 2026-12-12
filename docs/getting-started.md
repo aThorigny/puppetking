@@ -104,6 +104,8 @@ Testing an effect is the main reason to drive the game from a script. The reposi
 
 3. **Check the result**: the script prints the console reply, then saves `before_effect` and `after_effect` in `results/`. The played character should have 100 more gold after the effect. If nothing changed, the file was probably not found: check its location.
 
+CK3 expects `run/` files to be saved in UTF-8 with BOM, so save your own effect files in that encoding as well.
+
 > Where CK3 reads `run` files and what the console prints when a file is missing are still to be measured in game (see [Measured Game Facts](measured-facts.md#not-yet-measured-)).
 
 ## Next Steps
