@@ -111,7 +111,7 @@ with Game.launch("MySave_1180_03_02", output="results") as game:
     game.run("observe")
     game.advance(30)                      # relatif : marche quelle que soit la date de la save
     t0 = game.save("checkpoint_t0")       # sauvegardée et déplacée dans results/
-    game.run("run my_test.txt")           # fichier d'effets dans votre dossier run/
+    game.run("run puppetking_sample.txt")  # à copier d'abord depuis examples/run/ dans votre dossier run/ de CK3
     game.advance(60)                      # 60 jours, jeu en pause
     t1 = game.save("checkpoint_t1")
 

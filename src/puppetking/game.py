@@ -6,9 +6,9 @@ Example::
 
     with Game.launch("MySave_1066_09_15", output="results") as game:
         game.run("observe")
-        game.advance_to("1067.1.2")
+        game.advance(30)
         t0 = game.save("checkpoint_t0")
-        game.run("run my_test.txt")
+        game.run("run puppetking_sample.txt")
         game.advance(60)
         t1 = game.save("checkpoint_t1")
     # on exit: game closed, player files restored
