@@ -27,7 +27,7 @@ Puppet King is intended strictly for single-player testing, mechanics analysis, 
 
 ## Reporting a Vulnerability
 
-If you discover a security issue (for example, path traversal in backup/restore handling, unsafe subprocess execution, or hook cleanup bugs), please report it privately via **GitHub Security Advisories** ("Report a vulnerability" in the repository's Security tab) rather than opening a public issue.
+If you discover a security issue (for example, path traversal in backup/restore handling, unsafe subprocess execution, or hook cleanup bugs), please report it privately via **GitHub Security Advisories** ("[Report a vulnerability](https://github.com/aThorigny/puppetking/security/advisories/new)" in the repository's Security tab) rather than opening a public issue.
 
 Please include:
 
