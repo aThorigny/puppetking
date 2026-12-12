@@ -94,10 +94,10 @@ To contribute or run the test suite, clone the repository instead and follow [`C
 
 2. **Prepare a non-Ironman save**: make sure CK3 is closed and pick an existing non-Ironman save in your `save games` folder.
 
-3. **Run the starter script**: open [`examples/advance_and_save.py`](https://github.com/aThorigny/puppetking/blob/main/examples/advance_and_save.py), set `SAVE_NAME` to your save name (without `.ck3`), and run:
+3. **Run the starter script** [`examples/advance_and_save.py`](https://github.com/aThorigny/puppetking/blob/main/examples/advance_and_save.py) with your save name (without `.ck3`). It works whatever the in-game date of the save:
 
    ```bash
-   python examples/advance_and_save.py
+   python examples/advance_and_save.py "MySave_1180_03_02"
    ```
 
 4. **Inspect the output**: your checkpoints (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) and `pilot_log.txt` are written to `results/`, while your `save games` folder and launcher files are restored automatically.
@@ -107,9 +107,9 @@ The core script pattern looks like this:
 ```python
 from puppetking import Game
 
-with Game.launch("MySave_1066_09_15", output="results") as game:
+with Game.launch("MySave_1180_03_02", output="results") as game:
     game.run("observe")
-    game.advance_to("1067.1.2")
+    game.advance(30)                      # relative: works whatever the save date
     t0 = game.save("checkpoint_t0")       # saved and moved to results/
     game.run("run my_test.txt")           # effect file in your CK3 run/ folder
     game.advance(60)                      # 60 days while paused

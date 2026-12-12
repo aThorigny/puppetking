@@ -94,10 +94,10 @@ Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTR
 
 2. **Préparez une sauvegarde non Ironman** : vérifiez que CK3 est fermé et choisissez une sauvegarde non Ironman dans votre dossier `save games`.
 
-3. **Lancez le script d'exemple** : ouvrez [`examples/advance_and_save.py`](examples/advance_and_save.py), remplacez `SAVE_NAME` par le nom de votre sauvegarde (sans `.ck3`), puis exécutez :
+3. **Lancez le script d'exemple** [`examples/advance_and_save.py`](examples/advance_and_save.py) avec le nom de votre sauvegarde (sans `.ck3`). Il fonctionne quelle que soit la date de la sauvegarde :
 
    ```bash
-   python examples/advance_and_save.py
+   python examples/advance_and_save.py "MySave_1180_03_02"
    ```
 
 4. **Consultez le résultat** : les sauvegardes produites (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) et `pilot_log.txt` se trouvent dans `results/`, tandis que votre dossier `save games` et vos fichiers du lanceur sont remis en place automatiquement.
@@ -107,9 +107,9 @@ Voici le schéma type d'un script :
 ```python
 from puppetking import Game
 
-with Game.launch("MySave_1066_09_15", output="results") as game:
+with Game.launch("MySave_1180_03_02", output="results") as game:
     game.run("observe")
-    game.advance_to("1067.1.2")
+    game.advance(30)                      # relatif : marche quelle que soit la date de la save
     t0 = game.save("checkpoint_t0")       # sauvegardée et déplacée dans results/
     game.run("run my_test.txt")           # fichier d'effets dans votre dossier run/
     game.advance(60)                      # 60 jours, jeu en pause
