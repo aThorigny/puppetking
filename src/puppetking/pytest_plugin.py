@@ -85,10 +85,32 @@ def pytest_configure(config: pytest.Config) -> None:
         )
 
 
+def _uses_plugin_game(item: pytest.Item) -> bool:
+    """Whether the test uses this plugin's ``game`` fixture, directly or not.
+
+    pytest has no public API for the fixture definitions resolved for a test, so this
+    reads the internal ``item._fixtureinfo.name2fixturedefs``. Its ``game`` entry lists
+    every visible definition, the one used last; like pytest, walk back only while a
+    definition requests ``game`` itself (a conftest ``def game(game)``). The plugin's
+    definition is recognised by the module of its function: ``baseid`` does not work
+    (a root ``conftest.py`` has an empty one too) and neither does ``func is game``
+    (pytest wraps fixture functions). tests/test_pytest_plugin.py fails if this breaks.
+    """
+    fixtureinfo = getattr(item, "_fixtureinfo", None)
+    if fixtureinfo is None:
+        return False
+    for fixturedef in reversed(fixtureinfo.name2fixturedefs.get("game", ())):
+        if getattr(fixturedef.func, "__module__", None) == __name__:
+            return True
+        if "game" not in fixturedef.argnames:
+            return False
+    return False
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     run_game = config.getoption("--run-game")
     for item in items:
-        if "game" in getattr(item, "fixturenames", ()) and item.get_closest_marker("game") is None:
+        if _uses_plugin_game(item) and item.get_closest_marker("game") is None:
             item.add_marker(pytest.mark.game)
         if not run_game and item.get_closest_marker("game") is not None:
             item.add_marker(pytest.mark.skip(reason=SKIP_REASON))

@@ -146,6 +146,85 @@ def test_tests_using_the_fixture_get_the_game_marker(pytester, run, fake_game):
     run("-m", "not game").assert_outcomes(passed=1, deselected=2)
 
 
+OWN_GAME_FIXTURE = """
+import pytest
+
+@pytest.fixture
+def game():
+    return "my own game"
+"""
+
+
+def test_own_game_fixture_runs_without_run_game(pytester, run, fake_game):
+    pytester.makeconftest(OWN_GAME_FIXTURE)
+    pytester.makepyfile("def test_mine(game):\n    assert game == 'my own game'\n")
+    run().assert_outcomes(passed=1)
+    run("-m", "not game").assert_outcomes(passed=1)
+    run("-m", "game").assert_outcomes(deselected=1)
+    assert fake_game == []
+
+
+PLUGIN_FIXTURE_TESTS = """
+import pytest
+
+@pytest.fixture
+def world(game):
+    return game
+
+def test_direct(game):
+    pass
+
+def test_through_fixture(world):
+    pass
+
+def test_offline():
+    pass
+"""
+
+
+def test_plugin_fixture_directly_or_through_a_fixture_is_marked(pytester, run, fake_game):
+    pytester.makepyfile(PLUGIN_FIXTURE_TESTS)
+    run().assert_outcomes(passed=1, skipped=2)
+    run("-m", "not game").assert_outcomes(passed=1, deselected=2)
+    assert fake_game == []
+
+
+def test_conftest_game_requesting_the_plugin_one_is_marked(pytester, run, fake_game):
+    pytester.makeconftest(
+        """
+import pytest
+
+@pytest.fixture
+def game(game):
+    return game
+"""
+    )
+    pytester.makepyfile("def test_wrapped(game):\n    pass\n\ndef test_offline():\n    pass\n")
+    run().assert_outcomes(passed=1, skipped=1)
+    run("-m", "not game").assert_outcomes(passed=1, deselected=1)
+    assert fake_game == []
+
+
+def test_explicit_marker_is_still_skipped(pytester, run, fake_game):
+    pytester.makeconftest(OWN_GAME_FIXTURE)
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.mark.game
+def test_marked():
+    pass
+
+@pytest.mark.game
+def test_marked_with_own_fixture(game):
+    pass
+"""
+    )
+    run().assert_outcomes(skipped=2)
+    run("-m", "not game").assert_outcomes(deselected=2)
+    assert fake_game == []
+
+
 def test_loading_the_plugin_imports_no_windows_module():
     code = (
         "import sys; sys.path.insert(0, sys.argv[1]); "
