@@ -2,9 +2,9 @@
 
 Every behavior Puppet King relies on is grounded either in a verified game file `[V]` or in an in-game measurement `[T]`. Unverified assumptions are marked `[?]` and listed explicitly below.
 
-**Measured environment:** Crusader Kings III **1.21.1.1**, Windows 11 (December 2026).
+**Measured environment:** Crusader Kings III **1.21.1.1**, Windows 11 build 26300 (December 2026).
 
-The `[T]` measurements below were made with the tool Puppet King was extracted from. The first end-to-end run of this package in the real game is tracked in [#29](https://github.com/aThorigny/puppetking/issues/29).
+The `[T]` measurements below were first made with the tool Puppet King was extracted from. On 12 December 2026 this package itself was run in the real game: the in-game test suite (`tests/test_game_live.py`, through the pytest plugin) passed 10 out of 10 on CK3 1.21.1.1 and Windows 11 build 26300, covering launch, `run`, `response`, `advance`, `advance_to`, the same command twice, `save` with its date check, `shortcut("zoom_out")`, one capture and one OCR read, the sample `run/` file, and `close` ([#29](https://github.com/aThorigny/puppetking/issues/29)).
 
 ## Launch, Console, Time, and Saves `[T]`
 
@@ -14,12 +14,14 @@ The `[T]` measurements below were made with the tool Puppet King was extracted f
 - **`logs/debug.log`** is recreated at launch. The line `Setting idler 'In Game'` signals that the save is loaded and the game UI is active.
 - **Background keystrokes**: `WM_KEYDOWN` / `WM_KEYUP` and `WM_CHAR` messages posted to the CK3 window are processed even when another window is in the foreground.
 - **Console key side effect**: toggling the console open also types the key's character into the console input field. Puppet King clears the input line with Backspace before typing each command.
+- **Console replies**: `debug.log` logs the reply on the line after `Running console command: <cmd>`, as `console_success: <reply>` (for example `console_success: Game ticked 1 days.` after `tick_day 1`, and `console_success: Enabled` after `AI.Enabled`). `Game.response` returns the text after `]: `, so the reply includes the `console_success: ` prefix.
 - **`console_history.txt`** is flushed immediately after each new command, whereas `debug.log` is buffered in batches (output from a command typed while paused may flush later).
-- **Repeated commands**: if a command is identical to the last entry in `console_history.txt`, the game does not rewrite `console_history.txt`, but it still executes the command and writes one `Running console command: <cmd>` line to `debug.log` for each repetition (3 identical `tick_day 1` commands gave 3 lines in `debug.log` and a single line in `console_history.txt`, each confirmed in about 6 s). `Game.run` relies on this to confirm repeated commands.
+- **Repeated commands**: if a command is identical to the last entry in `console_history.txt`, the game does not rewrite `console_history.txt`, but it still executes the command and writes one `Running console command: <cmd>` line to `debug.log` for each repetition (3 identical `tick_day 1` commands gave 3 lines in `debug.log` and a single line in `console_history.txt`, each confirmed in about 6 s; re-measured with this package: a repeated `tick_day 1` was confirmed in about 6 s). `Game.run` relies on this to confirm repeated commands.
 - **`tick_day <n>`** advances `n` days while keeping the game paused (~30 days/second); the next console command waits for the advance to complete. Measured intervals: `tick_day 30` moved `1066.9.15` to `1066.10.15`, and `tick_day 78` moved `1066.10.15` to `1067.1.1` (`meta_date=1067.1.1`).
+- **`run <file>`** reads effect files from `<CK3 user directory>\run\` and applies them to the played character: the sample `examples/run/puppetking_sample.txt` raised the played character's gold from 59 to 159. A file saved without a UTF-8 BOM still runs, and the console replies `File 'run/<file>' should be in utf8-bom encoding (will try to use it anyways)`.
 - **`save <name>`** writes `save games/<name>.ck3` without touching `autosave*.ck3`.
 - **Clean window close**: sending `WM_CLOSE` opens an in-game "Quit Game" confirmation dialog that posted messages do not click. Puppet King therefore terminates the process after the last save is written and moved, then restores player files with the guardian.
-- **Foreground restoration (`background=True`)**: restoring the user's previous foreground window once loading finishes keeps focus on the user's window (measured across 5 consecutive launches).
+- **Foreground restoration (`background=True`)**: restoring the user's previous foreground window once loading finishes keeps focus on the user's window (measured across 5 consecutive launches, and again with this package after launch and after `close`).
 
 ## Keyboard Shortcuts `[T]`
 
@@ -58,7 +60,7 @@ The `[T]` measurements below were made with the tool Puppet King was extracted f
 The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:
 
 - `[?]` **QWERTY letter shortcuts**: virtual key codes for letter shortcuts were measured on AZERTY; QWERTY follows the same Win32 rule but has not yet been measured in-game.
-- `[?]` **`run` console command**: the `run <file>` command is expected to read effect files from `<CK3 user directory>\run\` and to apply them to the played character; the exact folder and the console reply when the file is missing remain to be measured (first end-to-end run, [#29](https://github.com/aThorigny/puppetking/issues/29)).
+- `[?]` **`run` with a missing file**: the console reply when the file named by `run <file>` does not exist in `<CK3 user directory>\run\` remains to be measured.
 - `[?]` **Mod loading via `dlc_load.json`**: writing `enabled_mods` into `dlc_load.json` before launch is covered by offline tests but has not yet been verified with a live mod in-game.
 - `[?]` **Calendar leap years**: `dates.py` uses 365-day years (February = 28 days); `Game.save()` always checks the actual `meta_date` written by CK3 to catch any mismatch.
 
