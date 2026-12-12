@@ -13,5 +13,12 @@ Runnable scripts demonstrating Puppet King workflows. Before running any script,
   python examples/run_effect_file.py "MySave_1180_03_02"
   ```
 - [`read_screen.py`](read_screen.py) — Opens a game panel with `game.shortcut`, waits for OCR text, borrows the mouse to hover a tooltip, and reads the tooltip with Windows OCR (requires `pip install "puppetking[screen]"`).
+- [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Two pytest tests that share one running game: one checks the console reply to `tick_day`, the other advances a week and saves (the save's date is checked). Install `pip install "puppetking[pytest]"`, then:
+
+  ```bash
+  python -m pytest examples/pytest --run-game --ck3-save "MySave_1180_03_02"
+  ```
+
+  Without `--run-game`, both tests are skipped. See [`docs/pytest.md`](../docs/pytest.md).
 
 See [`docs/getting-started.md`](../docs/getting-started.md) for setup instructions and [`docs/api.md`](../docs/api.md) for the full API reference.

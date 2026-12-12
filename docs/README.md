@@ -5,12 +5,13 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 ## Guides and Reference
 
 - [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
+- [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
 - [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
 - [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
 - [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.
 - [Measured Game Facts](measured-facts.md) — verified game-file facts (`[V]`), in-game measurements (`[T]` on CK3 1.21.1.1), and open measurements (`[?]`).
 - [Frequently Asked Questions](faq.md) — Ironman, multiplayer, Steam achievements, Steam Cloud, macOS/Linux, mods, game updates, and crash recovery.
-- [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, and reading tooltips with OCR.
+- [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, and reading tooltips with OCR, and an example pytest suite.
 
 ## Project Policies and Metadata
 
