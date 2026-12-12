@@ -83,3 +83,36 @@ class DebugLog:
             if time.monotonic() > deadline:
                 raise LogTimeout(f"pattern not found in debug.log after {timeout:.0f} s: {pattern}")
             time.sleep(poll)
+
+    def wait_for_nth(
+        self,
+        pattern: str,
+        n: int,
+        timeout: float,
+        check_alive=None,
+        poll: float = 0.5,
+    ) -> int:
+        """Wait until ``n`` lines match regex ``pattern`` and return the index of the n-th.
+
+        The search always covers the whole file and works with line indexes, so
+        identical lines (same text, same timestamp) are counted one by one.
+        With ``n == 0``, return the last matching line already read, or wait for
+        the first one.
+        """
+        rx = re.compile(pattern)
+        deadline = time.monotonic() + timeout
+        while True:
+            self.read()
+            found = [i for i, line in enumerate(self.lines) if rx.search(line)]
+            if n > 0 and len(found) >= n:
+                return found[n - 1]
+            if n == 0 and found:
+                return found[-1]
+            if check_alive is not None:
+                check_alive()
+            if time.monotonic() > deadline:
+                raise LogTimeout(
+                    f"{max(n, 1)} line(s) matching {pattern} not found in debug.log "
+                    f"after {timeout:.0f} s ({len(found)} found)"
+                )
+            time.sleep(poll)

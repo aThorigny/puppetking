@@ -84,7 +84,11 @@ Raises `ValueError` if `command` is empty or contains a newline, or `PilotError`
 def response(self, command: str, timeout: float = 60) -> str
 ```
 
-Return the console response to `command` read from `debug.log`.
+Return the console reply to the latest `run` of `command`, read from `debug.log`.
+
+If `command` was sent N times through `run`, wait for the N-th `Running console command: <command>` line (`debug.log` is flushed in batches, so it may not be written yet) and read the reply on the next line. If it was never sent through `run`, read the reply to the last such line already in the log, or wait for the first one.
+
+A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds.
 
 #### `Game.advance`
 

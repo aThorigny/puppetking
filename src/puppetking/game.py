@@ -37,6 +37,8 @@ from .guardian import Guardian, Report
 DEFAULT_STEAM_EXE = Path(
     r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
 )
+# Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
+_CONSOLE_SUCCESS = "console_success: "
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 
 # Verified against a real CK3 pdx_settings.txt [V]:
@@ -489,21 +491,33 @@ class Game:
         raise PilotError(f"command not received by the game: {command}")
 
     def response(self, command: str, timeout: float = 60) -> str:
-        """Return the console response to ``command`` read from ``debug.log``."""
-        match = self.debug_log.wait_for(
-            r"Running console command: " + re.escape(command) + r"\s*$",
+        """Return the console reply to the latest ``run`` of ``command``, read from ``debug.log``.
+
+        If ``command`` was sent N times through ``run``, wait for the N-th
+        ``Running console command: <command>`` line (``debug.log`` is flushed in
+        batches, so it may not be written yet) and read the reply on the next
+        line. If it was never sent through ``run``, read the reply to the last
+        such line already in the log, or wait for the first one.
+
+        A leading ``console_success: `` is removed; any other reply line (a
+        warning or an error) is returned as it is. Raises ``LogTimeout`` if a
+        line does not appear within ``timeout`` seconds.
+        """
+        target = command.strip()
+        runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
+        idx = self.debug_log.wait_for_nth(
+            r"Running console command: " + re.escape(target) + r"\s*$",
+            runs,
             timeout,
-            start=0,
             check_alive=self._ensure_alive,
         )
-        idx = self.debug_log.lines.index(match.string) + 1
         reply = self.debug_log.wait_for(
             r"\]: (.*)$",
             timeout,
-            start=idx,
+            start=idx + 1,
             check_alive=self._ensure_alive,
         )
-        return reply.group(1)
+        return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
 
     def advance(self, days: int) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``."""
