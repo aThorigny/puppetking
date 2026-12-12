@@ -14,7 +14,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/aThorigny/puppetking/blob/main/LICENSE)
-[![CK3 1.21.1.1 tested](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
+[![CK3 1.21.1.1 measured](https://img.shields.io/badge/CK3-1.21.1.1%20measured-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
 [Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](https://github.com/aThorigny/puppetking/blob/main/docs/README.md) · [Roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md) · [Contributing](#contributing)
@@ -167,7 +167,7 @@ See [`docs/faq.md`](https://github.com/aThorigny/puppetking/blob/main/docs/faq.m
 
 ## Measured Game Facts
 
-All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the tested game version (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md).
+All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the game version they were measured on (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md).
 
 ## Roadmap
 

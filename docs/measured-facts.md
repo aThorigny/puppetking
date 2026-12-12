@@ -2,7 +2,9 @@
 
 Every behavior Puppet King relies on is grounded either in a verified game file `[V]` or in an in-game measurement `[T]`. Unverified assumptions are marked `[?]` and listed explicitly below.
 
-**Tested environment:** Crusader Kings III **1.21.1.1**, Windows 11 (December 2026).
+**Measured environment:** Crusader Kings III **1.21.1.1**, Windows 11 (December 2026).
+
+The `[T]` measurements below were made with the tool Puppet King was extracted from. The first end-to-end run of this package in the real game is tracked in [#29](https://github.com/aThorigny/puppetking/issues/29).
 
 ## Launch, Console, Time, and Saves `[T]`
 
