@@ -4,7 +4,7 @@ Launches CK3 without a window, waits for it to build history and exit on its own
 then reports whether history completed, which requested mods failed to load, and
 which ``logs/error.log`` lines were written by this launch.
 
-Measured facts (CK3 1.21.1.1):
+Measured facts `[T]` (CK3 1.21.1.1, Windows 11):
 - The game exits on its own with code 0 in ~36 s.
 - Before exiting, ``debug.log`` contains ``Completed running through post-history.``
   followed by ``Quit: Quit from inside game``.
@@ -32,7 +32,7 @@ _HISTORY_DONE_MARKER = "Completed running through post-history."
 class LoadCheckResult:
     """Result returned by :func:`check_load`."""
 
-    exit_code: int | None
+    exit_code: int
     duration: float
     history_done: bool
     missing_mods: list[str]
@@ -71,6 +71,21 @@ def _written_since(path: Path, started: float) -> bool:
         return False
 
 
+def _terminate(proc: subprocess.Popen, guardian: Guardian) -> None:
+    """Force-terminate CK3 and wait up to 60 s for it to exit."""
+    subprocess.run(
+        ["taskkill", "/PID", str(proc.pid), "/F"],
+        check=False,
+        capture_output=True,
+    )
+    try:
+        proc.wait(60)
+    except subprocess.TimeoutExpired:
+        raise PilotError(
+            f"game did not exit: restore skipped, backups kept in {guardian.backup_dir}"
+        ) from None
+
+
 def check_load(
     *,
     output: str | Path,
@@ -79,6 +94,10 @@ def check_load(
     timeout: float = 300,
 ) -> LoadCheckResult:
     """Launch CK3 without a window, wait for it to finish history and exit, and report results."""
+    options_tuple = tuple(options)
+    for opt in options_tuple:
+        if opt.lower().startswith("-loadsave"):
+            raise ValueError(f"check_load never loads a save; refusing option {opt!r}")
     if is_game_running():
         raise PilotError(
             "CK3 is already running: refusing to start a second instance "
@@ -106,32 +125,35 @@ def check_load(
     dlc_created = not dlc_load.exists()
     dlc_modified = False
     mods_tuple = tuple(mods)
-    if mods_tuple:
-        _write_dlc_load(user_dir, mods_tuple)
-        dlc_modified = True
     debug_log = DebugLog(user_dir / "logs" / "debug.log")
     error_log = DebugLog(user_dir / "logs" / "error.log")
-    error_log.skip_existing()
     args = [
         str(exe),
         "-gdpr-compliant",
         "-debug_mode",
         "-nographics",
         "-shutdown_after_history",
-        *options,
+        *options_tuple,
     ]
-    started = time.monotonic()
-    started_wall = time.time()
     try:
-        proc = subprocess.Popen(args, cwd=str(exe.parent))
-    except Exception as exc:
+        if mods_tuple:
+            dlc_modified = True
+            _write_dlc_load(user_dir, mods_tuple)
+        error_log.skip_existing()
+        started = time.monotonic()
+        started_wall = time.time()
+        try:
+            proc = subprocess.Popen(args, cwd=str(exe.parent))
+        except Exception as exc:
+            raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+    except BaseException:
         if dlc_modified:
             if dlc_copy.is_file():
                 shutil.copy2(dlc_copy, dlc_load)
             elif dlc_load.exists():
                 dlc_load.unlink()
         shutil.rmtree(guardian.backup_dir, ignore_errors=True)
-        raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+        raise
 
     timed_out = False
     skip_restore = False
@@ -146,19 +168,11 @@ def check_load(
             exit_code = proc.wait(timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/F"],
-                check=False,
-                capture_output=True,
-            )
             try:
-                proc.wait(60)
-            except subprocess.TimeoutExpired:
+                _terminate(proc, guardian)
+            except PilotError:
                 skip_restore = True
-                raise PilotError(
-                    "game did not exit: restore skipped, "
-                    f"backups kept in {guardian.backup_dir}"
-                ) from None
+                raise
         duration = time.monotonic() - started
         if not timed_out and _written_since(debug_log.path, started_wall):
             debug_log.read()
@@ -169,6 +183,8 @@ def check_load(
             errors = list(error_log.lines)
     finally:
         if not skip_restore:
+            if proc.poll() is None:
+                _terminate(proc, guardian)
             time.sleep(2)
             if is_game_running():
                 raise PilotError(
@@ -185,11 +201,18 @@ def check_load(
             if not report.anomalies:
                 shutil.rmtree(guardian.backup_dir, ignore_errors=True)
 
+    assert report is not None
     if timed_out:
+        if report.anomalies:
+            details = "; ".join(report.anomalies)
+            raise PilotError(
+                f"the game did not exit after {timeout:.0f} s: terminated; "
+                f"restore anomalies: {details}; backups kept in {guardian.backup_dir}"
+            )
         raise PilotError(
             f"the game did not exit after {timeout:.0f} s: terminated, player files restored"
         )
-    assert report is not None
+    assert exit_code is not None
     return LoadCheckResult(
         exit_code=exit_code,
         duration=duration,

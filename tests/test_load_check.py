@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections import namedtuple
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ import pytest
 import puppetking
 from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
+from puppetking.guardian import Report
 from puppetking.load_check import LoadCheckResult, check_load
 
 _HISTORY_OK_LOG = (
@@ -49,6 +51,8 @@ def _patch_popen(
     append_error: bool = False,
     returncode: int = 0,
     timeout_once: bool = False,
+    timeout_always: bool = False,
+    wait_exc: BaseException | None = None,
     on_wait=None,
 ) -> list[dict]:
     calls: list[dict] = []
@@ -60,13 +64,19 @@ def _patch_popen(
             self.args = list(args)
             self.cwd = cwd
             self._wait_calls = 0
-            calls.append({"args": self.args, "cwd": cwd})
+            self._returncode: int | None = None
+            calls.append({"args": self.args, "cwd": cwd, "proc": self})
+
+        def poll(self) -> int | None:
+            return self._returncode
 
         def wait(self, timeout=None):
             self._wait_calls += 1
             if on_wait is not None and self._wait_calls == 1:
                 on_wait()
-            if timeout_once and self._wait_calls == 1:
+            if wait_exc is not None and self._wait_calls == 1:
+                raise wait_exc
+            if timeout_always or (timeout_once and self._wait_calls == 1):
                 raise subprocess.TimeoutExpired(self.args, timeout or 0)
             if self._wait_calls == 1:
                 if debug_text is not None:
@@ -78,6 +88,7 @@ def _patch_popen(
                             f.write(error_text)
                     else:
                         _write(err_path, error_text)
+            self._returncode = returncode
             return returncode
 
     monkeypatch.setattr(load_check_mod.subprocess, "Popen", _FakePopen)
@@ -177,6 +188,120 @@ def test_check_load_timeout_kills_process_restores_and_raises(tmp_path, monkeypa
     assert killed == [["taskkill", "/PID", "4321", "/F"]]
     assert settings.read_text(encoding="utf-8") == "original-settings"
     assert not (output / "_guardian_backup").exists()
+
+
+def test_check_load_keyboard_interrupt_kills_restores_and_reraises(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    settings = user_dir / "pdx_settings.txt"
+    _write(settings, "original-settings")
+    killed: list[list[str]] = []
+
+    def _fake_run(cmd, **kwargs):
+        killed.append(list(cmd))
+
+    monkeypatch.setattr(load_check_mod.subprocess, "run", _fake_run)
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        wait_exc=KeyboardInterrupt(),
+        on_wait=lambda: _write(settings, "modified-during-run"),
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        check_load(output=output)
+
+    assert killed == [["taskkill", "/PID", "4321", "/F"]]
+    assert settings.read_text(encoding="utf-8") == "original-settings"
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_check_load_double_timeout_skips_restore_and_keeps_backups(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    settings = user_dir / "pdx_settings.txt"
+    _write(settings, "original-settings")
+    killed: list[list[str]] = []
+
+    def _fake_run(cmd, **kwargs):
+        killed.append(list(cmd))
+
+    monkeypatch.setattr(load_check_mod.subprocess, "run", _fake_run)
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        timeout_always=True,
+        on_wait=lambda: _write(settings, "modified-during-run"),
+    )
+
+    with pytest.raises(PilotError, match="restore skipped"):
+        check_load(output=output, timeout=10)
+
+    assert killed == [["taskkill", "/PID", "4321", "/F"]]
+    assert settings.read_text(encoding="utf-8") == "modified-during-run"
+    assert (output / "_guardian_backup").exists()
+
+
+def test_check_load_another_instance_after_launch_skips_restore(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    settings = user_dir / "pdx_settings.txt"
+    _write(settings, "original-settings")
+    running_states = iter([False, True])
+    monkeypatch.setattr(load_check_mod, "is_game_running", lambda: next(running_states))
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        debug_text=_HISTORY_OK_LOG,
+        on_wait=lambda: _write(settings, "modified-during-run"),
+    )
+
+    with pytest.raises(PilotError, match="another CK3 instance"):
+        check_load(output=output)
+
+    assert settings.read_text(encoding="utf-8") == "modified-during-run"
+    assert (output / "_guardian_backup").exists()
+
+
+def test_check_load_timeout_with_restore_anomaly_reports_anomaly_and_backup_dir(
+    tmp_path, monkeypatch
+):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(load_check_mod.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        load_check_mod.Guardian,
+        "restore",
+        lambda self, out: Report(
+            restored=[],
+            moved=[],
+            anomalies=["could not restore pdx_settings.txt: locked"],
+        ),
+    )
+    _patch_popen(monkeypatch, user_dir=user_dir, timeout_once=True)
+
+    with pytest.raises(PilotError) as exc_info:
+        check_load(output=output, timeout=12)
+
+    msg = str(exc_info.value)
+    assert "player files restored" not in msg
+    assert "could not restore pdx_settings.txt: locked" in msg
+    assert str(output.resolve() / "_guardian_backup") in msg
+    assert (output / "_guardian_backup").exists()
+
+
+def test_check_load_moves_new_save_to_output(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    new_save = user_dir / "save games" / "new.ck3"
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        debug_text=_HISTORY_OK_LOG,
+        on_wait=lambda: _write(new_save, "save-data"),
+    )
+
+    result = check_load(output=output)
+
+    moved_save = output.resolve() / "new.ck3"
+    assert moved_save.is_file()
+    assert not new_save.exists()
+    assert moved_save in result.report.moved
 
 
 # --- error.log handling ------------------------------------------------------
@@ -346,3 +471,36 @@ def test_check_load_ignores_stale_debug_log(tmp_path, monkeypatch):
     assert result.history_done is False
     assert result.missing_mods == ["mod/my_mod.mod"]
     assert result.ok is False
+
+
+def test_check_load_refuses_insufficient_disk_space(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    _write(user_dir / "pdx_settings.txt", "x" * 1024)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(load_check_mod.shutil, "disk_usage", lambda _: usage(100, 100, 0))
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+
+    with pytest.raises(PilotError, match="insufficient disk space"):
+        check_load(output=output)
+
+    assert calls == []
+
+
+def test_check_load_refuses_loadsave_option(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    protect_calls: list[Path] = []
+    monkeypatch.setattr(
+        load_check_mod.Guardian,
+        "protect",
+        lambda self, loaded_save=None: protect_calls.append(self.backup_dir),
+    )
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+
+    with pytest.raises(ValueError, match="-loadsave"):
+        check_load(output=output, options=("-loadsave=x",))
+
+    with pytest.raises(ValueError, match="-LoadSave"):
+        check_load(output=output, options=("-LoadSave=x",))
+
+    assert calls == []
+    assert protect_calls == []
