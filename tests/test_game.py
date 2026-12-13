@@ -949,3 +949,94 @@ def test_save_check_date_false_accepts_mismatch_and_updates_date(tmp_path, monke
     assert dest.is_file()
     assert not (guardian.saves_dir / "failure_001.ck3").exists()
     assert game.date == "1067.1.1"
+
+
+# --- Error log ---------------------------------------------------------------
+
+
+def test_errors_returns_empty_without_error_log(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeStoppedProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+    )
+    assert game.error_log is None
+    assert game.errors() == []
+
+
+def test_errors_reads_appended_lines_cumulatively_and_returns_copy(tmp_path):
+    error_path = tmp_path / "error.log"
+    _write(error_path, "old error before launch\n")
+    error_log = DebugLog(error_path)
+    error_log.skip_existing()
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeStoppedProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+        error_log=error_log,
+    )
+    assert game.errors() == []
+
+    with error_path.open("a", encoding="utf-8") as f:
+        f.write("first error\n")
+    first = game.errors()
+    assert first == ["first error"]
+
+    first.append("mutated")
+    assert game.errors() == ["first error"]
+
+    with error_path.open("a", encoding="utf-8") as f:
+        f.write("second error\n")
+    assert game.errors() == ["first error", "second error"]
+    assert game.errors() == ["first error", "second error"]
+
+
+def test_launch_skips_preexisting_error_log(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    error_log_path = user_dir / "logs" / "error.log"
+    _write(error_log_path, "old line\n")
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "output").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+
+    with Game.launch("my_save", output=output, background=False) as game:
+        assert game.errors() == []
+        with error_log_path.open("a", encoding="utf-8") as f:
+            f.write("new line\n")
+        assert game.errors() == ["new line"]

@@ -241,9 +241,11 @@ class Game:
         date: str | None,
         *,
         console_scancode: int = keys.SC_CONSOLE,
+        error_log: DebugLog | None = None,
     ):
         self.process = process
         self.debug_log = debug_log
+        self.error_log = error_log
         self.guardian = guardian
         self.output = Path(output)
         self.date = date  # in-game date tracked by the pilot
@@ -342,6 +344,8 @@ class Game:
             args.append("-disable_ai")
         args += list(options)
         debug_log = DebugLog(user_dir / "logs" / "debug.log")
+        error_log = DebugLog(user_dir / "logs" / "error.log")
+        error_log.skip_existing()
         previous_window = keys.user32.GetForegroundWindow() if background else 0
         started = time.time()
         try:
@@ -361,6 +365,7 @@ class Game:
             output_path,
             initial_date,
             console_scancode=console_scancode,
+            error_log=error_log,
         )
         game._background = background
         game._previous_window = previous_window
@@ -565,6 +570,13 @@ class Game:
             check_alive=self._ensure_alive,
         )
         return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
+
+    def errors(self) -> list[str]:
+        """Return the ``logs/error.log`` lines written since the game was launched."""
+        if self.error_log is None:
+            return []
+        self.error_log.read()
+        return list(self.error_log.lines)
 
     def advance(self, days: int) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``."""

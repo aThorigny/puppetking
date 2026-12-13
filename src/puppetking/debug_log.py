@@ -5,10 +5,17 @@ whenever the file shrinks. Measured log lines (CK3 1.21.1.1):
 - ``Setting idler 'In Game'``: the save is loaded and the game UI is active;
 - ``Running console command: <cmd>`` followed by ``console_success: <reply>``
   (or another ``console_...`` line): console command output.
+
+The same reader is used for ``logs/error.log``: ``skip_existing()`` ignores
+content written before launch, and a fingerprint of the file's leading bytes
+detects a recreated file even if it has already grown past the previous offset.
+CK3 recreates ``error.log`` on every launch and writes errors as they happen
+(measured, CK3 1.21.1.1).
 """
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -25,6 +32,7 @@ class DebugLog:
         self.path = Path(path)
         self._pos = 0
         self._remainder = ""
+        self._head: bytes | None = None
         self.lines: list[str] = []
 
     def reset(self) -> None:
@@ -33,20 +41,54 @@ class DebugLog:
         self._remainder = ""
         self.lines = []
 
+    def skip_existing(self) -> None:
+        """Start reading from the current end of the file, ignoring earlier lines."""
+        self._remainder = ""
+        self.lines = []
+        try:
+            with open(self.path, "rb") as f:
+                self._head = f.read(64)
+                f.seek(0, os.SEEK_END)
+                self._pos = f.tell()
+        except FileNotFoundError:
+            self._pos = 0
+            self._head = b""
+
     def read(self) -> list[str]:
         """Read any newly completed lines without blocking."""
         try:
             size = self.path.stat().st_size
-        except FileNotFoundError:
+        except OSError:
             return []
+        reset_needed = False
         if size < self._pos:  # file recreated on game relaunch
-            self.reset()
-        if size == self._pos:
+            if size == 0:
+                self.reset()
+                self._head = None
+                return []
+            reset_needed = True
+            start_pos = 0
+        else:
+            start_pos = self._pos
+            if size == start_pos and not self._head:
+                return []
+        try:
+            with open(self.path, "rb") as f:
+                if not reset_needed and self._head:
+                    head = f.read(len(self._head))
+                    if head != self._head:  # recreated and already past the old offset
+                        reset_needed = True
+                        start_pos = 0
+                if size == start_pos:
+                    return []
+                f.seek(start_pos)
+                chunk = f.read(size - start_pos)
+        except OSError:
             return []
-        with open(self.path, "rb") as f:
-            f.seek(self._pos)
-            chunk = f.read(size - self._pos)
-        self._pos = size
+        if reset_needed:
+            self.reset()
+            self._head = None
+        self._pos = start_pos + len(chunk)
         text = self._remainder + chunk.decode("utf-8", errors="replace")
         parts = text.split("\n")
         self._remainder = parts.pop()
