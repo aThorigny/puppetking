@@ -51,7 +51,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 |---|---|
 | `--run-game` | Run the tests that use the game. Without it, they are skipped. |
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
-| `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the folder pytest runs from. Default: `puppetking-results`. |
+| `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod to enable for the run, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
