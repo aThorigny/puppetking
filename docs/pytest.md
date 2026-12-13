@@ -53,6 +53,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
 | `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod to enable for the run, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
+| `--ck3-no-failure-save` | Do not save the game when a test fails. |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 
@@ -71,6 +72,65 @@ The `game` fixture is session-scoped: **every test shares the same running game*
 - Write each test so it passes whatever ran before it. For example, compare against values read at the start of the test, not against the date of the save.
 - Do not rely on the order of the tests.
 - When a test really needs a fresh save, launch your own game in it with `Game.launch` (see [Run Your First Script](getting-started.md#3-run-your-first-script)). It costs another launch, and the session game must not be running at that moment: put such tests in a separate run.
+
+## Report
+
+When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
+
+The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test, links to any screen captures, the failure save if one was taken, and the error. Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+
+````markdown
+# Puppet King report
+
+- Puppet King: 0.2.0
+- Save: MyMod_Test_1066_09_15
+- In-game dates: 1066.9.15 -> 1066.10.16
+- Results: 1 passed, 1 failed, 0 skipped, 0 error
+
+## Guardian
+
+- Restored: `console_history.txt`
+
+## Tests
+
+### `tests/test_my_mod.py::test_one_day_passes`
+
+Status: passed (0.84 s)
+
+#### Commands
+
+- `tick_day 1`
+
+### `tests/test_my_mod.py::test_event_fires`
+
+Status: failed (31.20 s)
+
+Failure save: [failure_tests_test_my_mod_py_test_event_fires_001.ck3](<failure_tests_test_my_mod_py_test_event_fires_001.ck3>)
+
+#### Commands
+
+- `trigger_event my_mod.1`
+- `tick_day 30`
+- `save failure_tests_test_my_mod_py_test_event_fires_001`
+
+#### Error
+
+```text
+AssertionError: expected text not found after 10 s: 'My event'
+```
+````
+
+### Reopen the Game at the Point of Failure
+
+When a test that uses `game` fails, Puppet King saves the game into the output folder as `failure_<test>_<n>.ck3` (pass `--ck3-no-failure-save` to turn this off). The `save` command also appears under the test's commands in `report.md`. If the game process had already exited (for example after a crash), no save is written and the report says why (`No failure save: ...`).
+
+To inspect the game at that exact point:
+
+1. Close any running Puppet King session.
+2. Copy the `.ck3` file from the output folder into `Documents\Paradox Interactive\Crusader Kings III\save games`.
+3. Launch CK3 and open it from **Load Game**.
+
+**Puppet King never copies a save into `save games` itself** — it only moves out the saves it created during a run — so copying the file is always your choice. The next test run with the same throwaway save leaves that file alone; it is yours, and you can delete it from `save games` yourself when you no longer need it.
 
 ## What the Guardian Protects
 
