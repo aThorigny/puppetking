@@ -3,9 +3,10 @@
 Non-leap-year calendar (365 days per year). Month lengths verified in-game
 (CK3 1.21.1.1): ``tick_day 30`` advances from ``1066.9.15`` to ``1066.10.15``,
 and ``tick_day 78`` advances from ``1066.10.15`` to ``1067.1.1``
-(``meta_date=1067.1.1`` in the save). Because February's 28-day length and the
-absence of leap years are not individually measured, every ``Game.save()``
-checks the actual ``meta_date`` written by the game.
+(``meta_date=1067.1.1`` in the save). The absence of leap years was also
+measured (CK3 1.21.1.1): 530 days from ``1066.9.17``, counted with 28-day
+Februaries, end on ``1068.3.1`` (see ``docs/measured-facts.md``). Every
+``Game.save()`` still checks the actual ``meta_date`` written by the game.
 """
 
 from __future__ import annotations
