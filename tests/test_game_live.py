@@ -227,6 +227,36 @@ def test_save_checks_date(session: Session) -> None:
     session.facts["save_meta_date"] = written
 
 
+def test_long_advance_then_save(session: Session) -> None:
+    game = session.game
+    assert game.date is not None
+    expected_long = add_days(game.date, 300)
+    start = time.monotonic()
+    game.advance(300)
+    session.timed("advance_300_days", start)
+    assert game.date == expected_long
+    saved_long = game.save("pk_live_after_advance_300")
+    session.saves.append(saved_long)
+    assert saved_long.is_file()
+    assert saved_long.parent == session.run_dir.resolve()
+    written_long = save_date(saved_long)
+    assert written_long is not None
+    assert to_days(written_long) == to_days(expected_long)
+    assert game.date == written_long
+
+    expected_short = add_days(game.date, 10)
+    game.advance(10)
+    assert game.date == expected_short
+    saved_short = game.save("pk_live_after_advance_10")
+    session.saves.append(saved_short)
+    assert saved_short.is_file()
+    assert saved_short.parent == session.run_dir.resolve()
+    written_short = save_date(saved_short)
+    assert written_short is not None
+    assert to_days(written_short) == to_days(expected_short)
+    assert game.date == written_short
+
+
 def test_shortcut_zoom_out(session: Session) -> None:
     game = session.game
     game.shortcut("zoom_out")

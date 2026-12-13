@@ -42,7 +42,7 @@ DEFAULT_STEAM_EXE = Path(
 _CONSOLE_SUCCESS = "console_success: "
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # alternated: never a repeated command
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
-_SHORT_ADVANCE_DAYS = 10  # measured: over before the next command is confirmed
+_SHORT_ADVANCE_DAYS = 10  # measured [T]: 10 days end before the next console command is confirmed (6-7 s)
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 
 # Verified against a real CK3 pdx_settings.txt [V]:
@@ -276,6 +276,7 @@ class Game:
         self.report: Report | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
+        self._next_probe: int = 0
 
     # --- launch --------------------------------------------------------------
     @classmethod
@@ -604,71 +605,83 @@ class Game:
         self.error_log.read()
         return list(self.error_log.lines)
 
-    def _wait_for_date(self, target: str | None, timeout: float) -> str:
-        """Poll ``debug.log`` with ``effect debug_log_date = yes`` until ``target`` or a stable date."""
+    def _probe_date(self, timeout: float = 30) -> str:
+        """Send one date probe and return the latest date written to ``debug.log`` after it."""
+        self.debug_log.read()
+        start = len(self.debug_log.lines)
+        probe = _DATE_PROBES[self._next_probe]
+        self._next_probe = 1 - self._next_probe
+        self.run(probe)
+        try:
+            self.debug_log.wait_for(
+                _DATE_LINE,
+                timeout=timeout,
+                start=start,
+                check_alive=self._ensure_alive,
+            )
+        except LogTimeout as exc:
+            raise PilotError(
+                f"no DATE line in debug.log within {timeout:.0f} s after {probe!r}"
+            ) from exc
+        self.debug_log.read()
+        seen = [
+            match.group(1)
+            for line in self.debug_log.lines[start:]
+            if (match := re.search(_DATE_LINE, line))
+        ]
+        return max(seen, key=dates.to_days)
+
+    def _wait_for_date(self, target: str, timeout: float) -> str:
+        """Poll ``debug.log`` with date probes until ``target`` is reached or exceeded."""
         deadline = time.monotonic() + timeout
         last: str | None = None
-        i = 0
         while True:
-            self.debug_log.read()
-            start = len(self.debug_log.lines)
-            self.run(_DATE_PROBES[i % 2])
-            i += 1
-            try:
-                self.debug_log.wait_for(
-                    _DATE_LINE,
-                    timeout=min(30, max(1, deadline - time.monotonic())),
-                    start=start,
-                    check_alive=self._ensure_alive,
-                )
-            except LogTimeout:
-                if time.monotonic() >= deadline:
-                    raise PilotError(
-                        f"the game did not reach {target or 'a stable date'} "
-                        f"within {timeout:.0f} s (last date seen: {last})"
-                    )
-                continue
-            self.debug_log.read()
-            seen = [
-                match.group(1)
-                for line in self.debug_log.lines[start:]
-                if (match := re.search(_DATE_LINE, line))
-            ]
-            current = max(seen, key=dates.to_days)
-            if target:
-                if dates.to_days(current) >= dates.to_days(target):
-                    return target
-            elif current == last:
-                return current
-            last = current
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise PilotError(
-                    f"the game did not reach {target or 'a stable date'} "
+                    f"the game did not reach {target} "
                     f"within {timeout:.0f} s (last date seen: {last})"
                 )
+            try:
+                current = self._probe_date(min(30, remaining))
+            except PilotError as exc:
+                if isinstance(exc.__cause__, LogTimeout):
+                    continue
+                raise
+            if dates.to_days(current) >= dates.to_days(target):
+                return current
+            last = current
 
     def advance(self, days: int, timeout: float | None = None) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``.
 
         Advances of 10 days or fewer are not probed and return once ``tick_day``
-        is confirmed. Longer advances poll ``debug.log`` with
+        is confirmed. For longer advances, if ``self.date`` is ``None`` a date
+        probe is sent before ``tick_day`` to read the starting date; after
+        ``tick_day`` is confirmed, Puppet King polls ``debug.log`` with
         ``effect debug_log_date = yes`` until the target date is reached (or
-        stops changing when ``self.date`` is ``None``), waiting up to
-        ``120 + days`` seconds by default before raising ``PilotError``. Those
-        probes are recorded in ``self.history`` (and therefore in ``report.md``).
+        exceeded), waiting up to ``120 + days`` seconds by default before
+        raising ``PilotError``. On failure during the wait, ``self.date`` is
+        reset to ``None``. Those probes are recorded in ``self.history`` (and
+        therefore in ``report.md``).
         """
         if days < 1:
             raise ValueError("days must be at least 1")
         days = int(days)
-        target = dates.add_days(self.date, days) if self.date else None
+        if days <= _SHORT_ADVANCE_DAYS:
+            self.run(f"tick_day {days}")
+            if self.date:
+                self.date = dates.add_days(self.date, days)
+            return
+        wait = timeout if timeout is not None else 120 + days
+        start = self.date if self.date is not None else self._probe_date(min(30, wait))
+        target = dates.add_days(start, days)
         self.run(f"tick_day {days}")
-        if days > _SHORT_ADVANCE_DAYS:
-            reached = self._wait_for_date(
-                target, timeout if timeout is not None else 120 + days
-            )
-        else:
-            reached = target
-        self.date = reached or self.date
+        try:
+            self.date = self._wait_for_date(target, wait)
+        except BaseException:
+            self.date = None
+            raise
 
     def advance_to(self, date: str, timeout: float | None = None) -> None:
         """Advance to the target CK3 ``date`` string (``YYYY.M.D``).

@@ -63,7 +63,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
 | `report` | `Report \| None` | Restoration summary populated by `close()`. |
-| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. The step is not part of the tuple: comparing, slicing or serialising an entry as a tuple drops it, so read `.step` explicitly. |
+| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including the `effect debug_log_date = yes` probes sent by `advance()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. The step is not part of the tuple: comparing, slicing or serialising an entry as a tuple drops it, so read `.step` explicitly. |
 | `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
 
 ### `Game` Methods
@@ -130,7 +130,7 @@ def advance(self, days: int, timeout: float | None = None) -> None
 
 Advance `days` in-game days while paused via `tick_day`. Raises `ValueError` if `days < 1`.
 
-Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed. For longer advances (`days > 10`), Puppet King polls `debug.log` with `effect debug_log_date = yes` until the target date is reached (or until two consecutive probes report the same date when `self.date` is `None`). Defaults to `120 + days` seconds when `timeout` is `None`, and raises `PilotError` if the target date is not reached in time. The probe commands are recorded in `self.history` (and therefore appear in `report.md`).
+Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` (and therefore appear in `report.md`).
 
 #### `Game.advance_to`
 
