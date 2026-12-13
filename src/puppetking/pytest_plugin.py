@@ -15,9 +15,11 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
     Folder for saves and guardian backups, relative to the rootdir
     (default: ``puppetking-results``).
 ``--ck3-mods NAME``
-    Mod to enable; repeat the option for several mods.
+    Mod descriptor to enable, ``mod/<name>.mod`` (repeat for several mods).
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
+``--ck3-fail-on-errors``
+    Fail a test that adds lines to the game's ``error.log``.
 
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
@@ -67,6 +69,11 @@ class _SessionState:
     failure_count: int = 0
     failure_save_failed: bool = False
     records: dict[str, TestRecord] = field(default_factory=dict)
+    errors_seen: int = 0
+    loading_errors: list[str] = field(default_factory=list)
+    pending_errors: list[str] = field(default_factory=list)
+    game_closed: bool = False
+    shutdown_errors: list[str] = field(default_factory=list)
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -81,6 +88,16 @@ def _tail_lines(text: str, limit: int = _ERROR_MAX_LINES) -> str | None:
     if not lines:
         return None
     return "\n".join(lines[-limit:])
+
+
+def _game_errors(game: object) -> list[str]:
+    getter = getattr(game, "errors", None)
+    if not callable(getter):
+        return []
+    try:
+        return [line for line in getter() if line.strip()]
+    except Exception:  # noqa: BLE001 - reporting must never break a test
+        return []
 
 
 def _failure_save_name(nodeid: str, index: int) -> str:
@@ -104,20 +121,61 @@ class _RunCollector:
             return nullcontext()
         return state.game.step(item.nodeid)
 
+    def _capture_game_errors(self, item: pytest.Item) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None or state.game_closed or not _uses_plugin_game(item):
+            return
+        errors = _game_errors(state.game)
+        if len(errors) < state.errors_seen:
+            new = list(errors)
+        else:
+            new = errors[state.errors_seen :]
+        state.errors_seen = len(errors)
+        state.pending_errors.extend(new)
+
+    def _apply_game_errors(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None:
+            return
+        new = state.pending_errors
+        state.pending_errors = []
+        if not new:
+            return
+        record = state.records.get(item.nodeid)
+        if record is None:
+            record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
+            state.records[item.nodeid] = record
+        record.game_errors.extend(new)
+        if self.config.getoption("--ck3-fail-on-errors") and report.passed:
+            preview = "\n".join(new[:_ERROR_MAX_LINES])
+            report.outcome = "failed"
+            report.longrepr = (
+                f"{len(new)} new line(s) in the game's error.log during {report.when}:\n{preview}"
+            )
+
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> Iterator[None]:
-        with self._step_for(item):
-            yield
+        try:
+            with self._step_for(item):
+                yield
+        finally:
+            self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item: pytest.Item) -> Iterator[None]:
-        with self._step_for(item):
-            yield
+        try:
+            with self._step_for(item):
+                yield
+        finally:
+            self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item: pytest.Item) -> Iterator[None]:
-        with self._step_for(item):
-            yield
+        try:
+            with self._step_for(item):
+                yield
+        finally:
+            self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(
@@ -126,7 +184,29 @@ class _RunCollector:
         del call
         outcome = yield
         report = outcome.get_result()
+        self._apply_game_errors(item, report)
         self._maybe_save_on_failure(item, report)
+        self._collect_post_save_errors(item)
+
+    def _collect_post_save_errors(self, item: pytest.Item) -> None:
+        if not _uses_plugin_game(item):
+            return
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None or state.game_closed:
+            return
+        errors = _game_errors(state.game)
+        if len(errors) < state.errors_seen:
+            new = list(errors)
+        else:
+            new = errors[state.errors_seen :]
+        state.errors_seen = len(errors)
+        if not new:
+            return
+        record = state.records.get(item.nodeid)
+        if record is None:
+            record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
+            state.records[item.nodeid] = record
+        record.game_errors.extend(new)
 
     def _maybe_save_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
         if (
@@ -243,6 +323,8 @@ class _RunCollector:
                 guardian=state.guardian,
                 launch_error=state.launch_error,
                 guardian_unavailable=state.guardian_unavailable,
+                loading_errors=list(state.loading_errors),
+                shutdown_errors=list(state.shutdown_errors),
             )
             report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
         except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
@@ -292,13 +374,19 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="append",
         default=[],
         metavar="NAME",
-        help="mod to enable when launching the game; repeat for several mods",
+        help="mod descriptor to enable, mod/<name>.mod (repeat for several mods)",
     )
     group.addoption(
         "--ck3-no-failure-save",
         action="store_true",
         default=False,
         help="do not save the game when a test fails",
+    )
+    group.addoption(
+        "--ck3-fail-on-errors",
+        action="store_true",
+        default=False,
+        help="fail a test that adds lines to the game's error.log",
     )
 
 
@@ -395,9 +483,19 @@ def game(
         raise
     state.game = running
     state.start_date = getattr(running, "date", None)
+    errors = _game_errors(running)
+    state.loading_errors = list(errors)
+    state.errors_seen = len(errors)
     try:
         yield running
     finally:
+        before = _game_errors(running)
+        if len(before) < state.errors_seen:
+            state.pending_errors.extend(before)
+        else:
+            state.pending_errors.extend(before[state.errors_seen :])
+        state.errors_seen = len(before)
+        state.game_closed = True
         close_error: BaseException | None = None
         try:
             running.close()
@@ -405,6 +503,12 @@ def game(
             close_error = exc
             raise
         finally:
+            after = _game_errors(running)
+            if len(after) < state.errors_seen:
+                state.shutdown_errors = list(after)
+            else:
+                state.shutdown_errors = after[state.errors_seen :]
+            state.errors_seen = len(after)
             state.end_date = getattr(running, "date", None)
             state.guardian = getattr(running, "report", None)
             if state.guardian is None and close_error is not None:

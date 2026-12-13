@@ -350,3 +350,134 @@ def test_render_failure_save_link_and_note(tmp_path: Path):
     assert "No failure save: saving failed: OSError: cannot write x.ck3 second line" in dead_section
     assert "Failure save:" not in dead_section
     assert str(output_dir) not in md
+
+
+def test_render_without_game_errors_omits_error_sections(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    tests = [TestRecord(nodeid="tests/test_mod.py::test_clean", outcome="passed", duration=0.1)]
+
+    md = render(run, tests, tmp_path)
+
+    assert "Game errors" not in md
+
+
+def test_render_loading_errors_and_truncation(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        loading_errors=["load error 1", "load error 2"],
+    )
+
+    md = render(run, [], tmp_path)
+
+    assert "## Game errors during loading" in md
+    assert "2 new line(s) in error.log while the save was loading." in md
+    assert "load error 1\nload error 2" in md
+    assert "more line(s)" not in md
+    assert md.index("## Guardian") < md.index("## Game errors during loading") < md.index("## Tests")
+
+    many = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        loading_errors=[f"load line {i}" for i in range(53)],
+    )
+    many_md = render(many, [], tmp_path)
+
+    assert "53 new line(s) in error.log while the save was loading." in many_md
+    assert "load line 0" in many_md
+    assert "load line 49" in many_md
+    assert "load line 50" not in many_md
+    assert "... and 3 more line(s)" in many_md
+
+
+def test_render_test_game_errors_order_truncation_and_sanitization(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    capture = output_dir / "captures" / "shot.png"
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    test = TestRecord(
+        nodeid="tests/test_mod.py::test_noisy",
+        outcome="failed",
+        duration=0.5,
+        captures=[capture],
+        game_errors=[
+            r"bad script in C:\Games\CK3\mod\my_mod\events\a.txt",
+            f"out file {output_dir / 'tmp.txt'}",
+        ],
+        error="AssertionError: failed",
+    )
+
+    md = render(run, [test], output_dir)
+
+    assert "#### Game errors" in md
+    assert md.index("#### Captures") < md.index("#### Game errors") < md.index("#### Error")
+    assert "bad script in <abs>/a.txt" in md
+    assert "out file tmp.txt" in md
+    assert r"C:\Games\CK3" not in md
+    assert str(output_dir) not in md
+
+    truncated_test = TestRecord(
+        nodeid="tests/test_mod.py::test_many_errors",
+        outcome="passed",
+        duration=0.2,
+        game_errors=[f"err line {i}" for i in range(55)],
+    )
+    truncated_md = render(run, [truncated_test], output_dir)
+
+    assert "#### Game errors" in truncated_md
+    assert "err line 0" in truncated_md
+    assert "err line 49" in truncated_md
+    assert "err line 50" not in truncated_md
+    assert "... and 5 more line(s)" in truncated_md
+
+
+def test_render_shutdown_errors_and_truncation(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        loading_errors=["load error 1"],
+        shutdown_errors=["shutdown error 1", "shutdown error 2"],
+    )
+
+    md = render(run, [], tmp_path)
+
+    assert "## Game errors during shutdown" in md
+    assert "2 new line(s) in error.log while the game was closing." in md
+    assert "shutdown error 1\nshutdown error 2" in md
+    assert "more line(s)" not in md
+    assert (
+        md.index("## Guardian")
+        < md.index("## Game errors during loading")
+        < md.index("## Game errors during shutdown")
+        < md.index("## Tests")
+    )
+
+    many = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        shutdown_errors=[f"shutdown line {i}" for i in range(53)],
+    )
+    many_md = render(many, [], tmp_path)
+
+    assert "53 new line(s) in error.log while the game was closing." in many_md
+    assert "shutdown line 0" in many_md
+    assert "shutdown line 49" in many_md
+    assert "shutdown line 50" not in many_md
+    assert "... and 3 more line(s)" in many_md

@@ -27,6 +27,7 @@ class TestRecord:
     error: str | None = None
     failure_save: Path | None = None
     failure_save_note: str | None = None
+    game_errors: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -41,6 +42,11 @@ class RunInfo:
     guardian: Report | None = None
     launch_error: str | None = None
     guardian_unavailable: str | None = None
+    loading_errors: list[str] = field(default_factory=list)
+    shutdown_errors: list[str] = field(default_factory=list)
+
+
+_GAME_ERRORS_MAX = 50
 
 
 _BOUNDARY_CHARS = r"""\s'"`)\]},;:<>"""
@@ -134,6 +140,17 @@ def _code_fence(text: str) -> str:
     return fence
 
 
+def _render_game_errors_block(error_lines: list[str], output_dir: Path) -> list[str]:
+    shown = [_sanitize(line, output_dir) for line in error_lines[:_GAME_ERRORS_MAX]]
+    body = "\n".join(shown)
+    fence = _code_fence(body)
+    block = [f"{fence}text", body, fence]
+    extra = len(error_lines) - _GAME_ERRORS_MAX
+    if extra > 0:
+        block.extend(["", f"... and {extra} more line(s)"])
+    return block
+
+
 def _format_dates(start_date: str | None, end_date: str | None) -> str:
     if start_date and end_date:
         return f"{start_date} -> {end_date}"
@@ -209,6 +226,30 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             for anomaly in guardian.anomalies:
                 lines.append(f"  - {_sanitize(anomaly, output_dir)}")
 
+    if run.loading_errors:
+        lines.extend(
+            [
+                "",
+                "## Game errors during loading",
+                "",
+                f"{len(run.loading_errors)} new line(s) in error.log while the save was loading.",
+                "",
+                *_render_game_errors_block(run.loading_errors, output_dir),
+            ]
+        )
+
+    if run.shutdown_errors:
+        lines.extend(
+            [
+                "",
+                "## Game errors during shutdown",
+                "",
+                f"{len(run.shutdown_errors)} new line(s) in error.log while the game was closing.",
+                "",
+                *_render_game_errors_block(run.shutdown_errors, output_dir),
+            ]
+        )
+
     lines.extend(["", "## Tests"])
     if not tests:
         lines.extend(["", "No tests recorded."])
@@ -240,6 +281,15 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                     target = Path(capture)
                     rel = _relative(target, output_dir)
                     lines.append(f"- {_markdown_link(target.name, rel)}")
+            if test.game_errors:
+                lines.extend(
+                    [
+                        "",
+                        "#### Game errors",
+                        "",
+                        *_render_game_errors_block(test.game_errors, output_dir),
+                    ]
+                )
             if test.error:
                 sanitized_error = _sanitize(test.error, output_dir).strip()
                 if sanitized_error:
