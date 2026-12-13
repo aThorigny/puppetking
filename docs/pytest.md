@@ -54,6 +54,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod to enable for the run, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
+| `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 
@@ -131,6 +132,10 @@ To inspect the game at that exact point:
 3. Launch CK3 and open it from **Load Game**.
 
 **Puppet King never copies a save into `save games` itself** — it only moves out the saves it created during a run — so copying the file is always your choice. The next test run with the same throwaway save leaves that file alone; it is yours, and you can delete it from `save games` yourself when you no longer need it.
+
+### Game Errors
+
+New lines written to the game's `error.log` during a test are listed under that test in `report.md`. Lines written while the save was loading are reported separately under `Game errors during loading` and are not attributed to any test. Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.log`. The base game already logs many errors on its own, so this option is most useful with a known throwaway save and a controlled set of mods. CK3 recreates `error.log` on every launch and writes errors while the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up.
 
 ## What the Guardian Protects
 
