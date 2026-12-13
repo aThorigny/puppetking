@@ -39,7 +39,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Must be a plaintext (non-Ironman) save. |
 | `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
-| `mods` | `()` | Mod descriptors written to `enabled_mods` in `dlc_load.json` before launch (preserving existing `disabled_dlcs`; restored on exit). |
+| `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is deleted. |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. |
 | `load_timeout` | `600` | Maximum seconds to wait for `Setting idler 'In Game'` in `logs/debug.log`. |
 | `mouse_policy` | `"shared"` | Mouse loan policy: `"shared"`, `"autonomous"`, or `"keyboard_only"`. |
@@ -47,7 +47,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
 
-Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails or CK3 fails to load.
+Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails, a requested mod is not loaded, or CK3 fails to load.
 
 ### `Game` Attributes
 

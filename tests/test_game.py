@@ -102,6 +102,45 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    backups = tmp_path / "backups"
+    _write(user_dir / "save games" / "autosave.ck3", "player")
+    guardian = Guardian(user_dir, backups)
+    guardian.protect()
+    dlc_load = user_dir / "dlc_load.json"
+    _write(dlc_load, '{"enabled_mods": ["mod/pk_test_mod.mod"], "disabled_dlcs": []}')
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._dlc_load_created = dlc_load
+    report = game.close()
+    assert report.anomalies == []
+    assert not dlc_load.exists()
+    assert not backups.exists()
+
+
+def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    backups = tmp_path / "backups"
+    dlc_load = user_dir / "dlc_load.json"
+    _write(dlc_load, '{"enabled_mods": [], "disabled_dlcs": []}')
+    guardian = Guardian(user_dir, backups)
+    guardian.protect()
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    assert game._dlc_load_created is None
+    report = game.close()
+    assert report.anomalies == []
+    assert dlc_load.is_file()
+    assert not backups.exists()
+
+
 # --- Launch, backup, and mods ------------------------------------------------
 
 
@@ -210,6 +249,42 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
     assert isinstance(exc_info.value.__cause__, OSError)
     assert (user_dir / "dlc_load.json").read_text(encoding="utf-8") == dlc_orig_text
     assert not (output / "_guardian_backup").exists()
+
+
+def test_missing_mods_confirmed():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Enabled",
+    ]
+    assert game_mod._missing_mods(lines, ("mod/pk_test_mod.mod",)) == []
+
+
+def test_missing_mods_absent_and_disabled():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Disabled",
+    ]
+    assert game_mod._missing_mods(lines, ("mod/other.mod",)) == ["mod/other.mod"]
+    assert game_mod._missing_mods(lines, ("mod/pk_test_mod.mod",)) == ["mod/pk_test_mod.mod"]
+
+
+def test_missing_mods_preserves_order():
+    lines = [
+        "Mod:",
+        "Second Mod|mod/second.mod|Enabled",
+    ]
+    assert game_mod._missing_mods(
+        lines, ("mod/third.mod", "mod/second.mod", "mod/first.mod")
+    ) == ["mod/third.mod", "mod/first.mod"]
+
+
+def test_missing_mods_normalizes_backslashes_and_trailing_whitespace():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Enabled   \r",
+        "Backslash Mod|mod\\win_mod.mod|Enabled\t\r",
+    ]
+    assert game_mod._missing_mods(lines, ("mod\\pk_test_mod.mod", "mod/win_mod.mod")) == []
 
 
 # --- Console commands & duplicate detection ----------------------------------

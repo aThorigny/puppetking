@@ -229,6 +229,17 @@ def save_date(path: Path) -> str | None:
     return match.group(1) if match else None
 
 
+def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
+    """Return the requested ``mods`` that debug.log does not list as enabled."""
+    normalized = [line.strip().replace("\\", "/") for line in lines]
+    missing: list[str] = []
+    for mod in mods:
+        needle = "|" + mod.replace("\\", "/") + "|Enabled"
+        if not any(line.endswith(needle) for line in normalized):
+            missing.append(mod)
+    return missing
+
+
 class Game:
     """Running Crusader Kings III session controlled through the debug console."""
 
@@ -258,6 +269,7 @@ class Game:
         self._background: bool = True
         self._previous_window: int = 0
         self._foreground_failure_logged: bool = False
+        self._dlc_load_created: Path | None = None
         self.report: Report | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
@@ -321,6 +333,7 @@ class Game:
         guardian.protect(loaded_save=save_file)
         dlc_load = user_dir / "dlc_load.json"
         dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
+        dlc_created = not dlc_load.exists()
         dlc_modified = False
         if mods:
             disabled_dlcs: list = []
@@ -369,6 +382,7 @@ class Game:
         )
         game._background = background
         game._previous_window = previous_window
+        game._dlc_load_created = dlc_load if (mods and dlc_created) else None
         try:
             game._wait_for_new_log(started)
             debug_log.wait_for(
@@ -377,6 +391,15 @@ class Game:
                 start=0,
                 check_alive=game._monitor_loading,
             )
+            if mods:
+                debug_log.read()
+                missing = _missing_mods(debug_log.lines, mods)
+                if missing:
+                    raise PilotError(
+                        f"mod(s) not loaded by the game: {', '.join(missing)} "
+                        "(expected a line '<name>|<mod>|Enabled' in debug.log; "
+                        "check the path in dlc_load.json, e.g. mod/<name>.mod)"
+                    )
             for _ in range(16):  # allow the UI to finish rendering (~8 s)
                 game._monitor_loading()
                 time.sleep(0.5)
@@ -671,6 +694,13 @@ class Game:
                 f"(backups in {self.guardian.backup_dir})."
             )
         self.report = self.guardian.restore(self.output)
+        if self._dlc_load_created is not None and self._dlc_load_created.exists():
+            try:
+                self._dlc_load_created.unlink(missing_ok=True)
+            except OSError as exc:
+                self.report.anomalies.append(
+                    f"could not remove created {self._dlc_load_created.name}: {exc}"
+                )
         if not self.report.anomalies:
             shutil.rmtree(self.guardian.backup_dir, ignore_errors=True)
         return self.report
