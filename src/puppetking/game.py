@@ -231,10 +231,10 @@ def save_date(path: Path) -> str | None:
 
 def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
     """Return the requested ``mods`` that debug.log does not list as enabled."""
-    normalized = [line.strip().replace("\\", "/") for line in lines]
+    normalized = [line.strip().replace("\\", "/").casefold() for line in lines]
     missing: list[str] = []
     for mod in mods:
-        needle = "|" + mod.replace("\\", "/") + "|Enabled"
+        needle = ("|" + mod.replace("\\", "/") + "|Enabled").casefold()
         if not any(line.endswith(needle) for line in normalized):
             missing.append(mod)
     return missing
