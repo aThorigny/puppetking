@@ -15,7 +15,7 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
     Folder for saves and guardian backups, relative to the rootdir
     (default: ``puppetking-results``).
 ``--ck3-mods NAME``
-    Mod to enable; repeat the option for several mods.
+    Mod descriptor to enable, ``mod/<name>.mod`` (repeat for several mods).
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
 ``--ck3-fail-on-errors``
@@ -72,6 +72,8 @@ class _SessionState:
     errors_seen: int = 0
     loading_errors: list[str] = field(default_factory=list)
     pending_errors: list[str] = field(default_factory=list)
+    game_closed: bool = False
+    shutdown_errors: list[str] = field(default_factory=list)
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -121,7 +123,7 @@ class _RunCollector:
 
     def _capture_game_errors(self, item: pytest.Item) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
-        if state is None or state.game is None or not _uses_plugin_game(item):
+        if state is None or state.game is None or state.game_closed or not _uses_plugin_game(item):
             return
         errors = _game_errors(state.game)
         if len(errors) < state.errors_seen:
@@ -129,7 +131,7 @@ class _RunCollector:
         else:
             new = errors[state.errors_seen :]
         state.errors_seen = len(errors)
-        state.pending_errors = new
+        state.pending_errors.extend(new)
 
     def _apply_game_errors(self, item: pytest.Item, report: pytest.TestReport) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -184,6 +186,27 @@ class _RunCollector:
         report = outcome.get_result()
         self._apply_game_errors(item, report)
         self._maybe_save_on_failure(item, report)
+        self._collect_post_save_errors(item)
+
+    def _collect_post_save_errors(self, item: pytest.Item) -> None:
+        if not _uses_plugin_game(item):
+            return
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None or state.game_closed:
+            return
+        errors = _game_errors(state.game)
+        if len(errors) < state.errors_seen:
+            new = list(errors)
+        else:
+            new = errors[state.errors_seen :]
+        state.errors_seen = len(errors)
+        if not new:
+            return
+        record = state.records.get(item.nodeid)
+        if record is None:
+            record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
+            state.records[item.nodeid] = record
+        record.game_errors.extend(new)
 
     def _maybe_save_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
         if (
@@ -301,6 +324,7 @@ class _RunCollector:
                 launch_error=state.launch_error,
                 guardian_unavailable=state.guardian_unavailable,
                 loading_errors=list(state.loading_errors),
+                shutdown_errors=list(state.shutdown_errors),
             )
             report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
         except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
@@ -350,7 +374,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="append",
         default=[],
         metavar="NAME",
-        help="mod to enable when launching the game; repeat for several mods",
+        help="mod descriptor to enable, mod/<name>.mod (repeat for several mods)",
     )
     group.addoption(
         "--ck3-no-failure-save",
@@ -465,6 +489,13 @@ def game(
     try:
         yield running
     finally:
+        before = _game_errors(running)
+        if len(before) < state.errors_seen:
+            state.pending_errors.extend(before)
+        else:
+            state.pending_errors.extend(before[state.errors_seen :])
+        state.errors_seen = len(before)
+        state.game_closed = True
         close_error: BaseException | None = None
         try:
             running.close()
@@ -472,6 +503,12 @@ def game(
             close_error = exc
             raise
         finally:
+            after = _game_errors(running)
+            if len(after) < state.errors_seen:
+                state.shutdown_errors = list(after)
+            else:
+                state.shutdown_errors = after[state.errors_seen :]
+            state.errors_seen = len(after)
             state.end_date = getattr(running, "date", None)
             state.guardian = getattr(running, "report", None)
             if state.guardian is None and close_error is not None:

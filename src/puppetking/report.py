@@ -43,6 +43,7 @@ class RunInfo:
     launch_error: str | None = None
     guardian_unavailable: str | None = None
     loading_errors: list[str] = field(default_factory=list)
+    shutdown_errors: list[str] = field(default_factory=list)
 
 
 _GAME_ERRORS_MAX = 50
@@ -234,6 +235,18 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 f"{len(run.loading_errors)} new line(s) in error.log while the save was loading.",
                 "",
                 *_render_game_errors_block(run.loading_errors, output_dir),
+            ]
+        )
+
+    if run.shutdown_errors:
+        lines.extend(
+            [
+                "",
+                "## Game errors during shutdown",
+                "",
+                f"{len(run.shutdown_errors)} new line(s) in error.log while the game was closing.",
+                "",
+                *_render_game_errors_block(run.shutdown_errors, output_dir),
             ]
         )
 

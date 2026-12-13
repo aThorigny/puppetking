@@ -52,7 +52,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--run-game` | Run the tests that use the game. Without it, they are skipped. |
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
 | `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
-| `--ck3-mods NAME` | Mod to enable for the run, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
+| `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 
@@ -135,7 +135,11 @@ To inspect the game at that exact point:
 
 ### Game Errors
 
-New lines written to the game's `error.log` during a test are listed under that test in `report.md`. Lines written while the save was loading are reported separately under `Game errors during loading` and are not attributed to any test. Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.log`. The base game already logs many errors on its own, so this option is most useful with a known throwaway save and a controlled set of mods. CK3 recreates `error.log` on every launch and writes errors while the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up.
+New lines written to the game's `error.log` during a test are listed under that test in `report.md`. Lines written while the save was loading are reported separately under `Game errors during loading`, and lines written while the game is closing are reported separately under `Game errors during shutdown`; neither is attributed to any test or causes a test to fail.
+
+Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.log`. If new lines appear during a test's setup (for example, in a fixture that sends a console command), the setup fails and the test body is not run. The base game already logs many errors on its own, so this option is most useful with a known throwaway save and a controlled set of mods.
+
+CK3 recreates `error.log` on every launch and writes errors as the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up. Because the game writes asynchronously, a line triggered near the end of one test can appear during the next test; likewise, lines written while a test that does not use `game` is running are attributed to the next test that uses `game`.
 
 ## What the Guardian Protects
 

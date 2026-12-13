@@ -442,3 +442,42 @@ def test_render_test_game_errors_order_truncation_and_sanitization(tmp_path: Pat
     assert "err line 49" in truncated_md
     assert "err line 50" not in truncated_md
     assert "... and 5 more line(s)" in truncated_md
+
+
+def test_render_shutdown_errors_and_truncation(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        loading_errors=["load error 1"],
+        shutdown_errors=["shutdown error 1", "shutdown error 2"],
+    )
+
+    md = render(run, [], tmp_path)
+
+    assert "## Game errors during shutdown" in md
+    assert "2 new line(s) in error.log while the game was closing." in md
+    assert "shutdown error 1\nshutdown error 2" in md
+    assert "more line(s)" not in md
+    assert (
+        md.index("## Guardian")
+        < md.index("## Game errors during loading")
+        < md.index("## Game errors during shutdown")
+        < md.index("## Tests")
+    )
+
+    many = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        shutdown_errors=[f"shutdown line {i}" for i in range(53)],
+    )
+    many_md = render(many, [], tmp_path)
+
+    assert "53 new line(s) in error.log while the game was closing." in many_md
+    assert "shutdown line 0" in many_md
+    assert "shutdown line 49" in many_md
+    assert "shutdown line 50" not in many_md
+    assert "... and 3 more line(s)" in many_md

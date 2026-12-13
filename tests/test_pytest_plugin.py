@@ -36,6 +36,7 @@ class FakeGame:
     process_returncode: ClassVar[int | None] = None
     saves_dir: ClassVar[Path | None] = None
     error_lines: ClassVar[list[str]] = []
+    close_error_lines: ClassVar[list[str]] = []
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -87,6 +88,8 @@ class FakeGame:
 
     def close(self):
         FakeGame.calls.append(("close",))
+        if FakeGame.close_error_lines:
+            FakeGame.error_lines.extend(FakeGame.close_error_lines)
         if FakeGame.close_error is not None:
             raise FakeGame.close_error
         self.report = Report()
@@ -102,6 +105,7 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.process_returncode = None
     FakeGame.saves_dir = None
     FakeGame.error_lines = []
+    FakeGame.close_error_lines = []
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
@@ -779,3 +783,55 @@ def test_game_without_errors_method_does_not_crash(pytester, run, fake_game, mon
 
     content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
     assert "Game errors" not in content
+
+
+def test_shutdown_errors_reported_separately_and_do_not_fail_tests(pytester, run, fake_game):
+    FakeGame.close_error_lines = ["shutdown err 1"]
+    pytester.makepyfile(TWO_GAME_TESTS)
+
+    result = run("--run-game", "--ck3-save", "s", "--ck3-fail-on-errors")
+    result.assert_outcomes(passed=2)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "## Game errors during shutdown" in content
+    assert "1 new line(s) in error.log while the game was closing." in content
+    assert "shutdown err 1" in content
+
+    sections = content.split("\n### ")
+    one_section = next(s for s in sections if "test_one" in s.splitlines()[0])
+    two_section = next(s for s in sections if "test_two" in s.splitlines()[0])
+    assert "#### Game errors" not in one_section
+    assert "#### Game errors" not in two_section
+    assert "shutdown err 1" not in one_section
+    assert "shutdown err 1" not in two_section
+
+
+def test_fail_on_errors_fails_setup_when_fixture_logs_error(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def prepared(game):
+    game.run("err:setup boom")
+    return game
+
+def test_with_noisy_setup(prepared):
+    assert False, "test body should not run"
+"""
+    )
+
+    result = run("--run-game", "--ck3-save", "s", "--ck3-fail-on-errors")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*1 new line(s) in the game's error.log during setup*",
+            "*setup boom*",
+        ]
+    )
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "Status: error" in content
+    assert "#### Game errors" in content
+    assert "setup boom" in content
+    assert "test body should not run" not in content
