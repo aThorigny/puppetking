@@ -425,7 +425,7 @@ Extract `meta_date` from the plaintext header of a non-Ironman save.
 pip install "puppetking[pytest]"
 ```
 
-The plugin is loaded automatically through the `pytest11` entry point (turn it off with `-p no:puppetking`). It adds a `game` marker, a `game` fixture and four options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds a `game` marker, a `game` fixture and four options:
 
 | Option | Meaning |
 |---|---|
@@ -446,6 +446,33 @@ python -m pytest --run-game --ck3-save MyThrowaway_1066_09_15
 The `game` fixture is session-scoped: the game is launched once and **all tests that use it share the same running game**, so a change made by one test (date, console commands, characters) is still there in the next one. Keep such tests independent of their order, or call `Game.launch` yourself when a test needs a fresh save. The game is closed and the player files restored at the end of the session, also after a failed test or Ctrl+C.
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output` and `ck3_mods` give the option values.
+
+### Loading and turning off the plugin
+
+Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
+
+- the four options above, listed in `pytest --help`;
+- the `game` marker;
+- the `game`, `ck3_save`, `ck3_output` and `ck3_mods` fixtures.
+
+Loading it imports no Windows-only module, and a project that uses no marker and no fixture named `game` is not affected in practice. Watch for these cases:
+
+- If your own `conftest.py` or plugin already adds an option with the same name (for example `--run-game`), pytest stops at startup with an error saying that the option is already added (the exact message depends on the pytest version).
+- Any test marked `@pytest.mark.game` is skipped without `--run-game`, even in another project, because the plugin owns that marker name.
+- A test that uses your project's own fixture named `game` (defined in a `conftest.py` that does not request the plugin's `game`) is left alone: it is neither marked nor skipped.
+
+To turn the plugin off for one run:
+
+```bash
+python -m pytest -p no:puppetking
+```
+
+To turn it off for a whole project, add it to the pytest configuration, for example in `pyproject.toml`:
+
+```toml
+[tool.pytest.ini_options]
+addopts = "-p no:puppetking"
+```
 
 ---
 

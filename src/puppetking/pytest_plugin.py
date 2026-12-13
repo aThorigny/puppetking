@@ -1,7 +1,8 @@
 """pytest plugin: drive Crusader Kings III from your own test suite.
 
-Installed with ``pip install puppetking[pytest]`` and loaded automatically through the
-``pytest11`` entry point (disable it with ``-p no:puppetking``).
+Registered by any install of ``puppetking`` through the ``pytest11`` entry point (the
+``[pytest]`` extra only adds pytest), so pytest loads it in every project of that
+environment. Turn it off with ``-p no:puppetking``, for one run or in ``addopts``.
 
 It adds the ``game`` marker, a ``game`` fixture and these options:
 
