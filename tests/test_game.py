@@ -949,3 +949,50 @@ def test_save_check_date_false_accepts_mismatch_and_updates_date(tmp_path, monke
     assert dest.is_file()
     assert not (guardian.saves_dir / "failure_001.ck3").exists()
     assert game.date == "1067.1.1"
+
+
+# --- Error log ---------------------------------------------------------------
+
+
+def test_errors_returns_empty_without_error_log(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeStoppedProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+    )
+    assert game.error_log is None
+    assert game.errors() == []
+
+
+def test_errors_reads_appended_lines_cumulatively_and_returns_copy(tmp_path):
+    error_path = tmp_path / "error.log"
+    _write(error_path, "old error before launch\n")
+    error_log = DebugLog(error_path)
+    error_log.skip_existing()
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeStoppedProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+        error_log=error_log,
+    )
+    assert game.errors() == []
+
+    with error_path.open("a", encoding="utf-8") as f:
+        f.write("first error\n")
+    first = game.errors()
+    assert first == ["first error"]
+
+    first.append("mutated")
+    assert game.errors() == ["first error"]
+
+    with error_path.open("a", encoding="utf-8") as f:
+        f.write("second error\n")
+    assert game.errors() == ["first error", "second error"]
+    assert game.errors() == ["first error", "second error"]
