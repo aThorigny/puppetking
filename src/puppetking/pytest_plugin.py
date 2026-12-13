@@ -16,6 +16,8 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
     (default: ``puppetking-results``).
 ``--ck3-mods NAME``
     Mod to enable; repeat the option for several mods.
+``--ck3-no-failure-save``
+    Do not save the game when a test fails.
 
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
@@ -29,6 +31,7 @@ only when the ``game`` fixture is first used.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
 SAVE_ENV = "PUPPETKING_TEST_SAVE"
 SKIP_REASON = "launches the real game: pass --run-game to run"
 _ERROR_MAX_LINES = 20
+_FAILURE_SAVE_MAX_NODEID = 60
 
 
 @dataclass
@@ -59,6 +63,7 @@ class _SessionState:
     guardian: Report | None = None
     launch_error: str | None = None
     guardian_unavailable: str | None = None
+    failure_count: int = 0
     records: dict[str, TestRecord] = field(default_factory=dict)
 
 
@@ -74,6 +79,15 @@ def _tail_lines(text: str, limit: int = _ERROR_MAX_LINES) -> str | None:
     if not lines:
         return None
     return "\n".join(lines[-limit:])
+
+
+def _failure_save_name(nodeid: str, index: int) -> str:
+    """Build a unique CK3-safe save name for a failed test."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", nodeid)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")[:_FAILURE_SAVE_MAX_NODEID].rstrip("_")
+    if not cleaned:
+        cleaned = "test"
+    return f"failure_{cleaned}_{index:03d}"
 
 
 class _RunCollector:
@@ -102,6 +116,52 @@ class _RunCollector:
     def pytest_runtest_teardown(self, item: pytest.Item) -> Iterator[None]:
         with self._step_for(item):
             yield
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_makereport(
+        self, item: pytest.Item, call: pytest.CallInfo[object]
+    ) -> Iterator[None]:
+        del call
+        outcome = yield
+        report = outcome.get_result()
+        self._maybe_save_on_failure(item, report)
+
+    def _maybe_save_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        if (
+            report.when != "call"
+            or not report.failed
+            or hasattr(report, "wasxfail")
+            or self.config.getoption("--ck3-no-failure-save")
+            or not _uses_plugin_game(item)
+        ):
+            return
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None:
+            return
+
+        record = state.records.get(item.nodeid)
+        if record is None:
+            record = TestRecord(nodeid=item.nodeid, outcome="failed", duration=0.0)
+            state.records[item.nodeid] = record
+
+        returncode = state.game.process.poll()
+        if returncode is not None:
+            record.failure_save_note = (
+                f"the game process had exited (code {returncode}), so no save could be written"
+            )
+            return
+
+        state.failure_count += 1
+        name = _failure_save_name(item.nodeid, state.failure_count)
+        try:
+            with state.game.step(item.nodeid):
+                saved_path = state.game.save(name)
+        except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
+            note = f"saving failed: {type(exc).__name__}: {exc}"
+            record.failure_save_note = note
+            report.sections.append(("Puppet King failure save", note))
+        else:
+            record.failure_save = Path(saved_path)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -218,6 +278,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=[],
         metavar="NAME",
         help="mod to enable when launching the game; repeat for several mods",
+    )
+    group.addoption(
+        "--ck3-no-failure-save",
+        action="store_true",
+        default=False,
+        help="do not save the game when a test fails",
     )
 
 

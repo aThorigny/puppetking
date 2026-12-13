@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import types
@@ -17,12 +18,22 @@ from puppetking.guardian import Report
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
+class _FakeProcess:
+    def __init__(self, returncode: int | None = None) -> None:
+        self.returncode = returncode
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+
 class FakeGame:
     """Stands for puppetking.game.Game: records launches, steps, commands and closes."""
 
     calls: ClassVar[list[tuple]] = []
     launch_error: ClassVar[Exception | None] = None
     close_error: ClassVar[Exception | None] = None
+    save_error: ClassVar[Exception | None] = None
+    process_returncode: ClassVar[int | None] = None
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -31,6 +42,7 @@ class FakeGame:
         self.history: list[types.SimpleNamespace] = []
         self.current_step: str | None = None
         self.screen = types.SimpleNamespace(captures=[])
+        self.process = _FakeProcess(FakeGame.process_returncode)
 
     @classmethod
     def launch(cls, save, *, output, mods=()):
@@ -53,6 +65,16 @@ class FakeGame:
             types.SimpleNamespace(time=0.0, command=command, step=self.current_step)
         )
 
+    def save(self, name: str) -> Path:
+        FakeGame.calls.append(("save", name))
+        self.run(f"save {name}")
+        if FakeGame.save_error is not None:
+            raise FakeGame.save_error
+        self.output.mkdir(parents=True, exist_ok=True)
+        path = self.output / f"{name}.ck3"
+        path.write_text("fake save\n", encoding="utf-8")
+        return path
+
     def close(self):
         FakeGame.calls.append(("close",))
         if FakeGame.close_error is not None:
@@ -66,6 +88,8 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.calls = []
     FakeGame.launch_error = None
     FakeGame.close_error = None
+    FakeGame.save_error = None
+    FakeGame.process_returncode = None
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
@@ -157,7 +181,7 @@ def test_after(game):
 """
     )
     run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1)
-    assert [call[0] for call in fake_game] == ["launch", "close"]
+    assert [call[0] for call in fake_game] == ["launch", "save", "close"]
 
 
 def test_game_is_closed_after_ctrl_c(pytester, run, fake_game):
@@ -401,3 +425,131 @@ def test_collect_only_does_not_write_report(pytester, run, fake_game):
     result = run("--run-game", "--ck3-save", "s", "--collect-only")
     assert result.ret == pytest.ExitCode.OK
     assert not (pytester.path / "puppetking-results" / "report.md").exists()
+
+
+def test_failure_save_on_failed_test(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_boom(game):
+    game.run("observe")
+    assert False
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(failed=1)
+
+    save_calls = [call for call in fake_game if call[0] == "save"]
+    assert len(save_calls) == 1
+    save_name = save_calls[0][1]
+    assert save_name.startswith("failure_")
+    assert save_name.endswith("_001")
+    assert (pytester.path / "puppetking-results" / f"{save_name}.ck3").is_file()
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert f"Failure save: [{save_name}.ck3](<{save_name}.ck3>)" in content
+    assert f"- `save {save_name}`" in content
+
+
+def test_no_failure_save_on_passing_test(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(passed=2)
+
+    assert [call for call in fake_game if call[0] == "save"] == []
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "Failure save:" not in content
+    assert "No failure save:" not in content
+
+
+def test_two_failed_tests_get_distinct_failure_saves(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_first(game):
+    assert False
+
+def test_second(game):
+    assert False
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(failed=2)
+
+    save_names = [call[1] for call in fake_game if call[0] == "save"]
+    assert len(save_names) == 2
+    assert save_names[0] != save_names[1]
+    assert save_names[0].endswith("_001")
+    assert save_names[1].endswith("_002")
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    for name in save_names:
+        assert f"Failure save: [{name}.ck3](<{name}.ck3>)" in content
+
+
+def test_no_failure_save_when_game_process_exited(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_crashed(game):
+    game.process.returncode = 1
+    assert False
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(failed=1)
+
+    assert [call for call in fake_game if call[0] == "save"] == []
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert (
+        "No failure save: the game process had exited (code 1), so no save could be written"
+        in content
+    )
+
+
+def test_failure_save_error_does_not_mask_test_failure(pytester, run, fake_game):
+    FakeGame.save_error = RuntimeError("save timed out")
+    pytester.makepyfile(
+        """
+def test_original_assertion(game):
+    assert 1 == 2, "original test assertion message"
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*original test assertion message*",
+            "*Puppet King failure save*",
+            "*saving failed: RuntimeError: save timed out*",
+        ]
+    )
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "No failure save: saving failed: RuntimeError: save timed out" in content
+    assert "original test assertion message" in content
+
+
+def test_no_failure_save_option_disables_saving(pytester, run, fake_game):
+    pytester.makepyfile("def test_fails(game):\n    assert False\n")
+    result = run("--run-game", "--ck3-save", "s", "--ck3-no-failure-save")
+    result.assert_outcomes(failed=1)
+
+    assert [call for call in fake_game if call[0] == "save"] == []
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "Failure save:" not in content
+    assert "No failure save:" not in content
+
+
+def test_failure_save_name_sanitizes_bounds_and_numbers():
+    name = plugin._failure_save_name("tests/test_mod.py::test_param[a / b:c__d]", 1)
+    assert name == "failure_tests_test_mod_py_test_param_a_b_c_d_001"
+    assert re.fullmatch(r"[A-Za-z0-9_-]+", name)
+
+    long_nodeid = "tests/" + "a" * 100 + "::test_very_long"
+    bounded = plugin._failure_save_name(long_nodeid, 12)
+    assert bounded.startswith("failure_")
+    assert bounded.endswith("_012")
+    middle = bounded.removeprefix("failure_").removesuffix("_012")
+    assert len(middle) <= 60
+    assert re.fullmatch(r"[A-Za-z0-9_-]+", bounded)
+
+    fallback = plugin._failure_save_name(":::", 3)
+    assert fallback == "failure_test_003"
