@@ -25,6 +25,8 @@ class TestRecord:
     commands: list[str] = field(default_factory=list)
     captures: list[Path] = field(default_factory=list)
     error: str | None = None
+    failure_save: Path | None = None
+    failure_save_note: str | None = None
 
 
 @dataclass
@@ -220,6 +222,14 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                     f"Status: {test.outcome} ({test.duration:.2f} s)",
                 ]
             )
+            if test.failure_save is not None:
+                target = Path(test.failure_save)
+                rel = _relative(target, output_dir)
+                lines.extend(["", f"Failure save: {_markdown_link(target.name, rel)}"])
+            elif test.failure_save_note:
+                note = " ".join(_sanitize(test.failure_save_note, output_dir).splitlines()).strip()
+                if note:
+                    lines.extend(["", f"No failure save: {note}"])
             if test.commands:
                 lines.extend(["", "#### Commands", ""])
                 for cmd in test.commands:

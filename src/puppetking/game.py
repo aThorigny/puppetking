@@ -584,7 +584,7 @@ class Game:
         if delta:
             self.advance(delta)
 
-    def save(self, name: str, timeout: float = 300) -> Path:
+    def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
             raise ValueError("save name must contain only letters, digits, _ and -")
@@ -605,7 +605,12 @@ class Game:
         else:
             raise PilotError(f"save {target.name} not written after {timeout:.0f} s")
         actual_date = save_date(target)
-        if self.date and actual_date and dates.to_days(actual_date) != dates.to_days(self.date):
+        if (
+            check_date
+            and self.date
+            and actual_date
+            and dates.to_days(actual_date) != dates.to_days(self.date)
+        ):
             raise PilotError(f"save date {actual_date} != expected date {self.date}")
         self.date = actual_date or self.date
         self.output.mkdir(parents=True, exist_ok=True)

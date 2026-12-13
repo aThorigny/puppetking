@@ -306,3 +306,47 @@ def test_render_counts_xfailed_and_xpassed(tmp_path: Path):
     md = render(run, tests, tmp_path)
 
     assert "- Results: 1 passed, 0 failed, 0 skipped, 0 error, 1 xfailed, 1 xpassed" in md
+
+
+def test_render_failure_save_link_and_note(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    save_path = output_dir / "failure_test_mod_py_test_one_001.ck3"
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    tests = [
+        TestRecord(
+            nodeid="tests/test_mod.py::test_saved",
+            outcome="failed",
+            duration=0.4,
+            failure_save=save_path,
+            failure_save_note="ignored when save exists",
+        ),
+        TestRecord(
+            nodeid="tests/test_mod.py::test_dead",
+            outcome="failed",
+            duration=0.2,
+            failure_save_note=(
+                f"saving failed: OSError: cannot write {output_dir / 'x.ck3'}\nsecond line"
+            ),
+        ),
+    ]
+
+    md = render(run, tests, output_dir)
+
+    sections = md.split("\n### ")
+    saved_section = next(s for s in sections if "test_saved" in s.splitlines()[0])
+    dead_section = next(s for s in sections if "test_dead" in s.splitlines()[0])
+
+    assert (
+        "Failure save: [failure_test_mod_py_test_one_001.ck3]"
+        "(<failure_test_mod_py_test_one_001.ck3>)"
+    ) in saved_section
+    assert "No failure save:" not in saved_section
+
+    assert "No failure save: saving failed: OSError: cannot write x.ck3 second line" in dead_section
+    assert "Failure save:" not in dead_section
+    assert str(output_dir) not in md
