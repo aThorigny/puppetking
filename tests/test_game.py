@@ -826,6 +826,8 @@ def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, output, None)
 
+    mtime = [hist.stat().st_mtime_ns]
+
     def _simulate_game(cmd: str) -> None:
         lines = hist.read_text(encoding="utf-8").splitlines()
         if lines and lines[-1].strip() == cmd.strip():
@@ -834,8 +836,9 @@ def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
         else:
             with hist.open("a", encoding="utf-8") as f:
                 f.write(f"{cmd}\n")
-            now = hist.stat().st_mtime_ns + 1_000_000
-            os.utime(hist, ns=(now, now))
+            # Coarse file clocks (as on CI) can leave mtime unchanged: move it 1 s forward.
+            mtime[0] += 1_000_000_000
+            os.utime(hist, ns=(mtime[0], mtime[0]))
 
     game._keys = _FakeConsoleInput(_simulate_game)
 
