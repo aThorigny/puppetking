@@ -77,7 +77,7 @@ The `game` fixture is session-scoped: **every test shares the same running game*
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
-The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test, links to any screen captures, the failure save if one was taken, and the error. All paths are relative to the output folder so you can share the file safely: your username is never included and other absolute paths are shortened.
+The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test, links to any screen captures, the failure save if one was taken, and the error. Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
