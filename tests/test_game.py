@@ -102,6 +102,45 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    backups = tmp_path / "backups"
+    _write(user_dir / "save games" / "autosave.ck3", "player")
+    guardian = Guardian(user_dir, backups)
+    guardian.protect()
+    dlc_load = user_dir / "dlc_load.json"
+    _write(dlc_load, '{"enabled_mods": ["mod/pk_test_mod.mod"], "disabled_dlcs": []}')
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._dlc_load_created = dlc_load
+    report = game.close()
+    assert report.anomalies == []
+    assert not dlc_load.exists()
+    assert not backups.exists()
+
+
+def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    backups = tmp_path / "backups"
+    dlc_load = user_dir / "dlc_load.json"
+    _write(dlc_load, '{"enabled_mods": [], "disabled_dlcs": []}')
+    guardian = Guardian(user_dir, backups)
+    guardian.protect()
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    assert game._dlc_load_created is None
+    report = game.close()
+    assert report.anomalies == []
+    assert dlc_load.is_file()
+    assert not backups.exists()
+
+
 # --- Launch, backup, and mods ------------------------------------------------
 
 
@@ -209,6 +248,151 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
 
     assert isinstance(exc_info.value.__cause__, OSError)
     assert (user_dir / "dlc_load.json").read_text(encoding="utf-8") == dlc_orig_text
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_missing_mods_confirmed():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Enabled",
+    ]
+    assert game_mod._missing_mods(lines, ("mod/pk_test_mod.mod",)) == []
+
+
+def test_missing_mods_absent_and_disabled():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Disabled",
+    ]
+    assert game_mod._missing_mods(lines, ("mod/other.mod",)) == ["mod/other.mod"]
+    assert game_mod._missing_mods(lines, ("mod/pk_test_mod.mod",)) == ["mod/pk_test_mod.mod"]
+
+
+def test_missing_mods_preserves_order():
+    lines = [
+        "Mod:",
+        "Second Mod|mod/second.mod|Enabled",
+    ]
+    assert game_mod._missing_mods(
+        lines, ("mod/third.mod", "mod/second.mod", "mod/first.mod")
+    ) == ["mod/third.mod", "mod/first.mod"]
+
+
+def test_missing_mods_normalizes_backslashes_and_trailing_whitespace():
+    lines = [
+        "Mod:",
+        "PK Test Mod|mod/pk_test_mod.mod|Enabled   \r",
+        "Backslash Mod|mod\\win_mod.mod|Enabled\t\r",
+    ]
+    assert game_mod._missing_mods(lines, ("mod\\pk_test_mod.mod", "mod/win_mod.mod")) == []
+
+
+def test_missing_mods_is_case_insensitive():
+    lines = [
+        "Mod:",
+        "PK Test Mod|Mod/PK_Test_Mod.mod|Enabled",
+    ]
+    assert game_mod._missing_mods(lines, ("mod/pk_test_mod.mod",)) == []
+    assert game_mod._missing_mods(lines, ("MOD\\PK_TEST_MOD.MOD",)) == []
+
+
+@pytest.mark.parametrize("had_dlc_load", [True, False])
+def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypatch, had_dlc_load):
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    dlc_load = user_dir / "dlc_load.json"
+    dlc_orig = json.dumps(
+        {"enabled_mods": ["mod/existing.mod"], "disabled_dlcs": ["dlc/x.dlc"]},
+        indent=2,
+    )
+    if had_dlc_load:
+        _write(dlc_load, dlc_orig)
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "output").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\nMod:\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    run_calls: list[list[str]] = []
+
+    def _fake_run(cmd, *args, **kwargs):
+        run_calls.append(list(cmd))
+        return type("R", (), {"stdout": "", "returncode": 0})()
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(game_mod.subprocess, "run", _fake_run)
+
+    with pytest.raises(PilotError, match="mod/x.mod"):
+        Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
+
+    assert any(cmd[0] == "taskkill" and "4242" in cmd for cmd in run_calls)
+    if had_dlc_load:
+        assert dlc_load.read_text(encoding="utf-8") == dlc_orig
+    else:
+        assert not dlc_load.exists()
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    dlc_load = user_dir / "dlc_load.json"
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "output").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\nMod:\nX Mod|mod/x.mod|Enabled\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+
+    game = Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
+    assert game._dlc_load_created == dlc_load
+    assert dlc_load.is_file()
+    game.close()
+    assert not dlc_load.exists()
     assert not (output / "_guardian_backup").exists()
 
 
