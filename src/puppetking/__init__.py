@@ -15,6 +15,7 @@ __version__ = "0.1.1"
 
 _EXPORTS = {
     "Game": "game",
+    "HistoryEntry": "game",
     "PilotError": "game",
     "find_exe": "game",
     "find_user_dir": "game",
@@ -23,13 +24,16 @@ _EXPORTS = {
     "Guardian": "guardian",
     "Report": "guardian",
     "Mouse": "mouse",
+    "CaptureEntry": "screen",
     "Screen": "screen",
     "text_matches": "screen",
 }
 
 __all__ = [
+    "CaptureEntry",
     "Game",
     "Guardian",
+    "HistoryEntry",
     "Mouse",
     "PilotError",
     "Report",
@@ -43,10 +47,18 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from .game import Game, PilotError, find_exe, find_user_dir, is_game_running, save_date
+    from .game import (
+        Game,
+        HistoryEntry,
+        PilotError,
+        find_exe,
+        find_user_dir,
+        is_game_running,
+        save_date,
+    )
     from .guardian import Guardian, Report
     from .mouse import Mouse
-    from .screen import Screen, text_matches
+    from .screen import CaptureEntry, Screen, text_matches
 
 
 def __getattr__(name: str) -> object:

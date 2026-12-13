@@ -12,7 +12,7 @@ import pytest
 from puppetking import game as game_mod
 from puppetking import screen as screen_mod
 from puppetking.game import PilotError
-from puppetking.screen import Screen, crop_client, text_matches
+from puppetking.screen import CaptureEntry, Screen, crop_client, text_matches
 
 
 def test_crop_client():
@@ -170,3 +170,36 @@ def test_ocr_language_falls_back_to_en(tmp_path):
         encoding="utf-8",
     )
     assert game_mod.detect_ocr_language(tmp_path) == "en"
+
+
+def test_wait_for_text_records_capture_with_step(tmp_path):
+    image_mod = pytest.importorskip("PIL.Image")
+    fail_img = image_mod.new("RGB", (20, 20), (200, 100, 50))
+
+    # With a step provider.
+    captures_with_step = tmp_path / "with_step"
+    scr = Screen(hwnd=1234, output_dir=captures_with_step, step=lambda: "s1")
+    scr.capture = lambda: fail_img
+    scr.read = lambda zone=None, image=None: ["Catholic Faith"]
+    with pytest.raises(PilotError):
+        scr.wait_for_text("French Culture", timeout=0.05, poll=0.01)
+
+    assert len(scr.captures) == 1
+    entry = scr.captures[0]
+    assert isinstance(entry, CaptureEntry)
+    assert entry.path.is_file()
+    assert entry.path.parent == captures_with_step
+    assert entry.step == "s1"
+    assert isinstance(entry.time, float)
+
+    # Without a step provider.
+    captures_no_step = tmp_path / "no_step"
+    scr_plain = Screen(hwnd=1234, output_dir=captures_no_step)
+    scr_plain.capture = lambda: fail_img
+    scr_plain.read = lambda zone=None, image=None: ["Catholic Faith"]
+    with pytest.raises(PilotError):
+        scr_plain.wait_for_text("French Culture", timeout=0.05, poll=0.01)
+
+    assert len(scr_plain.captures) == 1
+    assert scr_plain.captures[0].path.is_file()
+    assert scr_plain.captures[0].step is None
