@@ -1,7 +1,12 @@
 # Examples
 
-Runnable scripts demonstrating Puppet King workflows. Before running any script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `advance_and_save.py` and `run_effect_file.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. Adjust `OUTPUT_DIR` if needed.
+Runnable scripts demonstrating Puppet King workflows. Before running any script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, and `run_effect_file.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. Adjust `OUTPUT_DIR` if needed.
 
+- [`smoke_test.py`](smoke_test.py) — Quick setup check: launches a save, advances one day with `tick_day 1` and prints the console reply, advances 3 days, saves a checkpoint, and prints the guardian report:
+
+  ```bash
+  python examples/smoke_test.py "MySave_1180_03_02"
+  ```
 - [`advance_and_save.py`](advance_and_save.py) — Launches a save in observe mode, advances 30 days, saves a checkpoint, advances 60 more days, and saves a second checkpoint. Time is relative, so any save date works:
 
   ```bash
