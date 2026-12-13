@@ -168,6 +168,72 @@ Terminate CK3 and restore all player files through the guardian. Called automati
 
 ---
 
+## `check_load` and `LoadCheckResult`
+
+```python
+from puppetking import LoadCheckResult, check_load
+```
+
+Launch CK3 without a window (`-gdpr-compliant -debug_mode -nographics -shutdown_after_history`, no `-loadsave`), wait for it to finish building history and exit on its own, and return a summary. Because the game runs without a window in this mode, it cannot be scripted or driven (no console input, mouse, or screen capture); use `Game.launch()` for interactive sessions.
+
+```python
+from puppetking import check_load
+
+result = check_load(output="results", mods=("mod/my_mod.mod",))
+assert result.ok
+print(f"Loaded in {result.duration:.1f}s ({len(result.errors)} error.log lines)")
+```
+
+### `check_load`
+
+```python
+def check_load(
+    *,
+    output: str | Path,
+    mods: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
+    timeout: float = 300,
+) -> LoadCheckResult
+```
+
+| Parameter | Default | Description |
+|---|---|---|
+| `output` | *(required)* | Output directory for guardian backups and any saves moved out of `save games`. Must not be inside `save games`. |
+| `mods` | `()` | Mod descriptors in `mod/<name>.mod` format, written to `dlc_load.json` (`enabled_mods`, preserving existing `disabled_dlcs`) before launch. Each mod is checked against `<name>|<mod>|Enabled` lines in `logs/debug.log`. |
+| `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. |
+| `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
+
+Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space) and protects player files with `Guardian`.
+
+- A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
+- If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `PilotError`.
+- Player files backed up by the guardian are always restored once the process exits, and a `dlc_load.json` created for the run (when the player had none) is deleted. If no anomalies are reported, `<output>/_guardian_backup` is removed.
+
+### `LoadCheckResult`
+
+```python
+@dataclass(frozen=True)
+class LoadCheckResult:
+    exit_code: int | None
+    duration: float
+    history_done: bool
+    missing_mods: list[str]
+    errors: list[str]
+    report: Report
+```
+
+| Field / Property | Type | Description |
+|---|---|---|
+| `exit_code` | `int \| None` | Process exit code (`None` if the process had to be terminated). |
+| `duration` | `float` | Elapsed wall-clock seconds from launch to exit. |
+| `history_done` | `bool` | `True` if `Completed running through post-history.` appeared in `logs/debug.log`. |
+| `missing_mods` | `list[str]` | Requested mods without a matching `...\|<mod>\|Enabled` line in `logs/debug.log`. |
+| `errors` | `list[str]` | Lines written to `logs/error.log` by this launch (pre-launch lines ignored). |
+| `report` | `Report` | Restoration summary returned by `Guardian.restore()`. |
+| `ok` *(property)* | `bool` | `True` when `exit_code == 0 and history_done and not missing_mods`. |
+
+---
+
 ## `Screen`
 
 ```python

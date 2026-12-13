@@ -1,0 +1,200 @@
+"""Headless load check for Crusader Kings III via ``-nographics -shutdown_after_history``.
+
+Launches CK3 without a window, waits for it to build history and exit on its own,
+then reports whether history completed, which requested mods failed to load, and
+which ``logs/error.log`` lines were written by this launch.
+
+Measured facts (CK3 1.21.1.1):
+- The game exits on its own with code 0 in ~36 s.
+- Before exiting, ``debug.log`` contains ``Completed running through post-history.``
+  followed by ``Quit: Quit from inside game``.
+- A loaded mod produces a ``<name>|mod/<x>.mod|Enabled`` line in ``debug.log``.
+- ``error.log`` is recreated on every launch.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .debug_log import DebugLog
+from .game import PilotError, _missing_mods, find_exe, find_user_dir, is_game_running
+from .guardian import Guardian, Report
+
+_HISTORY_DONE_MARKER = "Completed running through post-history."
+
+
+@dataclass(frozen=True)
+class LoadCheckResult:
+    """Result returned by :func:`check_load`."""
+
+    exit_code: int | None
+    duration: float
+    history_done: bool
+    missing_mods: list[str]
+    errors: list[str]
+    report: Report
+
+    @property
+    def ok(self) -> bool:
+        """Return True if the game exited with code 0, finished history, and loaded all mods."""
+        return self.exit_code == 0 and self.history_done and not self.missing_mods
+
+
+def _write_dlc_load(user_dir: Path, mods: tuple[str, ...]) -> None:
+    """Write ``dlc_load.json`` with ``enabled_mods`` while preserving ``disabled_dlcs``."""
+    dlc_load = user_dir / "dlc_load.json"
+    disabled_dlcs: list = []
+    if dlc_load.is_file():
+        try:
+            existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
+            if isinstance(existing, dict) and isinstance(existing.get("disabled_dlcs"), list):
+                disabled_dlcs = list(existing["disabled_dlcs"])
+        except (OSError, json.JSONDecodeError):
+            pass
+    dlc_content = json.dumps(
+        {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
+        indent=2,
+    )
+    dlc_load.write_text(dlc_content, encoding="utf-8")
+
+
+def _written_since(path: Path, started: float) -> bool:
+    """Return True if ``path`` was modified at or after ``started`` (a stale log is ignored)."""
+    try:
+        return path.stat().st_mtime >= started - 1
+    except OSError:
+        return False
+
+
+def check_load(
+    *,
+    output: str | Path,
+    mods: tuple[str, ...] = (),
+    options: tuple[str, ...] = (),
+    timeout: float = 300,
+) -> LoadCheckResult:
+    """Launch CK3 without a window, wait for it to finish history and exit, and report results."""
+    if is_game_running():
+        raise PilotError(
+            "CK3 is already running: refusing to start a second instance "
+            "(active player session?)."
+        )
+    exe, user_dir = find_exe(), find_user_dir()
+    output_path = Path(output).resolve()
+    save_games_dir = (user_dir / "save games").resolve()
+    if output_path == save_games_dir or save_games_dir in output_path.parents:
+        raise PilotError(f"output directory cannot be inside 'save games': {output_path}")
+    guardian = Guardian(user_dir, output_path / "_guardian_backup")
+    total_bytes = sum(path.stat().st_size for path in guardian.files_to_copy())
+    probe_dir = output_path
+    while not probe_dir.exists() and probe_dir != probe_dir.parent:
+        probe_dir = probe_dir.parent
+    free_bytes = shutil.disk_usage(probe_dir).free
+    if free_bytes < 2 * total_bytes:
+        raise PilotError(
+            f"insufficient disk space on {probe_dir}: "
+            f"{free_bytes} bytes free, need at least {2 * total_bytes} bytes"
+        )
+    guardian.protect()
+    dlc_load = user_dir / "dlc_load.json"
+    dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
+    dlc_created = not dlc_load.exists()
+    dlc_modified = False
+    mods_tuple = tuple(mods)
+    if mods_tuple:
+        _write_dlc_load(user_dir, mods_tuple)
+        dlc_modified = True
+    debug_log = DebugLog(user_dir / "logs" / "debug.log")
+    error_log = DebugLog(user_dir / "logs" / "error.log")
+    error_log.skip_existing()
+    args = [
+        str(exe),
+        "-gdpr-compliant",
+        "-debug_mode",
+        "-nographics",
+        "-shutdown_after_history",
+        *options,
+    ]
+    started = time.monotonic()
+    started_wall = time.time()
+    try:
+        proc = subprocess.Popen(args, cwd=str(exe.parent))
+    except Exception as exc:
+        if dlc_modified:
+            if dlc_copy.is_file():
+                shutil.copy2(dlc_copy, dlc_load)
+            elif dlc_load.exists():
+                dlc_load.unlink()
+        shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+        raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+
+    timed_out = False
+    skip_restore = False
+    exit_code: int | None = None
+    duration = 0.0
+    history_done = False
+    missing_mods: list[str] = []
+    errors: list[str] = []
+    report: Report | None = None
+    try:
+        try:
+            exit_code = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/F"],
+                check=False,
+                capture_output=True,
+            )
+            try:
+                proc.wait(60)
+            except subprocess.TimeoutExpired:
+                skip_restore = True
+                raise PilotError(
+                    "game did not exit: restore skipped, "
+                    f"backups kept in {guardian.backup_dir}"
+                ) from None
+        duration = time.monotonic() - started
+        if not timed_out and _written_since(debug_log.path, started_wall):
+            debug_log.read()
+            history_done = any(_HISTORY_DONE_MARKER in line for line in debug_log.lines)
+        missing_mods = _missing_mods(debug_log.lines, mods_tuple)
+        if not timed_out:
+            error_log.read()
+            errors = list(error_log.lines)
+    finally:
+        if not skip_restore:
+            time.sleep(2)
+            if is_game_running():
+                raise PilotError(
+                    "another CK3 instance is running, player files not restored: "
+                    "close CK3, then follow the recovery guide in docs/safety.md "
+                    f"(backups in {guardian.backup_dir})."
+                )
+            report = guardian.restore(output_path)
+            if dlc_modified and dlc_created and dlc_load.exists():
+                try:
+                    dlc_load.unlink(missing_ok=True)
+                except OSError as exc:
+                    report.anomalies.append(f"could not remove created {dlc_load.name}: {exc}")
+            if not report.anomalies:
+                shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+
+    if timed_out:
+        raise PilotError(
+            f"the game did not exit after {timeout:.0f} s: terminated, player files restored"
+        )
+    assert report is not None
+    return LoadCheckResult(
+        exit_code=exit_code,
+        duration=duration,
+        history_done=history_done,
+        missing_mods=missing_mods,
+        errors=errors,
+        report=report,
+    )

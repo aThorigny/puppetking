@@ -23,6 +23,8 @@ _EXPORTS = {
     "save_date": "game",
     "Guardian": "guardian",
     "Report": "guardian",
+    "LoadCheckResult": "load_check",
+    "check_load": "load_check",
     "Mouse": "mouse",
     "CaptureEntry": "screen",
     "Screen": "screen",
@@ -34,11 +36,13 @@ __all__ = [
     "Game",
     "Guardian",
     "HistoryEntry",
+    "LoadCheckResult",
     "Mouse",
     "PilotError",
     "Report",
     "Screen",
     "__version__",
+    "check_load",
     "find_exe",
     "find_user_dir",
     "is_game_running",
@@ -57,6 +61,7 @@ if TYPE_CHECKING:
         save_date,
     )
     from .guardian import Guardian, Report
+    from .load_check import LoadCheckResult, check_load
     from .mouse import Mouse
     from .screen import CaptureEntry, Screen, text_matches
 
