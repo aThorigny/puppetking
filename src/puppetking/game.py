@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Self
 
 from . import dates, keys
-from .debug_log import DebugLog
+from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
 
 DEFAULT_STEAM_EXE = Path(
@@ -40,6 +40,9 @@ DEFAULT_STEAM_EXE = Path(
 )
 # Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
 _CONSOLE_SUCCESS = "console_success: "
+_DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # alternated: never a repeated command
+_DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
+_SHORT_ADVANCE_DAYS = 10  # measured: over before the next command is confirmed
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 
 # Verified against a real CK3 pdx_settings.txt [V]:
@@ -601,23 +604,84 @@ class Game:
         self.error_log.read()
         return list(self.error_log.lines)
 
-    def advance(self, days: int) -> None:
-        """Advance ``days`` in-game days while paused via ``tick_day``."""
+    def _wait_for_date(self, target: str | None, timeout: float) -> str:
+        """Poll ``debug.log`` with ``effect debug_log_date = yes`` until ``target`` or a stable date."""
+        deadline = time.monotonic() + timeout
+        last: str | None = None
+        i = 0
+        while True:
+            self.debug_log.read()
+            start = len(self.debug_log.lines)
+            self.run(_DATE_PROBES[i % 2])
+            i += 1
+            try:
+                self.debug_log.wait_for(
+                    _DATE_LINE,
+                    timeout=min(30, max(1, deadline - time.monotonic())),
+                    start=start,
+                    check_alive=self._ensure_alive,
+                )
+            except LogTimeout:
+                if time.monotonic() >= deadline:
+                    raise PilotError(
+                        f"the game did not reach {target or 'a stable date'} "
+                        f"within {timeout:.0f} s (last date seen: {last})"
+                    )
+                continue
+            self.debug_log.read()
+            seen = [
+                match.group(1)
+                for line in self.debug_log.lines[start:]
+                if (match := re.search(_DATE_LINE, line))
+            ]
+            current = max(seen, key=dates.to_days)
+            if target:
+                if dates.to_days(current) >= dates.to_days(target):
+                    return target
+            elif current == last:
+                return current
+            last = current
+            if time.monotonic() >= deadline:
+                raise PilotError(
+                    f"the game did not reach {target or 'a stable date'} "
+                    f"within {timeout:.0f} s (last date seen: {last})"
+                )
+
+    def advance(self, days: int, timeout: float | None = None) -> None:
+        """Advance ``days`` in-game days while paused via ``tick_day``.
+
+        Advances of 10 days or fewer are not probed and return once ``tick_day``
+        is confirmed. Longer advances poll ``debug.log`` with
+        ``effect debug_log_date = yes`` until the target date is reached (or
+        stops changing when ``self.date`` is ``None``), waiting up to
+        ``120 + days`` seconds by default before raising ``PilotError``. Those
+        probes are recorded in ``self.history`` (and therefore in ``report.md``).
+        """
         if days < 1:
             raise ValueError("days must be at least 1")
-        self.run(f"tick_day {int(days)}")
-        if self.date:
-            self.date = dates.add_days(self.date, int(days))
+        days = int(days)
+        target = dates.add_days(self.date, days) if self.date else None
+        self.run(f"tick_day {days}")
+        if days > _SHORT_ADVANCE_DAYS:
+            reached = self._wait_for_date(
+                target, timeout if timeout is not None else 120 + days
+            )
+        else:
+            reached = target
+        self.date = reached or self.date
 
-    def advance_to(self, date: str) -> None:
-        """Advance to the target CK3 ``date`` string (``YYYY.M.D``)."""
+    def advance_to(self, date: str, timeout: float | None = None) -> None:
+        """Advance to the target CK3 ``date`` string (``YYYY.M.D``).
+
+        Passes ``timeout`` through to ``advance``.
+        """
         if not self.date:
             raise PilotError("in-game date unknown: use advance(days)")
         delta = dates.days_between(self.date, date)
         if delta < 0:
             raise PilotError(f"{date} is before the current in-game date {self.date}")
         if delta:
-            self.advance(delta)
+            self.advance(delta, timeout=timeout)
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""

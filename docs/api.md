@@ -125,18 +125,20 @@ CK3 recreates `error.log` on every launch and writes errors while the game runs 
 #### `Game.advance`
 
 ```python
-def advance(self, days: int) -> None
+def advance(self, days: int, timeout: float | None = None) -> None
 ```
 
 Advance `days` in-game days while paused via `tick_day`. Raises `ValueError` if `days < 1`.
 
+Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed. For longer advances (`days > 10`), Puppet King polls `debug.log` with `effect debug_log_date = yes` until the target date is reached (or until two consecutive probes report the same date when `self.date` is `None`). Defaults to `120 + days` seconds when `timeout` is `None`, and raises `PilotError` if the target date is not reached in time. The probe commands are recorded in `self.history` (and therefore appear in `report.md`).
+
 #### `Game.advance_to`
 
 ```python
-def advance_to(self, date: str) -> None
+def advance_to(self, date: str, timeout: float | None = None) -> None
 ```
 
-Advance to the target CK3 `date` string (`YYYY.M.D`). Raises `PilotError` if `self.date` is unknown or `date` is before `self.date`.
+Advance to the target CK3 `date` string (`YYYY.M.D`), passing `timeout` through to `advance`. Raises `PilotError` if `self.date` is unknown, `date` is before `self.date`, or the target date is not reached within `timeout`.
 
 #### `Game.save`
 

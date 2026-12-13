@@ -1224,3 +1224,125 @@ def test_launch_skips_preexisting_error_log(tmp_path, monkeypatch):
         with error_log_path.open("a", encoding="utf-8") as f:
             f.write("new line\n")
         assert game.errors() == ["new line"]
+
+
+# --- Advance & date probing --------------------------------------------------
+
+
+def _game_for_advance(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    date: str | None = "1066.9.15",
+    probe_dates: list[str] | None = None,
+    probe_delay: float = 0.0,
+) -> tuple[Game, list[str]]:
+    orig_sleep = time.sleep
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", date)
+    commands: list[str] = []
+    remaining = list(probe_dates or [])
+
+    def _fake_run(cmd: str) -> None:
+        commands.append(cmd)
+        if cmd in game_mod._DATE_PROBES and remaining:
+            if probe_delay:
+                orig_sleep(probe_delay)
+            next_date = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:00][D][effectimpl.cpp:973]: DATE: yes - {next_date}\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+    return game, commands
+
+
+def test_advance_long_probes_until_target_and_alternates(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21", "1067.2.27", "1067.7.12"],
+    )
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_advance_intermediate_then_target_uses_two_probes(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21", "1067.7.12"],
+    )
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+    ]
+
+
+def test_advance_times_out_with_last_date_seen(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21"],
+        probe_delay=0.05,
+    )
+    with pytest.raises(PilotError, match=r"1067\.7\.12.*last date seen: 1067\.1\.21"):
+        game.advance(300, timeout=0.5)
+    assert game.date == "1066.9.15"
+
+
+def test_advance_short_does_not_probe(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(tmp_path, monkeypatch)
+    game.advance(10)
+    assert commands == ["tick_day 10"]
+    assert game.date == "1066.9.25"
+
+
+def test_advance_unknown_date_waits_for_stable_date(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        date=None,
+        probe_dates=["1066.10.20", "1066.11.4", "1066.11.4"],
+    )
+    game.advance(50)
+    assert game.date == "1066.11.4"
+    assert commands == [
+        "tick_day 50",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_advance_to_passes_timeout(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(tmp_path, monkeypatch)
+    calls: list[tuple[int, float | None]] = []
+
+    def _fake_advance(days: int, timeout: float | None = None) -> None:
+        calls.append((days, timeout))
+
+    monkeypatch.setattr(game, "advance", _fake_advance)
+    game.advance_to("1066.10.15", timeout=42.5)
+    assert calls == [(30, 42.5)]
+
+
+def test_advance_rejects_non_positive_days(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        game.advance(0)
+    with pytest.raises(ValueError):
+        game.advance(-5)
+    assert commands == []
