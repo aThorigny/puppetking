@@ -38,7 +38,7 @@ Because the base game writes errors of its own, snapshot the count before an act
 
 ```python
 before = len(game.errors())
-game.run("effect my_mod_effect = yes")
+game.run("...")  # any console command that exercises your mod
 new_errors = game.errors()[before:]
 assert not new_errors
 ```
@@ -48,6 +48,8 @@ When running with pytest, `report.md` lists the new `error.log` lines added duri
 ```bash
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-errors
 ```
+
+Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines: read that section of `report.md` after each run.
 
 ## Limits
 
