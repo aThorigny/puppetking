@@ -25,7 +25,8 @@ import shutil
 import subprocess
 import time
 import winreg
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
 from typing import Self
@@ -61,6 +62,36 @@ _PDX_LANGUAGE_RE = re.compile(r'"language"\s*=\s*\{[^{}]*?\bvalue\s*=\s*"([^"]+)
 
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
+
+
+class HistoryEntry(tuple):
+    """A confirmed console command with its timestamp and optional test step.
+
+    Behaves as a 2-tuple ``(time, command)`` for backward compatibility, while
+    also exposing ``.time``, ``.command``, and ``.step``.
+    """
+
+    step: str | None
+
+    def __new__(cls, time: float, command: str, step: str | None = None) -> Self:
+        entry = super().__new__(cls, (time, command))
+        entry.step = step
+        return entry
+
+    def __reduce__(self) -> tuple[type[HistoryEntry], tuple[float, str, str | None]]:
+        # tuple's default reduce passes one argument to __new__: keep copy and pickle working.
+        return (HistoryEntry, (self[0], self[1], self.step))
+
+    @property
+    def time(self) -> float:
+        return self[0]
+
+    @property
+    def command(self) -> str:
+        return self[1]
+
+    def __repr__(self) -> str:
+        return f"HistoryEntry(time={self[0]!r}, command={self[1]!r}, step={self.step!r})"
 
 
 from . import mouse, screen, shortcuts
@@ -226,7 +257,8 @@ class Game:
         self._previous_window: int = 0
         self._foreground_failure_logged: bool = False
         self.report: Report | None = None
-        self.history: list[tuple[float, str]] = []
+        self.history: list[HistoryEntry] = []
+        self.current_step: str | None = None
 
     # --- launch --------------------------------------------------------------
     @classmethod
@@ -353,6 +385,7 @@ class Game:
                 output_dir=output_path / "captures",
                 log=game._log,
                 language=resolved_ocr_language,
+                step=lambda: game.current_step,
             )
             game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
         except BaseException:
@@ -365,6 +398,20 @@ class Game:
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with (self.output / "pilot_log.txt").open("a", encoding="utf-8") as f:
             f.write(f"[{timestamp}] {msg}\n")
+
+    @contextmanager
+    def step(self, name: str) -> Iterator[None]:
+        """Label commands and failure captures recorded inside the ``with`` block."""
+        if not name or not name.strip():
+            raise ValueError("step name must be a non-empty string")
+        previous = self.current_step
+        self.current_step = name
+        self._log(f"step start: {name}")
+        try:
+            yield
+        finally:
+            self.current_step = previous
+            self._log(f"step end: {name}")
 
     def _restore_foreground_if_needed(self, game_hwnd: int | None = None) -> bool:
         if not self._background or not self._previous_window:
@@ -470,7 +517,7 @@ class Game:
                 self.debug_log.read()
                 count_after = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
                 if count_after >= expected_count:
-                    self.history.append((time.time(), command))
+                    self.history.append(HistoryEntry(time.time(), command, self.current_step))
                     return
                 if time.monotonic() >= deadline:
                     raise PilotError(
@@ -485,7 +532,7 @@ class Game:
             if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
                 lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines and lines[-1].strip() == target:
-                    self.history.append((time.time(), command))
+                    self.history.append(HistoryEntry(time.time(), command, self.current_step))
                     return
             time.sleep(0.2)
         raise PilotError(f"command not received by the game: {command}")

@@ -7,7 +7,7 @@ See also the [Documentation Index](README.md).
 ## `Game`
 
 ```python
-from puppetking import Game
+from puppetking import Game, HistoryEntry
 ```
 
 Running Crusader Kings III session controlled through the debug console. Use `Game.launch(...)` as a context manager (`with Game.launch(...) as game:`) so `game.close()` always runs on exit.
@@ -62,9 +62,24 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
 | `report` | `Report \| None` | Restoration summary populated by `close()`. |
-| `history` | `list[tuple[float, str]]` | `(timestamp, command)` pairs confirmed by `run()`. |
+| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. The step is not part of the tuple: comparing, slicing or serialising an entry as a tuple drops it, so read `.step` explicitly. |
+| `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
 
 ### `Game` Methods
+
+#### `Game.step`
+
+```python
+@contextmanager
+def step(self, name: str) -> Iterator[None]
+```
+
+Label commands recorded in `history` and failure captures recorded in `screen.captures` inside the `with` block. Steps can be nested: the inner step takes precedence, and the previous step name is restored on exit (even if an exception is raised). Logs `step start: <name>` and `step end: <name>` to `pilot_log.txt`. Raises `ValueError` if `name` is empty or whitespace-only.
+
+```python
+with game.step("open the console"):
+    game.run("observe")
+```
 
 #### `Game.run`
 
@@ -137,7 +152,7 @@ Terminate CK3 and restore all player files through the guardian. Called automati
 ## `Screen`
 
 ```python
-from puppetking import Screen, text_matches
+from puppetking import CaptureEntry, Screen, text_matches
 ```
 
 Windows Graphics Capture and OCR over the game's client area (experimental; requires `pip install "puppetking[screen]"`). Accessible as `game.screen` on a launched `Game`.
@@ -154,8 +169,18 @@ def __init__(
     ocr_command: list[str] | None = None,
     log=None,
     language: str = "en",
+    *,
+    step: Callable[[], str | None] | None = None,
 )
 ```
+
+`step` is an optional zero-argument callable returning the current step name (`Game.launch()` passes `lambda: game.current_step`).
+
+### `Screen` Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| `captures` | `list[CaptureEntry]` | Screenshots saved to disk (such as timeout captures from `wait_for_text()`), each recorded as `CaptureEntry(time, path, step)`. |
 
 ### `Screen` Methods
 

@@ -24,11 +24,12 @@ import sys
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from contextlib import suppress
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -265,6 +266,14 @@ class OcrService:
                 pass
 
 
+class CaptureEntry(NamedTuple):
+    """A screenshot saved to disk, with its timestamp and optional test step."""
+
+    time: float
+    path: Path
+    step: str | None
+
+
 class Screen:
     """Windows Graphics Capture and OCR over the game's client area."""
 
@@ -275,10 +284,14 @@ class Screen:
         ocr_command: list[str] | None = None,
         log=None,
         language: str = "en",
+        *,
+        step: Callable[[], str | None] | None = None,
     ):
         self.hwnd = hwnd
         self.output_dir = Path(output_dir) if output_dir is not None else None
         self._service = OcrService(ocr_command, log=log, language=language)
+        self._step = step
+        self.captures: list[CaptureEntry] = []
 
     def _capture_window(self, timeout: float = 5.0) -> Image.Image:
         """Capture one raw frame via Windows Graphics Capture (no cursor or border)."""
@@ -374,6 +387,8 @@ class Screen:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
             failure_path = self.output_dir / f"failure_{timestamp}.png"
             last_img.save(failure_path)
+            current_step = self._step() if self._step is not None else None
+            self.captures.append(CaptureEntry(time.time(), failure_path, current_step))
 
         image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
         raise PilotError(

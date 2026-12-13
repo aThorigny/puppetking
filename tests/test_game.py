@@ -13,7 +13,7 @@ import pytest
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
 from puppetking.debug_log import DebugLog, LogTimeout
-from puppetking.game import Game, PilotError, find_exe, find_user_dir
+from puppetking.game import Game, HistoryEntry, PilotError, find_exe, find_user_dir
 from puppetking.guardian import Guardian
 
 
@@ -793,3 +793,113 @@ def test_background_failure_logged_once_per_streak(tmp_path, monkeypatch):
     assert "foreground not restored (game kept focus)" in lines[0]
     assert "foreground restored" in lines[1]
     assert "foreground not restored (game kept focus)" in lines[2]
+
+
+# --- Test steps & HistoryEntry -----------------------------------------------
+
+
+def test_history_entry_tuple_compatibility():
+    entry = HistoryEntry(123.5, "tick_day 1", "step_a")
+    assert len(entry) == 2
+    t, cmd = entry
+    assert t == 123.5
+    assert cmd == "tick_day 1"
+    assert entry == (123.5, "tick_day 1")
+    assert entry.time == 123.5
+    assert entry.command == "tick_day 1"
+    assert entry.step == "step_a"
+    assert "step='step_a'" in repr(entry)
+    assert HistoryEntry(1.0, "observe").step is None
+
+
+def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, "init\n")
+    os.utime(hist, (time.time() - 10, time.time() - 10))
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    debug_log = DebugLog(debug_log_path)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    output = tmp_path / "out"
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), debug_log, guardian, output, None)
+
+    mtime = [hist.stat().st_mtime_ns]
+
+    def _simulate_game(cmd: str) -> None:
+        lines = hist.read_text(encoding="utf-8").splitlines()
+        if lines and lines[-1].strip() == cmd.strip():
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[console.cpp:1] Running console command: {cmd}\n")
+        else:
+            with hist.open("a", encoding="utf-8") as f:
+                f.write(f"{cmd}\n")
+            # Coarse file clocks (as on CI) can leave mtime unchanged: move it 1 s forward.
+            mtime[0] += 1_000_000_000
+            os.utime(hist, ns=(mtime[0], mtime[0]))
+
+    game._keys = _FakeConsoleInput(_simulate_game)
+
+    assert game.current_step is None
+    game.run("observe")
+    assert game.history[-1].step is None
+
+    with game.step("outer"):
+        assert game.current_step == "outer"
+        game.run("tick_day 1")
+        with game.step("inner"):
+            assert game.current_step == "inner"
+            game.run("tick_day 2")
+        assert game.current_step == "outer"
+        game.run("tick_day 3")
+
+    assert game.current_step is None
+    assert [(e.command, e.step) for e in game.history] == [
+        ("observe", None),
+        ("tick_day 1", "outer"),
+        ("tick_day 2", "inner"),
+        ("tick_day 3", "outer"),
+    ]
+    log_text = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "step start: outer" in log_text
+    assert "step start: inner" in log_text
+    assert "step end: inner" in log_text
+    assert "step end: outer" in log_text
+
+
+def test_game_step_restores_on_exception_and_rejects_blank(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+    )
+
+    for bad in ("", "   ", "\t\n"):
+        with pytest.raises(ValueError), game.step(bad):
+            pass
+    assert game.current_step is None
+
+    with game.step("outer"):
+        with pytest.raises(RuntimeError, match="boom"), game.step("inner"):
+            assert game.current_step == "inner"
+            raise RuntimeError("boom")
+        assert game.current_step == "outer"
+    assert game.current_step is None
+
+
+def test_history_entry_survives_copy_and_pickle():
+    import copy
+    import pickle
+
+    from puppetking.game import HistoryEntry
+
+    entry = HistoryEntry(1.5, "tick_day 1", "s1")
+    for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
+        assert isinstance(clone, HistoryEntry)
+        assert tuple(clone) == (1.5, "tick_day 1")
+        assert clone.step == "s1"
