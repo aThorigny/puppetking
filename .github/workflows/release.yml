@@ -139,7 +139,8 @@ jobs:
 
   sign-release:
     if: github.event_name == 'release' && github.repository == 'aThorigny/puppetking'
-    needs: build
+    # Runs after the PyPI upload, so nothing is attached before the "pypi" environment is approved.
+    needs: [build, publish-pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
