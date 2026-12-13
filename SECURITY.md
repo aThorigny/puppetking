@@ -47,3 +47,16 @@ Puppet King is maintained by one person in their spare time. These are targets, 
 - **Credit**: you are credited in the advisory and in `CHANGELOG.md`, unless you prefer to stay anonymous.
 
 Please keep the issue private until the advisory is published. If you get no answer within 7 days, you may open a public issue that only asks for contact, **without any vulnerability details**.
+
+## Verifying a release
+
+From `v0.2.0` on, each GitHub release carries the wheel, the sdist and GitHub's source archives (`vX.Y.Z.tar.gz`, `vX.Y.Z.zip`), with a Sigstore bundle (`<file>.sigstore.json`) for each, signed in CI by the release workflow (no long-lived key).
+
+To verify a downloaded file, put its `.sigstore.json` bundle next to it and run (example for the wheel of version `X.Y.Z`):
+
+```shell
+python -m pip install sigstore
+python -m sigstore verify github --repository aThorigny/puppetking --cert-identity "https://github.com/aThorigny/puppetking/.github/workflows/release.yml@refs/tags/vX.Y.Z" puppetking-X.Y.Z-py3-none-any.whl
+```
+
+Files on PyPI also carry attestations, visible on the PyPI project page.
