@@ -78,6 +78,10 @@ class HistoryEntry(tuple):
         entry.step = step
         return entry
 
+    def __reduce__(self) -> tuple[type[HistoryEntry], tuple[float, str, str | None]]:
+        # tuple's default reduce passes one argument to __new__: keep copy and pickle working.
+        return (HistoryEntry, (self[0], self[1], self.step))
+
     @property
     def time(self) -> float:
         return self[0]

@@ -62,7 +62,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
 | `report` | `Report \| None` | Restoration summary populated by `close()`. |
-| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. |
+| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. The step is not part of the tuple: comparing, slicing or serialising an entry as a tuple drops it, so read `.step` explicitly. |
 | `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
 
 ### `Game` Methods

@@ -887,3 +887,16 @@ def test_game_step_restores_on_exception_and_rejects_blank(tmp_path):
             raise RuntimeError("boom")
         assert game.current_step == "outer"
     assert game.current_step is None
+
+
+def test_history_entry_survives_copy_and_pickle():
+    import copy
+    import pickle
+
+    from puppetking.game import HistoryEntry
+
+    entry = HistoryEntry(1.5, "tick_day 1", "s1")
+    for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
+        assert isinstance(clone, HistoryEntry)
+        assert tuple(clone) == (1.5, "tick_day 1")
+        assert clone.step == "s1"
