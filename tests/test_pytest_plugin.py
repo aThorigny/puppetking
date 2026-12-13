@@ -22,6 +22,7 @@ class FakeGame:
 
     calls: ClassVar[list[tuple]] = []
     launch_error: ClassVar[Exception | None] = None
+    close_error: ClassVar[Exception | None] = None
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -54,6 +55,8 @@ class FakeGame:
 
     def close(self):
         FakeGame.calls.append(("close",))
+        if FakeGame.close_error is not None:
+            raise FakeGame.close_error
         self.report = Report()
         return self.report
 
@@ -62,6 +65,7 @@ class FakeGame:
 def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.calls = []
     FakeGame.launch_error = None
+    FakeGame.close_error = None
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
@@ -320,7 +324,7 @@ def test_fails(game):
     assert "Status: failed" in failed_section
     assert "`tick_day 1`" in failed_section
     assert "`observe`" not in failed_section
-    assert "[failure_1.png](captures/failure_1.png)" in failed_section
+    assert "[failure_1.png](<captures/failure_1.png>)" in failed_section
     assert "AssertionError" in failed_section
 
 
@@ -340,4 +344,60 @@ def test_launch_failure_still_writes_report(pytester, run, fake_game):
     assert report_path.is_file()
     content = report_path.read_text(encoding="utf-8")
     assert "Launch error: RuntimeError: save file not found" in content
+    assert "## Guardian\n\nthe game did not start" in content
+    assert "Nothing to report." not in content
     assert str(pytester.path) not in content
+
+
+def test_close_failure_writes_report_with_guardian_unavailable(pytester, run, fake_game):
+    FakeGame.close_error = RuntimeError("window stuck")
+    pytester.makepyfile("def test_ok(game):\n    pass\n")
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(passed=1, errors=1)
+
+    report_path = pytester.path / "puppetking-results" / "report.md"
+    assert report_path.is_file()
+    content = report_path.read_text(encoding="utf-8")
+    assert "## Guardian\n\nthe game did not close cleanly: RuntimeError: window stuck" in content
+    assert "Nothing to report." not in content
+
+
+def test_report_write_error_does_not_mask_test_failure(pytester, run, fake_game, monkeypatch):
+    def _fail_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(plugin, "write_report", _fail_write)
+    pytester.makepyfile("def test_fails(game):\n    assert False\n")
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*Puppet King report failed: OSError: disk full*"])
+
+
+def test_xfail_and_xpass_are_recorded_in_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.mark.xfail(reason="known bug")
+def test_expected_fail(game):
+    assert False
+
+@pytest.mark.xfail(reason="now passes")
+def test_unexpected_pass(game):
+    assert True
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(xfailed=1, xpassed=1)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "- Results: 0 passed, 0 failed, 0 skipped, 0 error, 1 xfailed, 1 xpassed" in content
+    assert "Status: xfailed" in content
+    assert "Status: xpassed" in content
+
+
+def test_collect_only_does_not_write_report(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--collect-only")
+    assert result.ret == pytest.ExitCode.OK
+    assert not (pytester.path / "puppetking-results" / "report.md").exists()

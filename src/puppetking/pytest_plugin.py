@@ -29,6 +29,7 @@ only when the ``game`` fixture is first used.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -57,6 +58,7 @@ class _SessionState:
     end_date: str | None = None
     guardian: Report | None = None
     launch_error: str | None = None
+    guardian_unavailable: str | None = None
     records: dict[str, TestRecord] = field(default_factory=dict)
 
 
@@ -110,6 +112,7 @@ class _RunCollector:
             record = TestRecord(nodeid=report.nodeid, outcome="passed", duration=0.0)
             state.records[report.nodeid] = record
         record.duration += float(report.duration)
+        wasxfail = hasattr(report, "wasxfail")
         if report.outcome == "failed":
             if report.when == "call":
                 record.outcome = "failed"
@@ -120,38 +123,61 @@ class _RunCollector:
                 if record.error is None:
                     record.error = _tail_lines(report.longreprtext)
         elif report.outcome == "skipped" and record.outcome == "passed":
-            record.outcome = "skipped"
+            record.outcome = "xfailed" if wasxfail else "skipped"
+        elif report.outcome == "passed" and wasxfail and record.outcome == "passed":
+            record.outcome = "xpassed"
 
-    @pytest.hookimpl(trylast=True)
-    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+    @pytest.hookimpl(hookwrapper=True, trylast=True)
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> Iterator[None]:
         del exitstatus
+        try:
+            yield
+        finally:
+            self._write_report(session)
+
+    def _write_report(self, session: pytest.Session) -> None:
+        if hasattr(session.config, "workerinput") or getattr(
+            session.config.option, "collectonly", False
+        ):
+            return
         state = session.config.stash.get(_STATE_KEY, None)
         if state is None:
             return
 
-        history = getattr(state.game, "history", ()) if state.game is not None else ()
-        screen = getattr(state.game, "screen", None) if state.game is not None else None
-        captures = getattr(screen, "captures", ()) if screen is not None else ()
-
-        tests: list[TestRecord] = []
-        for record in state.records.values():
-            record.commands = [entry.command for entry in history if entry.step == record.nodeid]
-            record.captures = [
-                Path(entry.path) for entry in captures if entry.step == record.nodeid
-            ]
-            tests.append(record)
-
-        run_info = RunInfo(
-            puppetking_version=__version__,
-            save=state.save,
-            start_date=state.start_date,
-            end_date=state.end_date,
-            guardian=state.guardian,
-            launch_error=state.launch_error,
-        )
-        report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
-
         tr = session.config.pluginmanager.get_plugin("terminalreporter")
+        try:
+            history = getattr(state.game, "history", ()) if state.game is not None else ()
+            screen = getattr(state.game, "screen", None) if state.game is not None else None
+            captures = getattr(screen, "captures", ()) if screen is not None else ()
+
+            tests: list[TestRecord] = []
+            for record in state.records.values():
+                record.commands = [
+                    entry.command for entry in history if entry.step == record.nodeid
+                ]
+                record.captures = [
+                    Path(entry.path) for entry in captures if entry.step == record.nodeid
+                ]
+                tests.append(record)
+
+            run_info = RunInfo(
+                puppetking_version=__version__,
+                save=state.save,
+                start_date=state.start_date,
+                end_date=state.end_date,
+                guardian=state.guardian,
+                launch_error=state.launch_error,
+                guardian_unavailable=state.guardian_unavailable,
+            )
+            report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
+        except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
+            msg = f"Puppet King report failed: {type(exc).__name__}: {exc}"
+            if tr is not None:
+                tr.write_line(msg)
+            else:
+                sys.stderr.write(msg + "\n")
+            return
+
         if tr is not None:
             try:
                 display = (
@@ -207,7 +233,8 @@ def pytest_configure(config: pytest.Config) -> None:
                 f"--run-game needs a throwaway save: pass --ck3-save NAME or set {SAVE_ENV}"
             )
         config.stash[_STATE_KEY] = _SessionState(save=save)
-        config.pluginmanager.register(_RunCollector(config), name="puppetking-report")
+        if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
+            config.pluginmanager.register(_RunCollector(config), name="puppetking-report")
 
 
 def _uses_plugin_game(item: pytest.Item) -> bool:
@@ -283,14 +310,23 @@ def game(
         running = Game.launch(ck3_save, output=ck3_output, mods=ck3_mods)
     except BaseException as exc:
         state.launch_error = f"{type(exc).__name__}: {exc}"
+        state.guardian_unavailable = "the game did not start"
         raise
     state.game = running
     state.start_date = getattr(running, "date", None)
     try:
         yield running
     finally:
+        close_error: BaseException | None = None
         try:
             running.close()
+        except BaseException as exc:
+            close_error = exc
+            raise
         finally:
             state.end_date = getattr(running, "date", None)
             state.guardian = getattr(running, "report", None)
+            if state.guardian is None and close_error is not None:
+                state.guardian_unavailable = (
+                    f"the game did not close cleanly: {type(close_error).__name__}: {close_error}"
+                )

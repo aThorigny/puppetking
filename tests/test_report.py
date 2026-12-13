@@ -46,8 +46,8 @@ def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
     assert "- Results: 1 passed, 1 failed, 0 skipped, 0 error" in md
 
     sections = md.split("\n### ")
-    passed_section = next(s for s in sections if s.startswith("tests/test_mod.py::test_observe"))
-    failed_section = next(s for s in sections if s.startswith("tests/test_mod.py::test_event"))
+    passed_section = next(s for s in sections if s.startswith("`tests/test_mod.py::test_observe`"))
+    failed_section = next(s for s in sections if s.startswith("`tests/test_mod.py::test_event`"))
 
     assert "Status: passed (0.42 s)" in passed_section
     assert "`observe`" in passed_section
@@ -57,7 +57,7 @@ def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
 
     assert "Status: failed (1.50 s)" in failed_section
     assert "#### Commands" not in failed_section
-    assert "[failure_20261213_120000_000.png](captures/failure_20261213_120000_000.png)" in (
+    assert "[failure_20261213_120000_000.png](<captures/failure_20261213_120000_000.png>)" in (
         failed_section
     )
     assert "#### Error" in failed_section
@@ -94,7 +94,7 @@ def test_render_capture_outside_output_dir_uses_name_only(tmp_path: Path):
 
     md = render(run, [test], output_dir)
 
-    assert "[shot.png](shot.png)" in md
+    assert "[shot.png](<shot.png>)" in md
     assert str(tmp_path) not in md
 
 
@@ -200,3 +200,109 @@ def test_write_report_writes_utf8_and_creates_directory(tmp_path: Path):
     content = target.read_text(encoding="utf-8")
     assert content == render(run, tests, output_dir=target.parent)
     assert "café_1066" in content
+
+
+def test_sanitize_case_insensitive_boundaries_and_other_absolute_paths(tmp_path: Path):
+    output_dir = tmp_path / "Results"
+    home = Path.home()
+    upper_out = str(output_dir).upper()
+    sibling_home = f"{home}na\\Docs\\secret.ck3"
+    sibling_out = f"{output_dir}2\\other.png"
+
+    error_text = "\n".join(
+        [
+            f"case: {upper_out}\\captures\\a.png",
+            f"home_case: {str(home).lower()}/Documents/save.ck3",
+            f"sibling_home: {sibling_home}",
+            f"sibling_out: {sibling_out}",
+            r"win_abs: C:\Python312\Lib\site.py",
+            "posix_drive: D:/Games/CK3/game/common/test.txt",
+            r"unc: \\fileserver\builds\ck3\crash.dmp",
+            "url: https://example.com/a/b",
+        ]
+    )
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    test = TestRecord(
+        nodeid="tests/test_x.py::test_paths",
+        outcome="failed",
+        duration=0.1,
+        error=error_text,
+    )
+
+    md = render(run, [test], output_dir)
+
+    assert "case: captures\\a.png" in md
+    assert "home_case: ~/Documents/save.ck3" in md
+    assert "sibling_home: ~na" not in md
+    if home.drive:
+        assert "sibling_home: <abs>/secret.ck3" in md
+    assert "sibling_out: 2\\other.png" not in md
+    assert "win_abs: <abs>/site.py" in md
+    assert "posix_drive: <abs>/test.txt" in md
+    assert "unc: <abs>/crash.dmp" in md
+    assert "url: https://example.com/a/b" in md
+    assert str(output_dir) not in md
+    assert str(home) not in md
+
+
+def test_render_guardian_unavailable(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date=None,
+        end_date=None,
+        guardian=None,
+        guardian_unavailable=r"the game did not close cleanly: RuntimeError: C:\Temp\lock.tmp",
+    )
+
+    md = render(run, [], tmp_path)
+
+    assert "## Guardian\n\nthe game did not close cleanly: RuntimeError: <abs>/lock.tmp" in md
+    assert "Nothing to report." not in md
+
+
+def test_render_escapes_markdown_injection(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    capture = output_dir / "captures" / "shot (1) a.png"
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    test = TestRecord(
+        nodeid="tests/test_x.py::test_param[a`b]",
+        outcome="failed",
+        duration=0.1,
+        commands=["echo `hi`\nnext_line"],
+        captures=[capture],
+    )
+
+    md = render(run, [test], output_dir)
+
+    assert "### ``tests/test_x.py::test_param[a`b]``" in md
+    assert "- ``echo `hi` next_line``" in md
+    assert "- [shot (1) a.png](<captures/shot (1) a.png>)" in md
+
+
+def test_render_counts_xfailed_and_xpassed(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    tests = [
+        TestRecord(nodeid="t::a", outcome="passed", duration=0.1),
+        TestRecord(nodeid="t::b", outcome="xfailed", duration=0.2),
+        TestRecord(nodeid="t::c", outcome="xpassed", duration=0.3),
+    ]
+
+    md = render(run, tests, tmp_path)
+
+    assert "- Results: 1 passed, 0 failed, 0 skipped, 0 error, 1 xfailed, 1 xpassed" in md

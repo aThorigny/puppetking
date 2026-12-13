@@ -6,6 +6,7 @@ so it can be tested and used independently.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,6 +38,14 @@ class RunInfo:
     game_version: str | None = None
     guardian: Report | None = None
     launch_error: str | None = None
+    guardian_unavailable: str | None = None
+
+
+_BOUNDARY_CHARS = r"""\s'"`)\]},;:<>"""
+_DRIVE_ABS_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\{1,2}|/)[^\s'\"`()\[\]{}<>,;:*?|]*")
+_UNC_ABS_RE = re.compile(
+    r"(?<![A-Za-z0-9_\\])\\{2,4}[A-Za-z0-9._-]+(?:\\{1,2}[^\s'\"`()\[\]{}<>,;:*?|\\]+)+"
+)
 
 
 def _relative(path: Path, output_dir: Path) -> str:
@@ -51,31 +60,68 @@ def _relative(path: Path, output_dir: Path) -> str:
     return target.name
 
 
-def _path_variants(path: Path) -> list[str]:
-    """Return absolute string forms of ``path`` (native, POSIX, and backslash-escaped)."""
-    variants: list[str] = []
+def _prefix_patterns(path: Path) -> list[str]:
+    """Return regex patterns for absolute forms of ``path`` (accepting ``\\`` and ``/``)."""
+    patterns: list[str] = []
+    seen: set[str] = set()
     for candidate in (path.resolve(), path):
         if not candidate.is_absolute():
             continue
-        raw = str(candidate)
-        posix = candidate.as_posix()
-        escaped = raw.replace("\\", "\\\\")
-        for item in (raw, posix, escaped):
-            if item and item not in variants:
-                variants.append(item)
-    return variants
+        posix = candidate.as_posix().rstrip("/")
+        if not posix:
+            continue
+        key = posix.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        parts = posix.split("/")
+        patterns.append(r"(?:\\{1,2}|/)".join(re.escape(part) for part in parts))
+    return patterns
+
+
+def _replace_abs_path(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    parts = [part for part in re.split(r"[\\/]+", raw) if part]
+    if not parts or (len(parts) == 1 and parts[0].endswith(":")):
+        return "<abs>"
+    return f"<abs>/{parts[-1]}"
 
 
 def _sanitize(text: str, output_dir: Path) -> str:
-    """Strip ``output_dir`` and replace ``Path.home()`` with ``~`` in free-form text."""
+    """Strip ``output_dir``, replace ``Path.home()`` with ``~``, and shorten remaining abs paths."""
     cleaned = text
-    for prefix in _path_variants(output_dir):
-        for sep in ("\\\\", "\\", "/"):
-            cleaned = cleaned.replace(prefix + sep, "")
-        cleaned = cleaned.replace(prefix, "")
-    for home in _path_variants(Path.home()):
-        cleaned = cleaned.replace(home, "~")
+    for prefix in _prefix_patterns(output_dir):
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9_]){prefix}(?:(?:\\{{1,2}}|/)+|(?=$|[{_BOUNDARY_CHARS}]))",
+            re.IGNORECASE,
+        )
+        cleaned = pattern.sub("", cleaned)
+    for home in _prefix_patterns(Path.home()):
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9_]){home}(?=$|[{_BOUNDARY_CHARS}\\/])",
+            re.IGNORECASE,
+        )
+        cleaned = pattern.sub("~", cleaned)
+    cleaned = _DRIVE_ABS_RE.sub(_replace_abs_path, cleaned)
+    cleaned = _UNC_ABS_RE.sub(_replace_abs_path, cleaned)
     return cleaned
+
+
+def _inline_code(text: str) -> str:
+    """Wrap ``text`` in a Markdown inline code span safe against backticks and newlines."""
+    single_line = re.sub(r"\r\n|\r|\n", " ", text)
+    runs = re.findall(r"`+", single_line)
+    fence = "`" * (max((len(run) for run in runs), default=0) + 1)
+    if single_line.startswith("`") or single_line.endswith("`"):
+        return f"{fence} {single_line} {fence}"
+    return f"{fence}{single_line}{fence}"
+
+
+def _markdown_link(label: str, target: str) -> str:
+    """Build a Markdown link with angle-bracketed target so spaces and parens stay valid."""
+    safe_label = label.replace("[", r"\[").replace("]", r"\]")
+    safe_target = target.replace("<", "%3C").replace(">", "%3E")
+    return f"[{safe_label}](<{safe_target}>)"
 
 
 def _code_fence(text: str) -> str:
@@ -98,10 +144,28 @@ def _format_dates(start_date: str | None, end_date: str | None) -> str:
 
 def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
     """Render a Markdown report for a Puppet King test run."""
-    counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0}
+    counts = {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "error": 0,
+        "xfailed": 0,
+        "xpassed": 0,
+    }
     for test in tests:
         if test.outcome in counts:
             counts[test.outcome] += 1
+
+    result_parts = [
+        f"{counts['passed']} passed",
+        f"{counts['failed']} failed",
+        f"{counts['skipped']} skipped",
+        f"{counts['error']} error",
+    ]
+    if counts["xfailed"]:
+        result_parts.append(f"{counts['xfailed']} xfailed")
+    if counts["xpassed"]:
+        result_parts.append(f"{counts['xpassed']} xpassed")
 
     lines: list[str] = [
         "# Puppet King report",
@@ -114,10 +178,7 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         [
             f"- Save: {run.save or 'none'}",
             f"- In-game dates: {_format_dates(run.start_date, run.end_date)}",
-            (
-                f"- Results: {counts['passed']} passed, {counts['failed']} failed, "
-                f"{counts['skipped']} skipped, {counts['error']} error"
-            ),
+            f"- Results: {', '.join(result_parts)}",
         ]
     )
 
@@ -127,16 +188,19 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
 
     lines.extend(["", "## Guardian", ""])
     guardian = run.guardian
-    if guardian is None or (
+    if guardian is None and run.guardian_unavailable:
+        reason = " ".join(_sanitize(run.guardian_unavailable, output_dir).splitlines()).strip()
+        lines.append(reason)
+    elif guardian is None or (
         not guardian.restored and not guardian.moved and not guardian.anomalies
     ):
         lines.append("Nothing to report.")
     else:
         if guardian.restored:
-            restored = ", ".join(f"`{name}`" for name in guardian.restored)
+            restored = ", ".join(_inline_code(name) for name in guardian.restored)
             lines.append(f"- Restored: {restored}")
         if guardian.moved:
-            moved = ", ".join(f"`{_relative(path, output_dir)}`" for path in guardian.moved)
+            moved = ", ".join(_inline_code(_relative(path, output_dir)) for path in guardian.moved)
             lines.append(f"- Moved saves: {moved}")
         if guardian.anomalies:
             lines.append("- Anomalies:")
@@ -151,7 +215,7 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             lines.extend(
                 [
                     "",
-                    f"### {test.nodeid}",
+                    f"### {_inline_code(test.nodeid)}",
                     "",
                     f"Status: {test.outcome} ({test.duration:.2f} s)",
                 ]
@@ -159,13 +223,13 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             if test.commands:
                 lines.extend(["", "#### Commands", ""])
                 for cmd in test.commands:
-                    lines.append(f"- `{cmd}`")
+                    lines.append(f"- {_inline_code(cmd)}")
             if test.captures:
                 lines.extend(["", "#### Captures", ""])
                 for capture in test.captures:
                     target = Path(capture)
                     rel = _relative(target, output_dir)
-                    lines.append(f"- [{target.name}]({rel})")
+                    lines.append(f"- {_markdown_link(target.name, rel)}")
             if test.error:
                 sanitized_error = _sanitize(test.error, output_dir).strip()
                 if sanitized_error:
