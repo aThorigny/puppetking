@@ -36,7 +36,7 @@ See [Save Safety and Crash Recovery](safety.md) for full details.
 
 Yes: pass mod descriptor paths to `Game.launch(..., mods=("mod/my_mod.mod",))`. Before launch, Puppet King writes `enabled_mods` into `dlc_load.json` while keeping your existing `disabled_dlcs`, and `Guardian` restores your original `dlc_load.json` on exit.
 
-Note that mod loading via `dlc_load.json` is currently marked `[?]` in [Measured Game Facts](measured-facts.md): it is covered by offline unit tests, and live in-game feedback with real mods is welcome in [GitHub Discussions](https://github.com/aThorigny/puppetking/discussions) or [Issues](https://github.com/aThorigny/puppetking/issues).
+Mod loading via `dlc_load.json` was measured in game on CK3 1.21.1.1, see [Measured Game Facts](measured-facts.md#mods-and-error-log-t). Feedback with real mods is welcome in [GitHub Discussions](https://github.com/aThorigny/puppetking/discussions) or [Issues](https://github.com/aThorigny/puppetking/issues).
 
 ## What happens when Crusader Kings III updates?
 
