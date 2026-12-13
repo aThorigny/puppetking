@@ -38,6 +38,14 @@ python -m pytest -m game --run-game --ck3-save MyThrowaway_1066_09_15
 
 Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.game` for a whole file), or use the shared `game` fixture. Keep each one short and independent. The marker, the options and the fixtures come from the package's pytest plugin (`src/puppetking/pytest_plugin.py`, see [docs/api.md](docs/api.md#pytest-plugin)), so install the package with `pip install -e .` before running the tests.
 
+### Release build tools
+
+The release workflow installs its build tools from `requirements/release.txt`, pinned with hashes for Linux and Python 3.12 (the platform of the release build job). Dependabot updates this file monthly; after editing `requirements/release.in`, regenerate it with:
+
+```shell
+uv pip compile requirements/release.in --generate-hashes --python-platform linux --python-version 3.12 -o requirements/release.txt
+```
+
 ## Workflow
 
 Several contributions are often in progress at the same time. These rules keep them from colliding.
