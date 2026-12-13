@@ -472,6 +472,8 @@ The `game` fixture is session-scoped: the game is launched once and **all tests 
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output` and `ck3_mods` give the option values.
 
+When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error.
+
 ### Loading and turning off the plugin
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:

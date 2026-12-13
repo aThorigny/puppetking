@@ -5,33 +5,63 @@ from __future__ import annotations
 import subprocess
 import sys
 import types
+from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
 
 import pytest
 
 import puppetking.pytest_plugin as plugin
+from puppetking.guardian import Report
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 class FakeGame:
-    """Stands for puppetking.game.Game: records launches and closes."""
+    """Stands for puppetking.game.Game: records launches, steps, commands and closes."""
 
     calls: ClassVar[list[tuple]] = []
+    launch_error: ClassVar[Exception | None] = None
+
+    def __init__(self, output: Path):
+        self.output = Path(output)
+        self.date: str | None = "1066.9.15"
+        self.report: Report | None = None
+        self.history: list[types.SimpleNamespace] = []
+        self.current_step: str | None = None
+        self.screen = types.SimpleNamespace(captures=[])
 
     @classmethod
     def launch(cls, save, *, output, mods=()):
         cls.calls.append(("launch", save, Path(output), tuple(mods)))
-        return cls()
+        if cls.launch_error is not None:
+            raise cls.launch_error
+        return cls(Path(output))
+
+    @contextmanager
+    def step(self, name: str):
+        previous = self.current_step
+        self.current_step = name
+        try:
+            yield
+        finally:
+            self.current_step = previous
+
+    def run(self, command: str) -> None:
+        self.history.append(
+            types.SimpleNamespace(time=0.0, command=command, step=self.current_step)
+        )
 
     def close(self):
         FakeGame.calls.append(("close",))
+        self.report = Report()
+        return self.report
 
 
 @pytest.fixture
 def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.calls = []
+    FakeGame.launch_error = None
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
@@ -247,3 +277,67 @@ def test_package_names_are_still_importable():
     assert set(puppetking.__all__) <= set(dir(puppetking))
     with pytest.raises(AttributeError):
         puppetking.not_a_name  # noqa: B018
+
+
+def test_run_game_writes_markdown_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_passes(game):
+    game.run("observe")
+
+def test_fails(game):
+    game.run("tick_day 1")
+    cap = game.output / "captures" / "failure_1.png"
+    game.screen.captures.append(
+        types.SimpleNamespace(time=0.0, path=cap, step=game.current_step)
+    )
+    assert False, f"boom in {game.output}"
+"""
+    )
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*Puppet King report: puppetking-results/report.md*"])
+
+    report_path = pytester.path / "puppetking-results" / "report.md"
+    assert report_path.is_file()
+    content = report_path.read_text(encoding="utf-8")
+
+    assert "- Save: test_save" in content
+    assert "- Results: 1 passed, 1 failed, 0 skipped, 0 error" in content
+    assert str(pytester.path) not in content
+    assert pytester.path.as_posix() not in content
+
+    sections = content.split("\n### ")
+    passed_section = next(s for s in sections if "test_passes" in s.splitlines()[0])
+    failed_section = next(s for s in sections if "test_fails" in s.splitlines()[0])
+
+    assert "Status: passed" in passed_section
+    assert "`observe`" in passed_section
+    assert "`tick_day 1`" not in passed_section
+
+    assert "Status: failed" in failed_section
+    assert "`tick_day 1`" in failed_section
+    assert "`observe`" not in failed_section
+    assert "[failure_1.png](captures/failure_1.png)" in failed_section
+    assert "AssertionError" in failed_section
+
+
+def test_no_report_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS + "\ndef test_offline():\n    pass\n")
+    run().assert_outcomes(passed=1, skipped=2)
+    assert not (pytester.path / "puppetking-results" / "report.md").exists()
+
+
+def test_launch_failure_still_writes_report(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("save file not found")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "missing_save")
+    result.assert_outcomes(errors=2)
+
+    report_path = pytester.path / "puppetking-results" / "report.md"
+    assert report_path.is_file()
+    content = report_path.read_text(encoding="utf-8")
+    assert "Launch error: RuntimeError: save file not found" in content
+    assert str(pytester.path) not in content
