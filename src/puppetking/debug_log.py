@@ -58,26 +58,37 @@ class DebugLog:
         """Read any newly completed lines without blocking."""
         try:
             size = self.path.stat().st_size
-        except FileNotFoundError:
+        except OSError:
             return []
+        reset_needed = False
         if size < self._pos:  # file recreated on game relaunch
-            self.reset()
-            self._head = None
-        elif self._head:
-            try:
-                with open(self.path, "rb") as f:
-                    head = f.read(len(self._head))
-            except OSError:
-                return []
-            if head != self._head:  # recreated and already past the old offset
+            if size == 0:
                 self.reset()
                 self._head = None
-        if size == self._pos:
+                return []
+            reset_needed = True
+            start_pos = 0
+        else:
+            start_pos = self._pos
+            if size == start_pos and not self._head:
+                return []
+        try:
+            with open(self.path, "rb") as f:
+                if not reset_needed and self._head:
+                    head = f.read(len(self._head))
+                    if head != self._head:  # recreated and already past the old offset
+                        reset_needed = True
+                        start_pos = 0
+                if size == start_pos:
+                    return []
+                f.seek(start_pos)
+                chunk = f.read(size - start_pos)
+        except OSError:
             return []
-        with open(self.path, "rb") as f:
-            f.seek(self._pos)
-            chunk = f.read(size - self._pos)
-        self._pos = size
+        if reset_needed:
+            self.reset()
+            self._head = None
+        self._pos = start_pos + len(chunk)
         text = self._remainder + chunk.decode("utf-8", errors="replace")
         parts = text.split("\n")
         self._remainder = parts.pop()
