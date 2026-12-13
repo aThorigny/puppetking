@@ -124,12 +124,12 @@ Advance to the target CK3 `date` string (`YYYY.M.D`). Raises `PilotError` if `se
 #### `Game.save`
 
 ```python
-def save(self, name: str, timeout: float = 300) -> Path
+def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path
 ```
 
 Write save `name`, wait for completion, verify its date, and move it to `output`.
 
-`name` must match `[A-Za-z0-9_\-]+` (`ValueError` otherwise). Raises `PilotError` if `<name>.ck3` already exists in `save games`, times out, has a `meta_date` mismatch against `self.date`, or cannot be moved.
+`name` must match `[A-Za-z0-9_\-]+` (`ValueError` otherwise). Raises `PilotError` if `<name>.ck3` already exists in `save games`, times out, has a `meta_date` mismatch against `self.date` (unless `check_date=False`, in which case `self.date` is updated to the save's date without raising), or cannot be moved.
 
 #### `Game.shortcut`
 
@@ -473,7 +473,7 @@ The `game` fixture is session-scoped: the game is launched once and **all tests 
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output` and `ck3_mods` give the option values.
 
-When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When a test that uses `game` fails, the plugin saves the game to the output folder (`failure_<test>_<n>.ck3`) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off); if the game process has exited, the report notes that no save could be written.
+When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When a test that uses `game` fails, the plugin saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
 
 ### Loading and turning off the plugin
 

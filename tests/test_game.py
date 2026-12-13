@@ -903,3 +903,49 @@ def test_history_entry_survives_copy_and_pickle():
         assert isinstance(clone, HistoryEntry)
         assert tuple(clone) == (1.5, "tick_day 1")
         assert clone.step == "s1"
+
+
+# --- Save & check_date -------------------------------------------------------
+
+
+def test_save_check_date_mismatch_raises_by_default(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "out"
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, output, "1066.9.15"
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    def _fake_run(cmd: str) -> None:
+        assert cmd == "save mismatch"
+        _write(guardian.saves_dir / "mismatch.ck3", "meta_date=1067.1.1\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+
+    with pytest.raises(PilotError, match=r"save date 1067\.1\.1 != expected date 1066\.9\.15"):
+        game.save("mismatch")
+    assert game.date == "1066.9.15"
+    assert not (output / "mismatch.ck3").exists()
+
+
+def test_save_check_date_false_accepts_mismatch_and_updates_date(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "out"
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, output, "1066.9.15"
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    def _fake_run(cmd: str) -> None:
+        assert cmd == "save failure_001"
+        _write(guardian.saves_dir / "failure_001.ck3", "meta_date=1067.1.1\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+
+    dest = game.save("failure_001", check_date=False)
+    assert dest == output / "failure_001.ck3"
+    assert dest.is_file()
+    assert not (guardian.saves_dir / "failure_001.ck3").exists()
+    assert game.date == "1067.1.1"

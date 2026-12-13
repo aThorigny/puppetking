@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
 SAVE_ENV = "PUPPETKING_TEST_SAVE"
 SKIP_REASON = "launches the real game: pass --run-game to run"
+FAILURE_SAVE_TIMEOUT = 120
 _ERROR_MAX_LINES = 20
 _FAILURE_SAVE_MAX_NODEID = 60
 
@@ -64,6 +65,7 @@ class _SessionState:
     launch_error: str | None = None
     guardian_unavailable: str | None = None
     failure_count: int = 0
+    failure_save_failed: bool = False
     records: dict[str, TestRecord] = field(default_factory=dict)
 
 
@@ -117,7 +119,7 @@ class _RunCollector:
         with self._step_for(item):
             yield
 
-    @pytest.hookimpl(hookwrapper=True)
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(
         self, item: pytest.Item, call: pytest.CallInfo[object]
     ) -> Iterator[None]:
@@ -130,7 +132,6 @@ class _RunCollector:
         if (
             report.when != "call"
             or not report.failed
-            or hasattr(report, "wasxfail")
             or self.config.getoption("--ck3-no-failure-save")
             or not _uses_plugin_game(item)
         ):
@@ -151,12 +152,26 @@ class _RunCollector:
             )
             return
 
-        state.failure_count += 1
-        name = _failure_save_name(item.nodeid, state.failure_count)
+        if state.failure_save_failed:
+            record.failure_save_note = "skipped: an earlier failure save failed"
+            return
+
+        output_dir = Path(state.game.output)
+        saves_dir = Path(state.game.guardian.saves_dir)
+        index = state.failure_count + 1
+        while True:
+            name = _failure_save_name(item.nodeid, index)
+            filename = f"{name}.ck3"
+            if not (output_dir / filename).exists() and not (saves_dir / filename).exists():
+                break
+            index += 1
+        state.failure_count = index
+
         try:
             with state.game.step(item.nodeid):
-                saved_path = state.game.save(name)
+                saved_path = state.game.save(name, timeout=FAILURE_SAVE_TIMEOUT, check_date=False)
         except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
+            state.failure_save_failed = True
             note = f"saving failed: {type(exc).__name__}: {exc}"
             record.failure_save_note = note
             report.sections.append(("Puppet King failure save", note))
