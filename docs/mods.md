@@ -32,7 +32,7 @@ When the run ends, Puppet King restores `dlc_load.json` as it was before launch.
 
 ## Reading the Game's Errors
 
-`game.errors()` returns the lines of `logs/error.log` written since the game was launched. CK3 recreates `error.log` on every launch and writes to it while the game runs (`[T]` CK3 1.21.1.1; an error from a broken mod appeared there ~20 s after startup).
+`game.errors()` returns the lines of `logs/error.log` written since the game was launched. CK3 recreates `error.log` on every launch and writes to it while the game runs (`[T]` CK3 1.21.1.1).
 
 Because the base game writes errors of its own, snapshot the count before an action and check the new lines added afterward:
 
@@ -43,7 +43,7 @@ new_errors = game.errors()[before:]
 assert not new_errors
 ```
 
-When running with pytest, `report.md` lists the new `error.log` lines added during each test under `#### Game errors`, and lists lines written while loading separately under `## Game errors during loading`. Pass `--ck3-fail-on-errors` to fail any test that adds lines to `error.log`:
+When running with pytest, `report.md` lists the new `error.log` lines added during each test under `#### Game errors`, and lists lines written while loading separately under `## Game errors during loading`. Lines written while the game closes are listed under `## Game errors during shutdown` and never fail a test. Pass `--ck3-fail-on-errors` to fail any test that adds lines to `error.log` (see [Testing a Mod with pytest](pytest.md) for how lines are attributed to tests):
 
 ```bash
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-errors
@@ -53,7 +53,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_m
 
 - **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors.
 - **One game for the whole run.** All tests in a pytest run share the same running game, so changes made by one test stay in place for the next.
-- **Local `mod` folder only.** Puppet King only enables local descriptors in the CK3 user directory's `mod` folder; it does not manage the Paradox Launcher or Steam Workshop.
+- **Installed mods only.** Puppet King enables descriptors already present in the `mod` folder of the CK3 user directory (local mods, and Workshop mods once installed). It does not download or subscribe to mods (Paradox Launcher, Steam Workshop).
 - **Windows only.** Puppet King runs on Windows only.
 - **Never use an Ironman save.** Console commands are disabled in Ironman; always test with a plaintext throwaway save.
 
