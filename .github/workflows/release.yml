@@ -4,6 +4,7 @@ name: Release
 # - Pull request: build and check only, nothing is published.
 # - Published GitHub release: upload to PyPI (environment "pypi").
 # - Manual run: upload to TestPyPI (environment "testpypi").
+# - On a published release, the build fails if the tag does not match the package version.
 # Uploads use trusted publishing (OIDC): no token is stored in the repository.
 
 on:
@@ -35,6 +36,50 @@ jobs:
 
       - name: Build sdist and wheel
         run: python -m build
+
+      - name: Check release tag matches package version
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        shell: python
+        run: |
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"].removeprefix("v")
+
+          pyproject_data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          pyproject_version = pyproject_data["project"]["version"]
+
+          init_text = Path("src/puppetking/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_text, re.MULTILINE)
+          if not match:
+              print("Could not find __version__ in src/puppetking/__init__.py", file=sys.stderr)
+              sys.exit(1)
+          init_version = match.group(1)
+
+          wheels = list(Path("dist").glob("puppetking-*.whl"))
+          if len(wheels) != 1:
+              print(f"Expected 1 wheel in dist/, found {len(wheels)}: {wheels}", file=sys.stderr)
+              sys.exit(1)
+          wheel_version = wheels[0].name.split("-")[1]
+
+          versions = {
+              "release tag": tag,
+              "pyproject.toml": pyproject_version,
+              "src/puppetking/__init__.py": init_version,
+              "wheel": wheel_version,
+          }
+          if len(set(versions.values())) != 1:
+              print("Version mismatch detected:", file=sys.stderr)
+              for source, value in versions.items():
+                  print(f"  {source}: {value!r}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"All versions match: {tag}")
 
       - name: Check distribution metadata
         run: python -m twine check --strict dist/*
