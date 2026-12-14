@@ -523,36 +523,7 @@ class Game:
             raise PilotError(f"shortcut {name!r}: {exc}") from exc
 
     # --- commands ------------------------------------------------------------
-    def run(self, command: str, timeout: float = 15, duplicate_timeout: float = 60) -> None:
-        """Type a command into the console and wait for confirmation.
-
-        Confirmation comes from ``console_history.txt`` (flushed immediately),
-        unless ``command`` matches the last line already in the history: in that
-        case CK3 does not rewrite ``console_history.txt``, so confirmation falls
-        back to ``debug.log`` (flushed in batches, hence ``duplicate_timeout``).
-        """
-        if "\n" in command or not command.strip():
-            raise ValueError("expected a single non-empty line command")
-        self._ensure_alive()
-        target = command.strip()
-        hist_path = self.guardian.user_dir / "console_history.txt"
-        before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
-        is_duplicate = False
-        if hist_path.exists():
-            lines_before = [
-                line.strip()
-                for line in hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                if line.strip()
-            ]
-            is_duplicate = bool(lines_before) and lines_before[-1] == target
-        dup_rx = None
-        expected_count = 0
-        if is_duplicate:
-            dup_rx = re.compile(r"Running console command: " + re.escape(target) + r"\s*$")
-            self.debug_log.read()
-            seen = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
-            sent = sum(1 for _, cmd in self.history if cmd.strip() == target)
-            expected_count = max(seen, sent) + 1
+    def _type_command(self, command: str) -> None:
         km = self._keys
         assert km is not None
         km.key(self._console_scancode)  # open console...
@@ -563,25 +534,36 @@ class Game:
         km.key(keys.SC_ENTER)
         time.sleep(0.3)
         km.key(self._console_scancode)  # close console
+
+    def run(self, command: str, timeout: float = 15) -> None:
+        """Type a command into the console and wait for confirmation.
+
+        Confirmation always comes from ``console_history.txt`` (flushed
+        immediately). If ``command`` matches the last non-empty line already in
+        the history, CK3 does not rewrite ``console_history.txt``: Puppet King
+        first sends a neutral separator (``effect debug_log_date = yes``, or
+        ``effect debug_log_date=yes`` when repeating that probe) so the command
+        is confirmed through ``console_history.txt`` like any other. The
+        separator is also recorded in ``self.history``.
+        """
+        if "\n" in command or not command.strip():
+            raise ValueError("expected a single non-empty line command")
+        self._ensure_alive()
+        target = command.strip()
+        hist_path = self.guardian.user_dir / "console_history.txt"
+        is_duplicate = False
+        if hist_path.exists():
+            lines_before = [
+                line.strip()
+                for line in hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if line.strip()
+            ]
+            is_duplicate = bool(lines_before) and lines_before[-1] == target
         if is_duplicate:
-            assert dup_rx is not None
-            deadline = time.monotonic() + duplicate_timeout
-            while True:
-                self._ensure_alive()
-                self.debug_log.read()
-                count_after = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
-                if count_after >= expected_count:
-                    self.history.append(
-                        HistoryEntry(time.time(), command, self.current_step, self.current_step_path)
-                    )
-                    return
-                if time.monotonic() >= deadline:
-                    raise PilotError(
-                        f"no confirmation in debug.log after {duplicate_timeout:.0f} s for "
-                        f"repeated command {command!r}: it may have executed already, "
-                        "do not retry blindly"
-                    )
-                time.sleep(0.2)
+            sep = _DATE_PROBES[0] if target != _DATE_PROBES[0] else _DATE_PROBES[1]
+            self.run(sep, timeout=timeout)
+        before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
+        self._type_command(command)
         deadline = time.time() + timeout
         while time.time() < deadline:
             self._ensure_alive()
@@ -606,22 +588,37 @@ class Game:
 
         A leading ``console_success: `` is removed; any other reply line (a
         warning or an error) is returned as it is. Raises ``LogTimeout`` if a
-        line does not appear within ``timeout`` seconds.
+        line does not appear within ``timeout`` seconds. Some console commands
+        (such as ``effect ...``) never write a ``Running console command:``
+        line to ``debug.log``, so their reply cannot be read with this method.
         """
         target = command.strip()
         runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
-        idx = self.debug_log.wait_for_nth(
-            r"Running console command: " + re.escape(target) + r"\s*$",
-            runs,
-            timeout,
-            check_alive=self._ensure_alive,
-        )
-        reply = self.debug_log.wait_for(
-            r"\]: (.*)$",
-            timeout,
-            start=idx + 1,
-            check_alive=self._ensure_alive,
-        )
+        try:
+            idx = self.debug_log.wait_for_nth(
+                r"Running console command: " + re.escape(target) + r"\s*$",
+                runs,
+                timeout,
+                check_alive=self._ensure_alive,
+            )
+        except LogTimeout as exc:
+            raise LogTimeout(
+                f"no 'Running console command: {target}' line in debug.log after {timeout:.0f} s: "
+                "some console commands (such as 'effect ...') write no such line, so their reply "
+                f"cannot be read from debug.log; see docs/api.md (Game.response) ({exc})"
+            ) from exc
+        try:
+            reply = self.debug_log.wait_for(
+                r"\]: (.*)$",
+                timeout,
+                start=idx + 1,
+                check_alive=self._ensure_alive,
+            )
+        except LogTimeout as exc:
+            raise LogTimeout(
+                f"no reply line after 'Running console command: {target}' in debug.log "
+                f"after {timeout:.0f} s"
+            ) from exc
         return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
 
     def errors(self) -> list[str]:

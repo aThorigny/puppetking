@@ -431,154 +431,124 @@ def test_run_new_command_unchanged(tmp_path, monkeypatch):
     assert [cmd for _, cmd in game.history] == ["tick_day 10"]
 
 
-def test_run_duplicate_proven_by_debug_log(tmp_path, monkeypatch):
+def test_run_duplicate_sends_separator_first(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
-    _write(hist, "tick_day 10\n")
-    mtime_before = hist.stat().st_mtime_ns
+    _write(hist, "AI.Enabled\n")
+    mtime = [hist.stat().st_mtime_ns]
     debug_log_path = tmp_path / "debug.log"
-    _write(debug_log_path, "[console.cpp:1] Running console command: tick_day 10\n")
+    _write(debug_log_path, "")
     debug_log = DebugLog(debug_log_path)
 
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
 
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
+    typed: list[str] = []
 
     def _simulate_game(cmd: str) -> None:
-        with debug_log_path.open("a", encoding="utf-8") as f:
-            f.write(f"[console.cpp:1] Running console command: {cmd}\n")
+        typed.append(cmd)
+        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if lines and lines[-1] == cmd.strip():
+            return
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(f"{cmd}\n")
+        mtime[0] += 1_000_000_000
+        os.utime(hist, ns=(mtime[0], mtime[0]))
 
     game._keys = _FakeConsoleInput(_simulate_game)
 
-    game.run("tick_day 10")
-    assert hist.stat().st_mtime_ns == mtime_before
-    assert [cmd for _, cmd in game.history] == ["tick_day 10"]
+    game.run("AI.Enabled")
+    assert typed == [game_mod._DATE_PROBES[0], "AI.Enabled"]
+    assert [cmd for _, cmd in game.history] == [game_mod._DATE_PROBES[0], "AI.Enabled"]
+    assert debug_log_path.read_text(encoding="utf-8") == ""
 
 
-def test_run_duplicate_without_proof(tmp_path, monkeypatch):
+def test_run_duplicate_of_probe_uses_other_probe(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
-    _write(hist, "tick_day 10\n")
-    debug_log_path = tmp_path / "debug.log"
-    _write(debug_log_path, "[console.cpp:1] Running console command: tick_day 10\n")
-    debug_log = DebugLog(debug_log_path)
+    _write(hist, f"{game_mod._DATE_PROBES[0]}\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log = DebugLog(tmp_path / "debug.log")
+
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
+    typed: list[str] = []
+
+    def _simulate_game(cmd: str) -> None:
+        typed.append(cmd)
+        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if lines and lines[-1] == cmd.strip():
+            return
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(f"{cmd}\n")
+        mtime[0] += 1_000_000_000
+        os.utime(hist, ns=(mtime[0], mtime[0]))
+
+    game._keys = _FakeConsoleInput(_simulate_game)
+
+    game.run(game_mod._DATE_PROBES[0])
+    assert typed == [game_mod._DATE_PROBES[1], game_mod._DATE_PROBES[0]]
+    assert [cmd for _, cmd in game.history] == [game_mod._DATE_PROBES[1], game_mod._DATE_PROBES[0]]
+
+
+def test_run_duplicate_not_confirmed_raises(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, "AI.Enabled\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log = DebugLog(tmp_path / "debug.log")
 
     orig_sleep = time.sleep
     monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.02)))
 
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
-    fake_input = _FakeConsoleInput(lambda cmd: None)
-    game._keys = fake_input
+    typed: list[str] = []
 
-    with pytest.raises(PilotError) as exc_info:
-        game.run("tick_day 10", duplicate_timeout=0.5)
-    assert "may have executed" in str(exc_info.value)
-    assert fake_input.enter_count == 1
+    def _simulate_game(cmd: str) -> None:
+        typed.append(cmd)
+        if len(typed) == 1:
+            with hist.open("a", encoding="utf-8") as f:
+                f.write(f"{cmd}\n")
+            mtime[0] += 1_000_000_000
+            os.utime(hist, ns=(mtime[0], mtime[0]))
+
+    game._keys = _FakeConsoleInput(_simulate_game)
+
+    with pytest.raises(PilotError, match="command not received"):
+        game.run("AI.Enabled", timeout=0.1)
+    assert typed == [game_mod._DATE_PROBES[0], "AI.Enabled"]
+    assert typed.count("AI.Enabled") == 1
 
 
-def test_run_duplicate_late_flush_from_previous(tmp_path, monkeypatch):
+def test_run_not_duplicate_sends_no_separator(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
     _write(hist, "observe\n")
-    os.utime(hist, (time.time() - 10, time.time() - 10))
-    debug_log_path = tmp_path / "debug.log"
-    _write(debug_log_path, "")
-    debug_log = DebugLog(debug_log_path)
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log = DebugLog(tmp_path / "debug.log")
 
-    orig_sleep = time.sleep
-    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.02)))
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
 
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
-
-    calls = 0
-
-    def _simulate_game(cmd: str) -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            with hist.open("a", encoding="utf-8") as f:
-                f.write(f"{cmd}\n")
-
-    fake_input = _FakeConsoleInput(_simulate_game)
-    game._keys = fake_input
-
-    game.run("tick_day 10")
-    enters_before_second = fake_input.enter_count
-
-    reads = 0
-    flushed = False
-    orig_read = debug_log.read
-
-    def _read_with_late_flush():
-        nonlocal reads, flushed
-        reads += 1
-        # 1st read: pre-send count (empty); 2nd: first poll; 3rd: late flush of 1st command.
-        if reads == 3 and not flushed:
-            with debug_log_path.open("a", encoding="utf-8") as f:
-                f.write("[console.cpp:1] Running console command: tick_day 10\n")
-            flushed = True
-        return orig_read()
-
-    monkeypatch.setattr(debug_log, "read", _read_with_late_flush)
-
-    with pytest.raises(PilotError) as exc_info:
-        game.run("tick_day 10", duplicate_timeout=0.5)
-    assert flushed is True
-    assert "may have executed" in str(exc_info.value)
-    assert fake_input.enter_count - enters_before_second == 1
-
-
-def test_run_duplicate_two_lines_in_one_flush(tmp_path, monkeypatch):
-    user_dir = tmp_path / "ck3"
-    hist = user_dir / "console_history.txt"
-    _write(hist, "observe\n")
-    os.utime(hist, (time.time() - 10, time.time() - 10))
-    debug_log_path = tmp_path / "debug.log"
-    _write(debug_log_path, "")
-    debug_log = DebugLog(debug_log_path)
-
-    orig_sleep = time.sleep
-    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.02)))
-
-    guardian = Guardian(user_dir, tmp_path / "backups")
-    game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
-
-    calls = 0
+    typed: list[str] = []
 
     def _simulate_game(cmd: str) -> None:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            with hist.open("a", encoding="utf-8") as f:
-                f.write(f"{cmd}\n")
+        typed.append(cmd)
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(f"{cmd}\n")
+        mtime[0] += 1_000_000_000
+        os.utime(hist, ns=(mtime[0], mtime[0]))
 
-    fake_input = _FakeConsoleInput(_simulate_game)
-    game._keys = fake_input
+    game._keys = _FakeConsoleInput(_simulate_game)
 
-    game.run("tick_day 10")
-
-    reads = 0
-    flushed = False
-    orig_read = debug_log.read
-
-    def _read_with_two_lines():
-        nonlocal reads, flushed
-        reads += 1
-        if reads == 3 and not flushed:
-            with debug_log_path.open("a", encoding="utf-8") as f:
-                f.write("[console.cpp:1] Running console command: tick_day 10\n")
-                f.write("[console.cpp:1] Running console command: tick_day 10\n")
-            flushed = True
-        return orig_read()
-
-    monkeypatch.setattr(debug_log, "read", _read_with_two_lines)
-
-    game.run("tick_day 10", duplicate_timeout=0.5)
-    assert flushed is True
-    assert [cmd for _, cmd in game.history] == ["tick_day 10", "tick_day 10"]
+    game.run("AI.Enabled")
+    assert typed == ["AI.Enabled"]
+    assert [cmd for _, cmd in game.history] == ["AI.Enabled"]
 
 
 # --- Console replies ---------------------------------------------------------
@@ -679,6 +649,23 @@ def test_response_without_run_reads_latest_line_present(tmp_path, monkeypatch):
     )
     game, _ = _game_with_log(tmp_path, monkeypatch, log, runs=0)
     assert game.response("tick_day 1") == "second"
+
+
+def test_response_reports_command_without_log_line(tmp_path, monkeypatch):
+    game, _ = _game_with_log(tmp_path, monkeypatch, "", runs=0)
+    game.history = [(time.time(), "effect debug_log_date = yes")]
+    with pytest.raises(LogTimeout) as exc_info:
+        game.response("effect debug_log_date = yes", timeout=0.1)
+    msg = str(exc_info.value)
+    assert "effect debug_log_date = yes" in msg
+    assert "write no such line" in msg
+
+
+def test_response_reports_missing_reply_line(tmp_path, monkeypatch):
+    game, _ = _game_with_log(tmp_path, monkeypatch, _CMD_LINE, runs=1)
+    with pytest.raises(LogTimeout) as exc_info:
+        game.response("tick_day 1", timeout=0.1)
+    assert "no reply line" in str(exc_info.value)
 
 
 # --- Discovery (Section 4.1 & 4.2) -------------------------------------------
