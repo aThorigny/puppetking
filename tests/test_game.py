@@ -1224,3 +1224,336 @@ def test_launch_skips_preexisting_error_log(tmp_path, monkeypatch):
         with error_log_path.open("a", encoding="utf-8") as f:
             f.write("new line\n")
         assert game.errors() == ["new line"]
+
+
+# --- Advance & date probing --------------------------------------------------
+
+
+def _game_for_advance(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    date: str | None = "1066.9.15",
+    probe_dates: list[str] | None = None,
+    probe_delay: float = 0.0,
+) -> tuple[Game, list[str]]:
+    orig_sleep = time.sleep
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", date)
+    commands: list[str] = []
+    remaining = list(probe_dates or [])
+
+    def _fake_run(cmd: str) -> None:
+        commands.append(cmd)
+        if cmd in game_mod._DATE_PROBES and remaining:
+            if probe_delay:
+                orig_sleep(probe_delay)
+            next_date = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:00][D][effectimpl.cpp:973]: DATE: yes - {next_date}\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+    return game, commands
+
+
+def test_advance_long_probes_until_target_and_alternates(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21", "1067.2.27", "1067.7.12"],
+    )
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_advance_intermediate_then_target_uses_two_probes(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21", "1067.7.12"],
+    )
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+    ]
+
+
+def test_advance_times_out_with_last_date_seen(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21"],
+        probe_delay=0.05,
+    )
+    with pytest.raises(PilotError, match=r"1067\.7\.12.*last date seen: 1067\.1\.21"):
+        game.advance(300, timeout=0.5)
+    assert game.date is None
+
+
+def test_advance_short_does_not_probe(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(tmp_path, monkeypatch)
+    game.advance(10)
+    assert commands == ["tick_day 10"]
+    assert game.date == "1066.9.25"
+    game.date = None
+    game.advance(10)
+    assert commands == ["tick_day 10", "tick_day 10"]
+    assert game.date is None
+
+
+def test_advance_unknown_date_probes_before_tick_day(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        date=None,
+        probe_dates=["1066.9.15", "1066.10.20", "1066.11.4"],
+    )
+    game.advance(50)
+    assert game.date == "1066.11.4"
+    assert commands == [
+        game_mod._DATE_PROBES[0],
+        "tick_day 50",
+        game_mod._DATE_PROBES[1],
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_advance_keeps_actual_date_when_past_target(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.8.1"],
+    )
+    game.advance(300)
+    assert game.date == "1067.8.1"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_advance_two_long_advances_never_hit_duplicate_path(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, "observe\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        tmp_path / "out",
+        "1066.9.15",
+    )
+    remaining = ["1066.10.1", "1066.10.15", "1066.11.1", "1066.11.14"]
+
+    def _simulate_game(cmd: str) -> None:
+        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert not lines or lines[-1] != cmd.strip(), f"repeated command sent: {cmd!r}"
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(f"{cmd}\n")
+        mtime[0] += 1_000_000_000
+        os.utime(hist, ns=(mtime[0], mtime[0]))
+        if cmd in game_mod._DATE_PROBES and remaining:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:00][D][effectimpl.cpp:973]: DATE: yes - {remaining.pop(0)}\n")
+
+    game._keys = _FakeConsoleInput(_simulate_game)
+
+    game.advance(30)
+    assert game.date == "1066.10.15"
+    game.advance(30)
+    assert game.date == "1066.11.14"
+    assert [e.command for e in game.history] == [
+        "tick_day 30",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+        "tick_day 30",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+    ]
+
+
+def test_advance_process_dies_during_wait(tmp_path, monkeypatch):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    proc = _FakeAliveProcessWithWait(pid=4242)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(proc, DebugLog(debug_log_path), guardian, tmp_path / "out", "1066.9.15")
+
+    def _fake_run(cmd: str) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            proc.returncode = 1
+
+    monkeypatch.setattr(game, "run", _fake_run)
+
+    with pytest.raises(PilotError, match=r"game process exited \(code 1\)"):
+        game.advance(300)
+    assert game.date is None
+
+
+def test_advance_picks_latest_date_when_lines_out_of_order(tmp_path, monkeypatch):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        tmp_path / "out",
+        "1066.9.15",
+    )
+    commands: list[str] = []
+
+    def _fake_run(cmd: str) -> None:
+        commands.append(cmd)
+        if cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1067.7.12\n")
+                f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1067.1.21\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == ["tick_day 300", game_mod._DATE_PROBES[0]]
+
+
+def test_advance_ignores_stale_date_line_before_probe(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        probe_dates=["1067.1.21", "1067.7.12"],
+    )
+    _write(
+        game.debug_log.path,
+        "[00:00:00][D][effectimpl.cpp:973]: DATE: yes - 1068.1.1\n",
+    )
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+    ]
+
+
+def test_advance_recovers_after_probe_log_timeout(tmp_path, monkeypatch):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    debug_log = DebugLog(debug_log_path)
+    game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", "1066.9.15")
+    commands: list[str] = []
+    probes = 0
+
+    def _fake_run(cmd: str) -> None:
+        nonlocal probes
+        commands.append(cmd)
+        if cmd in game_mod._DATE_PROBES:
+            probes += 1
+            if probes == 2:
+                with debug_log_path.open("a", encoding="utf-8") as f:
+                    f.write("[00:00:02][D][effectimpl.cpp:973]: DATE: yes - 1067.7.12\n")
+
+    orig_wait_for = debug_log.wait_for
+    wait_calls = 0
+
+    def _fake_wait_for(*args, **kwargs):
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            raise LogTimeout("no DATE line on first probe")
+        return orig_wait_for(*args, **kwargs)
+
+    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(debug_log, "wait_for", _fake_wait_for)
+
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    assert commands == [
+        "tick_day 300",
+        game_mod._DATE_PROBES[0],
+        game_mod._DATE_PROBES[1],
+    ]
+
+
+def test_advance_long_then_save_with_date_check(tmp_path, monkeypatch):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    output = tmp_path / "out"
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        output,
+        "1066.9.15",
+    )
+
+    def _fake_run(cmd: str) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:06][D][effectimpl.cpp:973]: DATE: yes - 1067.7.12\n")
+        elif cmd == "save after_300":
+            _write(guardian.saves_dir / "after_300.ck3", "meta_date=1067.7.12\n")
+
+    monkeypatch.setattr(game, "run", _fake_run)
+
+    game.advance(300)
+    assert game.date == "1067.7.12"
+    dest = game.save("after_300")
+    assert dest == output / "after_300.ck3"
+    assert dest.is_file()
+    assert game.date == "1067.7.12"
+
+
+def test_advance_to_passes_timeout(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(tmp_path, monkeypatch)
+    calls: list[tuple[int, float | None]] = []
+
+    def _fake_advance(days: int, timeout: float | None = None) -> None:
+        calls.append((days, timeout))
+
+    monkeypatch.setattr(game, "advance", _fake_advance)
+    game.advance_to("1066.10.15", timeout=42.5)
+    assert calls == [(30, 42.5)]
+
+
+def test_advance_rejects_non_positive_days(tmp_path, monkeypatch):
+    game, commands = _game_for_advance(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        game.advance(0)
+    with pytest.raises(ValueError):
+        game.advance(-5)
+    assert commands == []
