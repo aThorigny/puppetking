@@ -267,11 +267,12 @@ class OcrService:
 
 
 class CaptureEntry(NamedTuple):
-    """A screenshot saved to disk, with its timestamp and optional test step."""
+    """A screenshot saved to disk, with its timestamp, optional step, and full step path."""
 
     time: float
     path: Path
     step: str | None
+    step_path: tuple[str, ...] = ()
 
 
 class Screen:
@@ -286,11 +287,13 @@ class Screen:
         language: str = "en",
         *,
         step: Callable[[], str | None] | None = None,
+        step_path: Callable[[], tuple[str, ...]] | None = None,
     ):
         self.hwnd = hwnd
         self.output_dir = Path(output_dir) if output_dir is not None else None
         self._service = OcrService(ocr_command, log=log, language=language)
         self._step = step
+        self._step_path = step_path
         self.captures: list[CaptureEntry] = []
 
     def _capture_window(self, timeout: float = 5.0) -> Image.Image:
@@ -388,7 +391,12 @@ class Screen:
             failure_path = self.output_dir / f"failure_{timestamp}.png"
             last_img.save(failure_path)
             current_step = self._step() if self._step is not None else None
-            self.captures.append(CaptureEntry(time.time(), failure_path, current_step))
+            step_path = (
+                tuple(self._step_path())
+                if self._step_path is not None
+                else ((current_step,) if current_step else ())
+            )
+            self.captures.append(CaptureEntry(time.time(), failure_path, current_step, step_path))
 
         image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
         raise PilotError(

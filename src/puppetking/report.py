@@ -15,7 +15,13 @@ from puppetking.guardian import Report
 
 @dataclass
 class TestRecord:
-    """Outcome and artefacts collected for a single test."""
+    """Outcome and artefacts collected for a single test.
+
+    ``command_steps`` and ``capture_steps`` align by index with ``commands`` and
+    ``captures``: each tuple holds the step names opened inside the test
+    (outermost first). An empty tuple means no test-owned step; lists shorter
+    than ``commands`` or ``captures`` are accepted and render without a suffix.
+    """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
 
@@ -24,6 +30,8 @@ class TestRecord:
     duration: float
     commands: list[str] = field(default_factory=list)
     captures: list[Path] = field(default_factory=list)
+    command_steps: list[tuple[str, ...]] = field(default_factory=list)
+    capture_steps: list[tuple[str, ...]] = field(default_factory=list)
     error: str | None = None
     failure_save: Path | None = None
     failure_save_note: str | None = None
@@ -132,6 +140,14 @@ def _markdown_link(label: str, target: str) -> str:
     safe_label = label.replace("[", r"\[").replace("]", r"\]")
     safe_target = target.replace("<", "%3C").replace(">", "%3E")
     return f"[{safe_label}](<{safe_target}>)"
+
+
+def _step_suffix(steps: tuple[str, ...], output_dir: Path) -> str:
+    """Return `` (step: a > b)`` for nested steps inside a test, or ``""``."""
+    if not steps:
+        return ""
+    cleaned = [re.sub(r"\r\n|\r|\n", " ", _sanitize(name, output_dir)) for name in steps]
+    return f" (step: {' > '.join(cleaned)})"
 
 
 def _code_fence(text: str) -> str:
@@ -301,14 +317,18 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                     lines.extend(["", f"No failure save: {note}"])
             if test.commands:
                 lines.extend(["", "#### Commands", ""])
-                for cmd in test.commands:
-                    lines.append(f"- {_inline_code(cmd)}")
+                for i, cmd in enumerate(test.commands):
+                    steps = test.command_steps[i] if i < len(test.command_steps) else ()
+                    suffix = _step_suffix(steps, output_dir)
+                    lines.append(f"- {_inline_code(cmd)}{suffix}")
             if test.captures:
                 lines.extend(["", "#### Captures", ""])
-                for capture in test.captures:
+                for i, capture in enumerate(test.captures):
                     target = Path(capture)
                     rel = _relative(target, output_dir)
-                    lines.append(f"- {_markdown_link(target.name, rel)}")
+                    steps = test.capture_steps[i] if i < len(test.capture_steps) else ()
+                    suffix = _step_suffix(steps, output_dir)
+                    lines.append(f"- {_markdown_link(target.name, rel)}{suffix}")
             if test.game_errors:
                 lines.extend(
                     [

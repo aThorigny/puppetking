@@ -45,6 +45,7 @@ class FakeGame:
         self.report: Report | None = None
         self.history: list[types.SimpleNamespace] = []
         self.current_step: str | None = None
+        self.current_step_path: tuple[str, ...] = ()
         self.screen = types.SimpleNamespace(captures=[])
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
@@ -62,15 +63,23 @@ class FakeGame:
     @contextmanager
     def step(self, name: str):
         previous = self.current_step
+        previous_path = self.current_step_path
         self.current_step = name
+        self.current_step_path = (*previous_path, name)
         try:
             yield
         finally:
             self.current_step = previous
+            self.current_step_path = previous_path
 
     def run(self, command: str) -> None:
         self.history.append(
-            types.SimpleNamespace(time=0.0, command=command, step=self.current_step)
+            types.SimpleNamespace(
+                time=0.0,
+                command=command,
+                step=self.current_step,
+                step_path=self.current_step_path,
+            )
         )
         if command.startswith("err:"):
             FakeGame.error_lines.append(command.removeprefix("err:"))
@@ -999,3 +1008,39 @@ def test_fail_on_mod_loading_errors_does_nothing_when_game_never_launched(
     assert result.ret == 0
     result.assert_outcomes(passed=1)
     assert fake_game == []
+
+
+def test_named_steps_inside_test_appear_in_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_nested_steps(game):
+    game.run("observe")
+    with game.step("advance"):
+        game.run("tick_day 1")
+        with game.step("first day"):
+            game.run("tick_day 2")
+            cap = game.output / "captures" / "failure_nested.png"
+            game.screen.captures.append(
+                types.SimpleNamespace(
+                    time=0.0,
+                    path=cap,
+                    step=game.current_step,
+                    step_path=game.current_step_path,
+                )
+            )
+"""
+    )
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=1)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    lines = content.splitlines()
+    assert "- `observe`" in lines
+    assert "- `tick_day 1` (step: advance)" in lines
+    assert "- `tick_day 2` (step: advance > first day)" in lines
+    assert (
+        "- [failure_nested.png](<captures/failure_nested.png>) (step: advance > first day)"
+        in lines
+    )

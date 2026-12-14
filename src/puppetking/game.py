@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 import winreg
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
@@ -71,19 +71,33 @@ class HistoryEntry(tuple):
     """A confirmed console command with its timestamp and optional test step.
 
     Behaves as a 2-tuple ``(time, command)`` for backward compatibility, while
-    also exposing ``.time``, ``.command``, and ``.step``.
+    also exposing ``.time``, ``.command``, ``.step``, and ``.step_path`` (the
+    full active step path, outermost first).
     """
 
     step: str | None
+    step_path: tuple[str, ...]
 
-    def __new__(cls, time: float, command: str, step: str | None = None) -> Self:
+    def __new__(
+        cls,
+        time: float,
+        command: str,
+        step: str | None = None,
+        step_path: Iterable[str] | None = None,
+    ) -> Self:
         entry = super().__new__(cls, (time, command))
         entry.step = step
+        if step_path is None:
+            entry.step_path = (step,) if step else ()
+        else:
+            entry.step_path = tuple(step_path)
         return entry
 
-    def __reduce__(self) -> tuple[type[HistoryEntry], tuple[float, str, str | None]]:
+    def __reduce__(
+        self,
+    ) -> tuple[type[HistoryEntry], tuple[float, str, str | None, tuple[str, ...]]]:
         # tuple's default reduce passes one argument to __new__: keep copy and pickle working.
-        return (HistoryEntry, (self[0], self[1], self.step))
+        return (HistoryEntry, (self[0], self[1], self.step, self.step_path))
 
     @property
     def time(self) -> float:
@@ -94,7 +108,10 @@ class HistoryEntry(tuple):
         return self[1]
 
     def __repr__(self) -> str:
-        return f"HistoryEntry(time={self[0]!r}, command={self[1]!r}, step={self.step!r})"
+        return (
+            f"HistoryEntry(time={self[0]!r}, command={self[1]!r}, "
+            f"step={self.step!r}, step_path={self.step_path!r})"
+        )
 
 
 from . import mouse, screen, shortcuts
@@ -276,6 +293,7 @@ class Game:
         self.report: Report | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
+        self.current_step_path: tuple[str, ...] = ()
         self._next_probe: int = 0
 
     # --- launch --------------------------------------------------------------
@@ -418,6 +436,7 @@ class Game:
                 log=game._log,
                 language=resolved_ocr_language,
                 step=lambda: game.current_step,
+                step_path=lambda: game.current_step_path,
             )
             game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
         except BaseException:
@@ -437,12 +456,15 @@ class Game:
         if not name or not name.strip():
             raise ValueError("step name must be a non-empty string")
         previous = self.current_step
+        previous_path = self.current_step_path
         self.current_step = name
+        self.current_step_path = (*previous_path, name)
         self._log(f"step start: {name}")
         try:
             yield
         finally:
             self.current_step = previous
+            self.current_step_path = previous_path
             self._log(f"step end: {name}")
 
     def _restore_foreground_if_needed(self, game_hwnd: int | None = None) -> bool:
@@ -549,7 +571,9 @@ class Game:
                 self.debug_log.read()
                 count_after = sum(1 for line in self.debug_log.lines if dup_rx.search(line))
                 if count_after >= expected_count:
-                    self.history.append(HistoryEntry(time.time(), command, self.current_step))
+                    self.history.append(
+                        HistoryEntry(time.time(), command, self.current_step, self.current_step_path)
+                    )
                     return
                 if time.monotonic() >= deadline:
                     raise PilotError(
@@ -564,7 +588,9 @@ class Game:
             if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
                 lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines and lines[-1].strip() == target:
-                    self.history.append(HistoryEntry(time.time(), command, self.current_step))
+                    self.history.append(
+                        HistoryEntry(time.time(), command, self.current_step, self.current_step_path)
+                    )
                     return
             time.sleep(0.2)
         raise PilotError(f"command not received by the game: {command}")

@@ -992,8 +992,18 @@ def test_history_entry_tuple_compatibility():
     assert entry.time == 123.5
     assert entry.command == "tick_day 1"
     assert entry.step == "step_a"
+    assert entry.step_path == ("step_a",)
     assert "step='step_a'" in repr(entry)
-    assert HistoryEntry(1.0, "observe").step is None
+    assert "step_path=('step_a',)" in repr(entry)
+
+    plain = HistoryEntry(1.0, "observe")
+    assert plain.step is None
+    assert plain.step_path == ()
+
+    nested = HistoryEntry(2.0, "tick_day 2", "b", ("a", "b"))
+    assert nested.step == "b"
+    assert nested.step_path == ("a", "b")
+    assert "step_path=('a', 'b')" in repr(nested)
 
 
 def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
@@ -1027,24 +1037,30 @@ def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
     game._keys = _FakeConsoleInput(_simulate_game)
 
     assert game.current_step is None
+    assert game.current_step_path == ()
     game.run("observe")
     assert game.history[-1].step is None
+    assert game.history[-1].step_path == ()
 
     with game.step("outer"):
         assert game.current_step == "outer"
+        assert game.current_step_path == ("outer",)
         game.run("tick_day 1")
         with game.step("inner"):
             assert game.current_step == "inner"
+            assert game.current_step_path == ("outer", "inner")
             game.run("tick_day 2")
         assert game.current_step == "outer"
+        assert game.current_step_path == ("outer",)
         game.run("tick_day 3")
 
     assert game.current_step is None
-    assert [(e.command, e.step) for e in game.history] == [
-        ("observe", None),
-        ("tick_day 1", "outer"),
-        ("tick_day 2", "inner"),
-        ("tick_day 3", "outer"),
+    assert game.current_step_path == ()
+    assert [(e.command, e.step, e.step_path) for e in game.history] == [
+        ("observe", None, ()),
+        ("tick_day 1", "outer", ("outer",)),
+        ("tick_day 2", "inner", ("outer", "inner")),
+        ("tick_day 3", "outer", ("outer",)),
     ]
     log_text = (output / "pilot_log.txt").read_text(encoding="utf-8")
     assert "step start: outer" in log_text
@@ -1067,13 +1083,18 @@ def test_game_step_restores_on_exception_and_rejects_blank(tmp_path):
         with pytest.raises(ValueError), game.step(bad):
             pass
     assert game.current_step is None
+    assert game.current_step_path == ()
 
     with game.step("outer"):
+        assert game.current_step_path == ("outer",)
         with pytest.raises(RuntimeError, match="boom"), game.step("inner"):
             assert game.current_step == "inner"
+            assert game.current_step_path == ("outer", "inner")
             raise RuntimeError("boom")
         assert game.current_step == "outer"
+        assert game.current_step_path == ("outer",)
     assert game.current_step is None
+    assert game.current_step_path == ()
 
 
 def test_history_entry_survives_copy_and_pickle():
@@ -1082,11 +1103,12 @@ def test_history_entry_survives_copy_and_pickle():
 
     from puppetking.game import HistoryEntry
 
-    entry = HistoryEntry(1.5, "tick_day 1", "s1")
+    entry = HistoryEntry(1.5, "tick_day 1", "s2", ("s1", "s2"))
     for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
         assert isinstance(clone, HistoryEntry)
         assert tuple(clone) == (1.5, "tick_day 1")
-        assert clone.step == "s1"
+        assert clone.step == "s2"
+        assert clone.step_path == ("s1", "s2")
 
 
 # --- Save & check_date -------------------------------------------------------

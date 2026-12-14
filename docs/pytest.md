@@ -80,7 +80,7 @@ The `game` fixture is session-scoped: **every test shares the same running game*
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
-The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test (advances longer than 10 days are followed by `effect debug_log_date = yes` probes), links to any screen captures, the failure save if one was taken, and the error. Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test (advances longer than 10 days are followed by `effect debug_log_date = yes` probes), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first. Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
@@ -113,8 +113,8 @@ Failure save: [failure_tests_test_my_mod_py_test_event_fires_001.ck3](<failure_t
 #### Commands
 
 - `trigger_event my_mod.1`
-- `tick_day 30`
-- `effect debug_log_date = yes`
+- `tick_day 30` (step: wait > one month)
+- `effect debug_log_date = yes` (step: wait > one month)
 - `save failure_tests_test_my_mod_py_test_event_fires_001`
 
 #### Error
