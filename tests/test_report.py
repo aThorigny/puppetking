@@ -496,3 +496,50 @@ def test_render_shutdown_errors_and_truncation(tmp_path: Path):
     assert "shutdown line 49" in many_md
     assert "shutdown line 50" not in many_md
     assert "... and 3 more line(s)" in many_md
+
+
+def test_render_mod_loading_errors_with_lines_problem_only_and_empty(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    with_lines = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        loading_errors=["base error", 'Error: "x" in file: "common/a.txt" near line: 2'],
+        mod_loading_errors=['Error: "x" in file: "common/a.txt" near line: 2'],
+        shutdown_errors=["shutdown error"],
+    )
+    md = render(with_lines, [], output_dir)
+
+    assert "## Mod errors during loading" in md
+    assert "1 line(s) from the mod's own files while the save was loading." in md
+    assert 'Error: "x" in file: "common/a.txt" near line: 2' in md
+    assert "Could not check:" not in md
+    assert (
+        md.index("## Game errors during loading")
+        < md.index("## Mod errors during loading")
+        < md.index("## Game errors during shutdown")
+        < md.index("## Tests")
+    )
+
+    problem_only = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        mod_problems=[r"cannot read mod descriptor 'mod/x.mod': C:\Temp\x.mod"],
+    )
+    problem_md = render(problem_only, [], output_dir)
+
+    assert "## Mod errors during loading" in problem_md
+    assert "from the mod's own files" not in problem_md
+    assert "- Could not check: cannot read mod descriptor 'mod/x.mod': <abs>/x.mod" in problem_md
+
+    empty = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    empty_md = render(empty, [], output_dir)
+    assert "## Mod errors during loading" not in empty_md

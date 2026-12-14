@@ -56,6 +56,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
+| `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 
@@ -140,6 +141,8 @@ To inspect the game at that exact point:
 New lines written to the game's `error.log` during a test are listed under that test in `report.md`. Lines written while the save was loading are reported separately under `Game errors during loading`, and lines written while the game is closing are reported separately under `Game errors during shutdown`; neither is attributed to any test or causes a test to fail.
 
 Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.log`. If new lines appear during a test's setup (for example, in a fixture that sends a console command), the setup fails and the test body is not run. The base game already logs many errors on its own, so this option is most useful with a known throwaway save and a controlled set of mods.
+
+Pass `--ck3-fail-on-mod-loading-errors` to check the lines written while loading against the mods passed with `--ck3-mods`. Puppet King reads each mod's folder from `path=` in its `mod/<name>.mod` descriptor and keeps only the loading lines whose `in file: "..."` part names a file inside one of those folders. If any line matches (or if a mod descriptor cannot be read), the run exits with code 1 without marking any individual test as failed, and the matching lines are listed under `## Mod errors during loading` in `report.md`. Errors that a mod causes inside base-game files are not caught by this check, and other `error.log` line formats (such as localization or GUI errors) are not measured (`[?]`).
 
 CK3 recreates `error.log` on every launch and writes errors as the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up. Because the game writes asynchronously, a line triggered near the end of one test can appear during the next test; likewise, lines written while a test that does not use `game` is running are attributed to the next test that uses `game`.
 

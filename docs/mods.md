@@ -49,7 +49,11 @@ When running with pytest, `report.md` lists the new `error.log` lines added duri
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-errors
 ```
 
-Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines: read that section of `report.md` after each run.
+Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines; pass `--ck3-fail-on-mod-loading-errors` to fail the run (exit code 1, without marking any test as failed) when loading lines name a file inside a mod given with `--ck3-mods`, and list them under `## Mod errors during loading` in `report.md`:
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-mod-loading-errors
+```
 
 ## Quick Load Check Without a Window
 
@@ -66,7 +70,7 @@ This runs CK3 with `-nographics -shutdown_after_history`, waits for it to exit o
 
 ## Limits
 
-- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors.
+- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only matches loading lines whose `in file: "..."` names a file inside a requested mod's folder (errors a mod triggers inside base-game files are not caught, and other line formats such as localization or GUI errors are not measured `[?]`).
 - **One game for the whole run.** All tests in a pytest run share the same running game, so changes made by one test stay in place for the next.
 - **Installed mods only.** Puppet King enables descriptors already present in the `mod` folder of the CK3 user directory (local mods, and Workshop mods once installed). It does not download or subscribe to mods (Paradox Launcher, Steam Workshop).
 - **Windows only.** Puppet King runs on Windows only.

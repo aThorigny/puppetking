@@ -43,6 +43,8 @@ class RunInfo:
     launch_error: str | None = None
     guardian_unavailable: str | None = None
     loading_errors: list[str] = field(default_factory=list)
+    mod_loading_errors: list[str] = field(default_factory=list)
+    mod_problems: list[str] = field(default_factory=list)
     shutdown_errors: list[str] = field(default_factory=list)
 
 
@@ -243,6 +245,26 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 *_render_game_errors_block(run.loading_errors, output_dir),
             ]
         )
+
+    if run.mod_loading_errors or run.mod_problems:
+        lines.extend(["", "## Mod errors during loading"])
+        if run.mod_loading_errors:
+            lines.extend(
+                [
+                    "",
+                    (
+                        f"{len(run.mod_loading_errors)} line(s) from the mod's own files "
+                        "while the save was loading."
+                    ),
+                    "",
+                    *_render_game_errors_block(run.mod_loading_errors, output_dir),
+                ]
+            )
+        if run.mod_problems:
+            lines.append("")
+            for problem in run.mod_problems:
+                cleaned = " ".join(_sanitize(problem, output_dir).splitlines()).strip()
+                lines.append(f"- Could not check: {cleaned}")
 
     if run.shutdown_errors:
         lines.extend(
