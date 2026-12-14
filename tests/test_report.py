@@ -176,6 +176,21 @@ def test_render_guardian_empty_and_populated(tmp_path: Path):
     assert str(output_dir) not in full_md
 
 
+def test_render_guardian_removed(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+        guardian=Report(removed=["dlc_load.json"]),
+    )
+
+    md = render(run, [], tmp_path)
+
+    assert "Nothing to report." not in md
+    assert "- Removed: `dlc_load.json`" in md
+
+
 def test_write_report_writes_utf8_and_creates_directory(tmp_path: Path):
     target = tmp_path / "nested" / "results" / "report.md"
     run = RunInfo(

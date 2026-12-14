@@ -20,13 +20,16 @@ Before launch, `Guardian.protect()` records the size and timestamp of every file
 - all `autosave*.ck3` files,
 - `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`.
 
+If `dlc_load.json` did not exist before launch (for example, during a modded run), `Guardian.protect()` records its absence.
+
 When `game.close()` runs (automatically on exiting the `with` block):
 
 1. It waits for CK3 to exit and verifies that no other `ck3.exe` is running.
 2. Any new saves created during the run are moved out of `save games` into `output`.
 3. Every backed-up file that changed or disappeared is copied back in place.
-4. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
-5. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
+4. If `dlc_load.json` was absent before launch and created during the run, it is moved out of the user directory to `<output>/dlc_load.created.json` (moved rather than deleted, so nothing is lost) and listed under `Removed` in the report.
+5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
+6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
 
 ## Recovery After a Crash or Interrupted Script
 
@@ -43,6 +46,8 @@ print(report)
 ```
 
 3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
+
+If `dlc_load.json` was absent before launch and created during the interrupted run, `Guardian.resume(...).restore(output)` also moves it out to `<output>/dlc_load.created.json`.
 
 ## Running Tests on a Separate Copy of the Game
 

@@ -1,13 +1,16 @@
 """Protect player files while a script automates Crusader Kings III.
 
 Before launch, the guardian snapshots the ``save games`` directory (name, size,
-modification time) and backs up the loaded save (if provided) along with the
+modification time), backs up the loaded save (if provided) along with the
 files the game rewrites on its own: autosaves (``autosave*.ck3``),
 ``last_save.ck3``, ``continue_game.json`` (the launcher's Continue button),
-``pdx_settings.txt``, ``dlc_load.json``, and ``console_history.txt``.
+``pdx_settings.txt``, ``dlc_load.json``, and ``console_history.txt``, and notes
+whether ``dlc_load.json`` was absent before launch.
 
 After the game exits, it:
 - restores every backed-up file that changed or disappeared;
+- moves a newly created ``dlc_load.json`` out of the user directory into the
+  output directory (rather than deleting it) if it did not exist before launch;
 - moves newly created saves out of ``save games`` into an output directory so
   they do not clutter the player's saves or sync to Steam Cloud;
 - reports any other pre-existing save that was unexpectedly modified or removed.
@@ -31,6 +34,11 @@ ROOT_FILES = (
     "console_history.txt",
 )
 
+# Root files that Puppet King itself may create when absent before launch.
+# Only dlc_load.json belongs here; other root files may be created by the game
+# itself and must not be touched.
+CREATED_IF_ABSENT = ("dlc_load.json",)
+
 # Save patterns that the game rotates or overwrites automatically.
 AUTOSAVE_PATTERNS = ("autosave*.ck3",)
 
@@ -42,11 +50,22 @@ def _fingerprint(path: Path) -> tuple[int, int]:
 
 @dataclass
 class Report:
-    """Summary returned by :meth:`Guardian.restore`."""
+    """Summary returned by :meth:`Guardian.restore`.
+
+    Attributes:
+        restored: Names of backed-up files copied back into place.
+        moved: Output paths of newly created saves moved out of ``save games``.
+        anomalies: Unexpected changes or recovery errors encountered during
+            restoration.
+        removed: Names of files absent before launch, created during the
+            session, and moved out of the user directory into the output
+            directory.
+    """
 
     restored: list[str] = field(default_factory=list)
     moved: list[Path] = field(default_factory=list)
     anomalies: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
 
 
 class Guardian:
@@ -58,6 +77,7 @@ class Guardian:
         self.backup_dir = Path(backup_dir)
         self._snapshot: dict[str, tuple[int, int]] = {}
         self._copies: dict[Path, Path] = {}  # original -> backup copy
+        self._absent: list[str] = []
 
     def files_to_copy(self, loaded_save: Path | None = None) -> list[Path]:
         """Return the existing files that :meth:`protect` will back up."""
@@ -97,6 +117,7 @@ class Guardian:
             if self.saves_dir.is_dir()
             else {}
         )
+        self._absent = [name for name in CREATED_IF_ABSENT if not (self.user_dir / name).exists()]
         for src in self.files_to_copy(loaded_save):
             bucket = "root" if src.parent == self.user_dir else "save games"
             dest = self.backup_dir / bucket / src.name
@@ -109,6 +130,7 @@ class Guardian:
                     "date": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "saves": self._snapshot,
                     "copies": {str(k): str(v) for k, v in self._copies.items()},
+                    "absent": self._absent,
                 },
                 indent=1,
             ),
@@ -122,6 +144,7 @@ class Guardian:
         snapshot = json.loads((guardian.backup_dir / "snapshot.json").read_text(encoding="utf-8"))
         guardian._snapshot = {k: tuple(v) for k, v in snapshot["saves"].items()}
         guardian._copies = {Path(k): Path(v) for k, v in snapshot["copies"].items()}
+        guardian._absent = list(snapshot.get("absent", []))
         return guardian
 
     def restore(self, output_dir: Path) -> Report:
@@ -144,7 +167,24 @@ class Guardian:
                 shutil.copy2(copy, orig)
                 report.restored.append(orig.name)
 
-        # 3. Other pre-existing saves: should never be touched.
+        # 3. Files absent before launch that were created during the session: move out.
+        for name in self._absent:
+            created = self.user_dir / name
+            if not created.exists():
+                continue
+            parsed = Path(name)
+            dest = output_dir / f"{parsed.stem}.created{parsed.suffix}"
+            try:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                if dest.exists():
+                    dest.unlink()
+                shutil.move(str(created), dest)
+            except OSError as exc:
+                report.anomalies.append(f"could not move created {name} to {output_dir}: {exc}")
+            else:
+                report.removed.append(name)
+
+        # 4. Other pre-existing saves: should never be touched.
         for name, fp in self._snapshot.items():
             entry = self.saves_dir / name
             if entry in self._copies:
