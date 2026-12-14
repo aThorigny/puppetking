@@ -38,7 +38,13 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, P
     monkeypatch.setattr(load_check_mod, "find_exe", lambda: exe)
     monkeypatch.setattr(load_check_mod, "find_user_dir", lambda: user_dir)
     monkeypatch.setattr(load_check_mod, "is_game_running", lambda: False)
-    monkeypatch.setattr(load_check_mod.time, "sleep", lambda _: None)
+    clock = [0.0]  # fake clock: sleeping advances it, so polling loops end at once
+
+    def _fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    monkeypatch.setattr(load_check_mod.time, "sleep", _fake_sleep)
+    monkeypatch.setattr(load_check_mod.time, "monotonic", lambda: clock[0])
     return user_dir, exe, output
 
 
@@ -65,31 +71,44 @@ def _patch_popen(
             self.cwd = cwd
             self._wait_calls = 0
             self._returncode: int | None = None
+            self._hung = False
             calls.append({"args": self.args, "cwd": cwd, "proc": self})
 
         def poll(self) -> int | None:
-            return self._returncode
-
-        def wait(self, timeout=None):
+            """First poll runs the scenario; a hung game keeps returning None."""
+            if self._returncode is not None:
+                return self._returncode
+            if self._hung:
+                return None
             self._wait_calls += 1
-            if on_wait is not None and self._wait_calls == 1:
+            if on_wait is not None:
                 on_wait()
-            if wait_exc is not None and self._wait_calls == 1:
+            if wait_exc is not None:
+                self._hung = True
                 raise wait_exc
-            if timeout_always or (timeout_once and self._wait_calls == 1):
-                raise subprocess.TimeoutExpired(self.args, timeout or 0)
-            if self._wait_calls == 1:
-                if debug_text is not None:
-                    _write(user_dir / "logs" / "debug.log", debug_text)
-                if error_text is not None:
-                    err_path = user_dir / "logs" / "error.log"
-                    if append_error and err_path.exists():
-                        with err_path.open("a", encoding="utf-8") as f:
-                            f.write(error_text)
-                    else:
-                        _write(err_path, error_text)
+            if timeout_always or timeout_once:
+                self._hung = True
+                return None
+            if debug_text is not None:
+                _write(user_dir / "logs" / "debug.log", debug_text)
+            if error_text is not None:
+                err_path = user_dir / "logs" / "error.log"
+                if append_error and err_path.exists():
+                    with err_path.open("a", encoding="utf-8") as f:
+                        f.write(error_text)
+                else:
+                    _write(err_path, error_text)
             self._returncode = returncode
             return returncode
+
+        def wait(self, timeout=None):
+            """Only used after taskkill: the game exits, unless timeout_always."""
+            if self._returncode is not None:
+                return self._returncode
+            if timeout_always:
+                raise subprocess.TimeoutExpired(self.args, timeout or 0)
+            self._returncode = 1
+            return 1
 
     monkeypatch.setattr(load_check_mod.subprocess, "Popen", _FakePopen)
     return calls
@@ -504,3 +523,35 @@ def test_check_load_refuses_loadsave_option(tmp_path, monkeypatch):
 
     assert calls == []
     assert protect_calls == []
+
+
+def test_wait_exit_polls_until_the_game_exits(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(load_check_mod.time, "sleep", sleeps.append)
+
+    class _Proc:
+        args = ("ck3.exe",)
+        def __init__(self):
+            self.codes = [None, None, 0]
+
+        def poll(self):
+            return self.codes.pop(0)
+
+    assert load_check_mod._wait_exit(_Proc(), timeout=60) == 0
+    assert sleeps == [0.5, 0.5]
+
+
+def test_wait_exit_raises_timeout_expired(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(load_check_mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(load_check_mod.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    class _Proc:
+        args = ("ck3.exe",)
+
+        def poll(self):
+            return None
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        load_check_mod._wait_exit(_Proc(), timeout=2)
+    assert clock[0] >= 2

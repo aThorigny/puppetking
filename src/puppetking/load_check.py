@@ -71,6 +71,22 @@ def _written_since(path: Path, started: float) -> bool:
         return False
 
 
+def _wait_exit(proc: subprocess.Popen, timeout: float) -> int:
+    """Wait for ``proc`` to exit by polling, so that Ctrl+C is handled on Windows.
+
+    ``Popen.wait(timeout)`` blocks in a single Windows wait call that Ctrl+C does
+    not interrupt; polling every 0.5 s keeps the wait interruptible.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        code = proc.poll()
+        if code is not None:
+            return code
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        time.sleep(0.5)
+
+
 def _terminate(proc: subprocess.Popen, guardian: Guardian) -> None:
     """Force-terminate CK3 and wait up to 60 s for it to exit."""
     subprocess.run(
@@ -165,7 +181,7 @@ def check_load(
     report: Report | None = None
     try:
         try:
-            exit_code = proc.wait(timeout)
+            exit_code = _wait_exit(proc, timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
