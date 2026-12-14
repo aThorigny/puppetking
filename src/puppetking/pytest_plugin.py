@@ -16,6 +16,9 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
     (default: ``puppetking-results``).
 ``--ck3-mods NAME``
     Mod descriptor to enable, ``mod/<name>.mod`` (repeat for several mods).
+``--ck3-option OPTION``
+    Extra command-line option passed to the game (repeat for several).
+    Write it with ``=``: ``--ck3-option=-userdir=<folder>/``.
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
 ``--ck3-fail-on-errors``
@@ -377,6 +380,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="mod descriptor to enable, mod/<name>.mod (repeat for several mods)",
     )
     group.addoption(
+        "--ck3-option",
+        action="append",
+        default=[],
+        metavar="OPTION",
+        help=(
+            "extra command-line option for the game, e.g. "
+            "--ck3-option=-userdir=C:/ck3-test/user/ (repeat for several; "
+            "use '=' because a value starting with '-' is refused after a space)"
+        ),
+    )
+    group.addoption(
         "--ck3-no-failure-save",
         action="store_true",
         default=False,
@@ -460,8 +474,18 @@ def ck3_mods(pytestconfig: pytest.Config) -> tuple[str, ...]:
 
 
 @pytest.fixture(scope="session")
+def ck3_options(pytestconfig: pytest.Config) -> tuple[str, ...]:
+    """Extra game options given with --ck3-option, in order."""
+    return tuple(pytestconfig.getoption("--ck3-option"))
+
+
+@pytest.fixture(scope="session")
 def game(
-    pytestconfig: pytest.Config, ck3_save: str, ck3_output: Path, ck3_mods: tuple[str, ...]
+    pytestconfig: pytest.Config,
+    ck3_save: str,
+    ck3_output: Path,
+    ck3_mods: tuple[str, ...],
+    ck3_options: tuple[str, ...],
 ) -> Iterator[Game]:
     """The running game, launched once for the whole session.
 
@@ -476,7 +500,7 @@ def game(
     state = pytestconfig.stash[_STATE_KEY]
     state.save = ck3_save
     try:
-        running = Game.launch(ck3_save, output=ck3_output, mods=ck3_mods)
+        running = Game.launch(ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options)
     except BaseException as exc:
         state.launch_error = f"{type(exc).__name__}: {exc}"
         state.guardian_unavailable = "the game did not start"

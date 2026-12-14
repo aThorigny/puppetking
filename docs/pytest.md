@@ -53,6 +53,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
 | `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
+| `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 
