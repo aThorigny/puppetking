@@ -932,8 +932,8 @@ def test_fail_on_mod_loading_errors_fails_run_without_failing_tests(pytester, ru
     content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
     assert "## Mod errors during loading" in content
     assert "1 line(s) from the mod's own files while the save was loading." in content
-    assert mod_line in content
     mod_section = content.split("## Mod errors during loading", 1)[1].split("\n## ", 1)[0]
+    assert mod_line in mod_section
     assert vanilla_line not in mod_section
 
 
