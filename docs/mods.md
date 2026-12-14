@@ -51,6 +51,19 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_m
 
 Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines: read that section of `report.md` after each run.
 
+## Quick Load Check Without a Window
+
+To verify that a mod loads through history without opening a window or loading a save, call `check_load()` (see [`check_load` and `LoadCheckResult`](api.md#check_load-and-loadcheckresult)):
+
+```python
+from puppetking import check_load
+
+result = check_load(output="run", mods=("mod/my_mod.mod",))
+assert result.ok
+```
+
+This runs CK3 with `-nographics -shutdown_after_history`, waits for it to exit on its own, confirms each requested mod in `debug.log`, returns the `error.log` lines from that launch, and restores player files. Measured `[T]` on CK3 1.21.1.1 (exits with code 0 in ~36 s); note that players report `-nographics` crashing on startup on CK3 1.16 through 1.20 (`[?]`, not measured).
+
 ## Limits
 
 - **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors.
