@@ -63,7 +63,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
 | `report` | `Report \| None` | Restoration summary populated by `close()`. |
-| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including the `effect debug_log_date = yes` probes sent by `advance()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, `.step`, and `.step_path` (full active step path, outermost first). The step attributes are not part of the tuple: comparing, slicing or serialising an entry as a tuple drops them, so read `.step` or `.step_path` explicitly. |
+| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including automatic probes and separators sent by `run()` (repeated-command separator), `advance()`, and `response()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, `.step`, `.step_path` (full active step path, outermost first), and `.probe` (`True` for automatic probes and separators, `False` for commands sent through `run()`). The step and probe attributes are not part of the tuple: comparing, slicing or serialising an entry as a tuple drops them, so read `.step`, `.step_path`, or `.probe` explicitly. |
 | `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
 | `current_step_path` | `tuple[str, ...]` | Path of active `step(...)` blocks, outermost first, or `()` outside any step. |
 
@@ -91,7 +91,7 @@ def run(self, command: str, timeout: float = 15) -> None
 
 Type a command into the console and wait for confirmation.
 
-Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` (and therefore appears in `report.md`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
+Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` with `probe=True` (and therefore appears in `report.md` marked `(probe)`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
 
 Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
 
@@ -103,11 +103,11 @@ def response(self, command: str, timeout: float = 60) -> str
 
 Return the console reply to the latest `run` of `command`, read from `debug.log`.
 
-If `command` was sent N times through `run`, wait for the N-th `Running console command: <command>` line (`debug.log` is flushed in batches, so it may not be written yet) and read the reply on the next line. If it was never sent through `run`, read the reply to the last such line already in the log, or wait for the first one.
+If `command` was sent N times through `run`, wait for the N-th `Running console command: <command>` line and read the reply on the next line. If it was never sent through `run`, read the reply to the last such line already in the log, or wait for the first one.
 
-A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds.
+**Held-back `debug.log` lines.** While the game is paused, CK3 holds back some `debug.log` lines (`AI.Enabled`, `effect ...`, `run <file>`, and the reply of `save <name>`) until something else writes to the file; sending `effect debug_log_date = yes` flushes them within 2 s (`[T]` CK3 1.21.1.1). If the command line or its reply has not appeared after 2 s (and time remains within `timeout`), `response()` sends at most one `effect debug_log_date = yes` probe (or `effect debug_log_date=yes` when awaiting that probe) and waits the rest of `timeout`. The probe is recorded in `history` with `probe=True` (and appears in `report.md` marked `(probe)`), and its own reply is not awaited (it stays held back until the next command `[T]`).
 
-**Commands that log nothing.** Some console commands never write a `Running console command:` line to `debug.log` (`effect ...` `[T]` CK3 1.21.1.1; `AI.Enabled` in one of two sessions `[T]`). Calling `response()` on such a command raises `LogTimeout` after `timeout` seconds; the full list of affected commands remains to be measured (`[?]`, issue #97). To verify the effect of those commands, check the game state another way (a screenshot via `game.screen`, a save via `game.save()`, or `game.errors()`).
+A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds (noting whether a probe was sent), or `PilotError` if the probe command is not confirmed.
 
 #### `Game.errors`
 
@@ -133,7 +133,7 @@ def advance(self, days: int, timeout: float | None = None) -> None
 
 Advance `days` in-game days while paused via `tick_day`. Raises `ValueError` if `days < 1`.
 
-Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` (and therefore appear in `report.md`).
+Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` with `probe=True` (and therefore appear in `report.md` marked `(probe)`).
 
 #### `Game.advance_to`
 

@@ -696,14 +696,290 @@ def test_response_reports_command_without_log_line(tmp_path, monkeypatch):
         game.response("effect debug_log_date = yes", timeout=0.1)
     msg = str(exc_info.value)
     assert "effect debug_log_date = yes" in msg
-    assert "write no such line" in msg
+    assert "no probe was sent" in msg
+    assert "write no such line" not in msg
 
 
 def test_response_reports_missing_reply_line(tmp_path, monkeypatch):
     game, _ = _game_with_log(tmp_path, monkeypatch, _CMD_LINE, runs=1)
     with pytest.raises(LogTimeout) as exc_info:
         game.response("tick_day 1", timeout=0.1)
-    assert "no reply line" in str(exc_info.value)
+    msg = str(exc_info.value)
+    assert "no reply line" in msg
+    assert "no probe was sent" in msg
+
+
+def _patch_fast_clock(monkeypatch) -> None:
+    """Patch monotonic clock and sleep so response() waits run without real delays."""
+    now = [1000.0]
+
+    def _monotonic() -> float:
+        return now[0]
+
+    def _sleep(seconds: float) -> None:
+        now[0] += max(seconds, 0.0)
+
+    monkeypatch.setattr(time, "monotonic", _monotonic)
+    monkeypatch.setattr(time, "sleep", _sleep)
+
+
+def _game_with_probe_harness(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    initial_log: str = "",
+    initial_history: str = "observe\n",
+    on_command=None,
+) -> tuple[Game, Path, list[str]]:
+    """Build a Game with simulated console_history.txt, debug.log, and fast clock."""
+    _patch_fast_clock(monkeypatch)
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, initial_history)
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, initial_log)
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", None)
+    typed: list[str] = []
+    record_history = _ck3_like_history(hist, typed, mtime)
+
+    def _on_enter(cmd: str) -> None:
+        record_history(cmd)
+        if on_command is not None:
+            on_command(cmd, debug_log_path)
+
+    game._keys = _FakeConsoleInput(_on_enter)
+    return game, debug_log_path, typed
+
+
+def test_response_probes_when_command_and_reply_held_back(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("[21:04:10][console.cpp:94]: Running console command: AI.Enabled\n")
+                f.write(_reply_line("console_success: Enabled"))
+                f.write(f"[21:04:12][console.cpp:94]: Running console command: {cmd}\n")
+
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_history="AI.Enabled\n",
+        on_command=_on_cmd,
+    )
+    game.history = [HistoryEntry(time.time(), "AI.Enabled")]
+
+    assert game.response("AI.Enabled", timeout=30) == "Enabled"
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert [(e.command, e.probe) for e in game.history] == [
+        ("AI.Enabled", False),
+        (game_mod._DATE_PROBES[0], True),
+    ]
+
+
+def test_response_probes_when_only_reply_held_back(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(_reply_line("console_success: Saved"))
+                f.write(f"[21:04:12][console.cpp:94]: Running console command: {cmd}\n")
+
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_log="[21:04:10][console.cpp:94]: Running console command: save ckpt\n",
+        initial_history="save ckpt\n",
+        on_command=_on_cmd,
+    )
+    game.history = [HistoryEntry(time.time(), "save ckpt")]
+
+    assert game.response("save ckpt", timeout=30) == "Saved"
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert [(e.command, e.probe) for e in game.history] == [
+        ("save ckpt", False),
+        (game_mod._DATE_PROBES[0], True),
+    ]
+
+
+def test_response_does_not_probe_when_reply_already_present(tmp_path, monkeypatch):
+    initial = (
+        "[21:04:10][console.cpp:94]: Running console command: AI.Enabled\n"
+        + _reply_line("console_success: Enabled")
+    )
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_log=initial,
+        initial_history="AI.Enabled\n",
+    )
+    entry = HistoryEntry(time.time(), "AI.Enabled")
+    game.history = [entry]
+
+    assert game.response("AI.Enabled", timeout=30) == "Enabled"
+    assert typed == []
+    assert game.history == [entry]
+
+
+def test_response_times_out_after_single_probe_when_nothing_arrives(tmp_path, monkeypatch):
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_history="AI.Enabled\n",
+    )
+    game.history = [HistoryEntry(time.time(), "AI.Enabled")]
+
+    with pytest.raises(LogTimeout) as exc_info:
+        game.response("AI.Enabled", timeout=10)
+
+    msg = str(exc_info.value)
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert "AI.Enabled" in msg
+    assert "even after one 'effect debug_log_date = yes' probe" in msg
+    assert "write no such line" not in msg
+
+
+def test_response_times_out_after_single_probe_when_reply_never_arrives(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("[21:04:10][console.cpp:94]: Running console command: AI.Enabled\n")
+
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_history="AI.Enabled\n",
+        on_command=_on_cmd,
+    )
+    game.history = [HistoryEntry(time.time(), "AI.Enabled")]
+
+    with pytest.raises(LogTimeout) as exc_info:
+        game.response("AI.Enabled", timeout=10)
+
+    msg = str(exc_info.value)
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert "no reply line" in msg
+    assert "even after one 'effect debug_log_date = yes' probe" in msg
+
+
+def test_response_repeated_command_returns_second_reply_after_probe(tmp_path, monkeypatch):
+    pending: list[str] = []
+    replies = iter(["Enabled", "Disabled"])
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if pending:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.writelines(pending)
+            pending.clear()
+        if cmd == "AI.Enabled":
+            pending.append("[21:04:10][console.cpp:94]: Running console command: AI.Enabled\n")
+            pending.append(_reply_line(f"console_success: {next(replies)}"))
+        elif cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[21:04:12][console.cpp:94]: Running console command: {cmd}\n")
+
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+
+    game.run("AI.Enabled")
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled", timeout=30) == "Disabled"
+    assert [(e.command, e.probe) for e in game.history] == [
+        ("AI.Enabled", False),
+        (game_mod._DATE_PROBES[0], True),
+        ("AI.Enabled", False),
+        (game_mod._DATE_PROBES[0], True),
+    ]
+    assert typed == [
+        "AI.Enabled",
+        game_mod._DATE_PROBES[0],
+        "AI.Enabled",
+        game_mod._DATE_PROBES[0],
+    ]
+
+
+def test_response_for_date_probe_sends_alternate_probe(tmp_path, monkeypatch):
+    pending: list[str] = []
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if pending:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.writelines(pending)
+            pending.clear()
+        if cmd == game_mod._DATE_PROBES[0]:
+            pending.append(f"[21:04:10][console.cpp:94]: Running console command: {cmd}\n")
+            pending.append(_reply_line("console_success: ok"))
+
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+
+    game.run(game_mod._DATE_PROBES[0])
+    assert game.response(game_mod._DATE_PROBES[0], timeout=30) == "ok"
+    assert typed == [game_mod._DATE_PROBES[0], game_mod._DATE_PROBES[1]]
+    assert [(e.command, e.probe) for e in game.history] == [
+        (game_mod._DATE_PROBES[0], False),
+        (game_mod._DATE_PROBES[1], True),
+    ]
+
+
+def test_response_probe_differs_from_last_command_so_no_separator(tmp_path, monkeypatch):
+    pending: list[str] = []
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if pending:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.writelines(pending)
+            pending.clear()
+        if cmd == "AI.Enabled":
+            pending.append(f"[21:04:10][console.cpp:94]: Running console command: {cmd}\n")
+            pending.append(_reply_line("console_success: Enabled"))
+
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+
+    game.run("AI.Enabled")
+    # The last command in history is the probe that alternation would pick next.
+    game.history.append(HistoryEntry(time.time(), game_mod._DATE_PROBES[game._next_probe]))
+    expected = game_mod._DATE_PROBES[1 - game._next_probe]
+    assert game.response("AI.Enabled", timeout=30) == "Enabled"
+    assert typed == ["AI.Enabled", expected]
+    assert sum(1 for e in game.history if e.probe) == 1
+
+
+def test_response_propagates_pilot_error_when_probe_fails(tmp_path, monkeypatch):
+    game, _, _ = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_history="AI.Enabled\n",
+    )
+    game.history = [HistoryEntry(time.time(), "AI.Enabled")]
+
+    def _fail_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
+        raise PilotError(f"command not received by the game: {cmd}")
+
+    monkeypatch.setattr(game, "_run", _fail_run)
+
+    with pytest.raises(PilotError, match="command not received"):
+        game.response("AI.Enabled", timeout=10)
+
+
+def test_history_probe_flag_for_run_separator_and_probe_date(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:00][D][effectimpl.cpp:973]: DATE: yes - 1066.9.15\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+
+    game.run("AI.Enabled")
+    game.run("AI.Enabled")
+    game.run(game_mod._DATE_PROBES[0])
+    assert game._probe_date() == "1066.9.15"
+
+    assert [(e.command, e.probe) for e in game.history] == [
+        ("AI.Enabled", False),
+        (game_mod._DATE_PROBES[0], True),
+        ("AI.Enabled", False),
+        (game_mod._DATE_PROBES[0], False),
+        (game_mod._DATE_PROBES[1], True),
+        (game_mod._DATE_PROBES[0], True),
+    ]
 
 
 # --- Discovery (Section 4.1 & 4.2) -------------------------------------------
@@ -1018,17 +1294,27 @@ def test_history_entry_tuple_compatibility():
     assert entry.command == "tick_day 1"
     assert entry.step == "step_a"
     assert entry.step_path == ("step_a",)
+    assert entry.probe is False
     assert "step='step_a'" in repr(entry)
     assert "step_path=('step_a',)" in repr(entry)
+    assert "probe=False" in repr(entry)
 
     plain = HistoryEntry(1.0, "observe")
     assert plain.step is None
     assert plain.step_path == ()
+    assert plain.probe is False
 
     nested = HistoryEntry(2.0, "tick_day 2", "b", ("a", "b"))
     assert nested.step == "b"
     assert nested.step_path == ("a", "b")
+    assert nested.probe is False
     assert "step_path=('a', 'b')" in repr(nested)
+
+    probed = HistoryEntry(3.0, "effect debug_log_date = yes", "b", ("a", "b"), probe=True)
+    assert len(probed) == 2
+    assert probed == (3.0, "effect debug_log_date = yes")
+    assert probed.probe is True
+    assert "probe=True" in repr(probed)
 
 
 def test_game_step_records_history_and_nesting(tmp_path, monkeypatch):
@@ -1128,12 +1414,14 @@ def test_history_entry_survives_copy_and_pickle():
 
     from puppetking.game import HistoryEntry
 
-    entry = HistoryEntry(1.5, "tick_day 1", "s2", ("s1", "s2"))
-    for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
-        assert isinstance(clone, HistoryEntry)
-        assert tuple(clone) == (1.5, "tick_day 1")
-        assert clone.step == "s2"
-        assert clone.step_path == ("s1", "s2")
+    for is_probe in (False, True):
+        entry = HistoryEntry(1.5, "tick_day 1", "s2", ("s1", "s2"), probe=is_probe)
+        for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
+            assert isinstance(clone, HistoryEntry)
+            assert tuple(clone) == (1.5, "tick_day 1")
+            assert clone.step == "s2"
+            assert clone.step_path == ("s1", "s2")
+            assert clone.probe is is_probe
 
 
 # --- Save & check_date -------------------------------------------------------
@@ -1294,7 +1582,7 @@ def _game_for_advance(
     commands: list[str] = []
     remaining = list(probe_dates or [])
 
-    def _fake_run(cmd: str) -> None:
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
         commands.append(cmd)
         if cmd in game_mod._DATE_PROBES and remaining:
             if probe_delay:
@@ -1303,7 +1591,7 @@ def _game_for_advance(
             with debug_log_path.open("a", encoding="utf-8") as f:
                 f.write(f"[00:00:00][D][effectimpl.cpp:973]: DATE: yes - {next_date}\n")
 
-    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(game, "_run", _fake_run)
     return game, commands
 
 
@@ -1437,6 +1725,7 @@ def test_advance_two_long_advances_never_hit_duplicate_path(tmp_path, monkeypatc
         game_mod._DATE_PROBES[0],
         game_mod._DATE_PROBES[1],
     ]
+    assert [e.probe for e in game.history] == [False, True, True, False, True, True]
 
 
 def test_advance_process_dies_during_wait(tmp_path, monkeypatch):
@@ -1449,11 +1738,11 @@ def test_advance_process_dies_during_wait(tmp_path, monkeypatch):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     game = Game(proc, DebugLog(debug_log_path), guardian, tmp_path / "out", "1066.9.15")
 
-    def _fake_run(cmd: str) -> None:
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
         if cmd in game_mod._DATE_PROBES:
             proc.returncode = 1
 
-    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(game, "_run", _fake_run)
 
     with pytest.raises(PilotError, match=r"game process exited \(code 1\)"):
         game.advance(300)
@@ -1476,14 +1765,14 @@ def test_advance_picks_latest_date_when_lines_out_of_order(tmp_path, monkeypatch
     )
     commands: list[str] = []
 
-    def _fake_run(cmd: str) -> None:
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
         commands.append(cmd)
         if cmd in game_mod._DATE_PROBES:
             with debug_log_path.open("a", encoding="utf-8") as f:
                 f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1067.7.12\n")
                 f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1067.1.21\n")
 
-    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(game, "_run", _fake_run)
 
     game.advance(300)
     assert game.date == "1067.7.12"
@@ -1521,7 +1810,7 @@ def test_advance_recovers_after_probe_log_timeout(tmp_path, monkeypatch):
     commands: list[str] = []
     probes = 0
 
-    def _fake_run(cmd: str) -> None:
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
         nonlocal probes
         commands.append(cmd)
         if cmd in game_mod._DATE_PROBES:
@@ -1540,7 +1829,7 @@ def test_advance_recovers_after_probe_log_timeout(tmp_path, monkeypatch):
             raise LogTimeout("no DATE line on first probe")
         return orig_wait_for(*args, **kwargs)
 
-    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(game, "_run", _fake_run)
     monkeypatch.setattr(debug_log, "wait_for", _fake_wait_for)
 
     game.advance(300)
@@ -1568,14 +1857,14 @@ def test_advance_long_then_save_with_date_check(tmp_path, monkeypatch):
         "1066.9.15",
     )
 
-    def _fake_run(cmd: str) -> None:
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
         if cmd in game_mod._DATE_PROBES:
             with debug_log_path.open("a", encoding="utf-8") as f:
                 f.write("[00:00:06][D][effectimpl.cpp:973]: DATE: yes - 1067.7.12\n")
         elif cmd == "save after_300":
             _write(guardian.saves_dir / "after_300.ck3", "meta_date=1067.7.12\n")
 
-    monkeypatch.setattr(game, "run", _fake_run)
+    monkeypatch.setattr(game, "_run", _fake_run)
 
     game.advance(300)
     assert game.date == "1067.7.12"

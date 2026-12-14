@@ -21,6 +21,9 @@ class TestRecord:
     ``captures``: each tuple holds the step names opened inside the test
     (outermost first). An empty tuple means no test-owned step; lists shorter
     than ``commands`` or ``captures`` are accepted and render without a suffix.
+    ``command_probes`` also aligns by index with ``commands``: ``True`` marks a
+    probe or separator sent automatically by Puppet King, and a shorter list
+    treats missing entries as ``False``.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -36,6 +39,7 @@ class TestRecord:
     failure_save: Path | None = None
     failure_save_note: str | None = None
     game_errors: list[str] = field(default_factory=list)
+    command_probes: list[bool] = field(default_factory=list)
 
 
 @dataclass
@@ -324,9 +328,11 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             if test.commands:
                 lines.extend(["", "#### Commands", ""])
                 for i, cmd in enumerate(test.commands):
+                    is_probe = i < len(test.command_probes) and bool(test.command_probes[i])
+                    probe_mark = " (probe)" if is_probe else ""
                     steps = test.command_steps[i] if i < len(test.command_steps) else ()
                     suffix = _step_suffix(steps, output_dir)
-                    lines.append(f"- {_inline_code(cmd)}{suffix}")
+                    lines.append(f"- {_inline_code(cmd)}{probe_mark}{suffix}")
             if test.captures:
                 lines.extend(["", "#### Captures", ""])
                 for i, capture in enumerate(test.captures):
