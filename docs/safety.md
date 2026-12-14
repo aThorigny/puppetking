@@ -52,7 +52,7 @@ To keep automated runs completely separate from your Steam installation and pers
 2. Set `CK3_EXE` to the copy's `ck3.exe` and `CK3_USER_DIR` to a dedicated test user directory.
 3. Pass `--ck3-option=-userdir=<that same folder>/` (with a trailing slash): CK3 stores saves, settings, logs, and mods in that directory (`[T]` CK3 1.21.1.1, Windows 11; the form without a trailing slash is not measured `[?]`). `CK3_USER_DIR` and `-userdir=` must point to the **same** folder, otherwise Puppet King looks for the save and `debug.log` in the wrong place (Puppet King does not check that they match).
 4. Do not rely on `userdir.txt`: a `userdir.txt` file placed next to `ck3.exe` or at the game root directory is ignored (`[T]` CK3 1.21.1.1, Windows 11).
-5. To create a clean test save, launch the copy once with `-skip -bookmark=<bookmark> -play=<title>` (starts a new game without the main menu, `[T]` CK3 1.21.1.1, Windows 11), then save the game.
+5. To create a clean test save, launch the copy once with `-userdir=<that same folder>/ -skip -bookmark=<bookmark> -play=<title>` (without `-userdir=`, the game uses your normal user directory) (starts a new game without the main menu, `[T]` CK3 1.21.1.1, Windows 11), then save the game.
 
 Example in PowerShell:
 
