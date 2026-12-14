@@ -41,7 +41,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,17 +109,24 @@ def _game_errors(game: object) -> list[str]:
         return []
 
 
-def _steps_inside(entry: object, nodeid: str) -> tuple[str, ...] | None:
-    """Return the step names opened inside ``nodeid``, or ``None`` if outside."""
+def _steps_inside(
+    entry: object, nodeid: str, nodeids: Collection[str]
+) -> tuple[str, ...] | None:
+    """Return the step names opened inside ``nodeid``, or ``None`` if outside.
+
+    The entry belongs to the first test of ``nodeids`` found in its step path, so a
+    step that a test names after another test's node id stays with the first test.
+    """
     raw_path = getattr(entry, "step_path", None)
     if raw_path:
         path = tuple(raw_path)
     else:
         step = getattr(entry, "step", None)
         path = (step,) if step else ()
-    if nodeid not in path:
-        return None
-    return path[path.index(nodeid) + 1 :]
+    for index, name in enumerate(path):
+        if name in nodeids:
+            return path[index + 1 :] if name == nodeid else None
+    return None
 
 
 def _failure_save_name(nodeid: str, index: int) -> str:
@@ -359,7 +366,7 @@ class _RunCollector:
                 commands: list[str] = []
                 command_steps: list[tuple[str, ...]] = []
                 for entry in history:
-                    steps = _steps_inside(entry, record.nodeid)
+                    steps = _steps_inside(entry, record.nodeid, state.records)
                     if steps is not None:
                         commands.append(entry.command)
                         command_steps.append(steps)
@@ -369,7 +376,7 @@ class _RunCollector:
                 record_captures: list[Path] = []
                 capture_steps: list[tuple[str, ...]] = []
                 for entry in captures:
-                    steps = _steps_inside(entry, record.nodeid)
+                    steps = _steps_inside(entry, record.nodeid, state.records)
                     if steps is not None:
                         record_captures.append(Path(entry.path))
                         capture_steps.append(steps)

@@ -606,3 +606,18 @@ def test_render_sanitizes_step_names(tmp_path: Path):
     assert "- `tick_day 1` (step: load save.ck3 line2)" in md.splitlines()
     assert str(output_dir) not in md
     assert output_dir.as_posix() not in md
+
+
+def test_render_escapes_markdown_in_step_names(tmp_path):
+    record = TestRecord(
+        nodeid="t.py::test_x",
+        outcome="passed",
+        duration=0.1,
+        commands=["observe"],
+        command_steps=[("[click](https://example.com) <b>x</b> *bold*",)],
+    )
+    md = render(RunInfo(puppetking_version="0", save="s", start_date=None, end_date=None), [record], tmp_path)
+    assert (
+        r"- `observe` (step: \[click\]\(https://example.com\) \<b\>x\</b\> \*bold\*)"
+        in md.splitlines()
+    )

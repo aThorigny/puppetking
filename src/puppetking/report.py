@@ -142,11 +142,17 @@ def _markdown_link(label: str, target: str) -> str:
     return f"[{safe_label}](<{safe_target}>)"
 
 
+_MARKDOWN_SPECIAL = re.compile(r"[\\`*_\[\]<>()#!|~]")
+
+
 def _step_suffix(steps: tuple[str, ...], output_dir: Path) -> str:
     """Return `` (step: a > b)`` for nested steps inside a test, or ``""``."""
     if not steps:
         return ""
-    cleaned = [re.sub(r"\r\n|\r|\n", " ", _sanitize(name, output_dir)) for name in steps]
+    cleaned = [
+        _MARKDOWN_SPECIAL.sub(r"\\\g<0>", re.sub(r"\r\n|\r|\n", " ", _sanitize(name, output_dir)))
+        for name in steps
+    ]
     return f" (step: {' > '.join(cleaned)})"
 
 

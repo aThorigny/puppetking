@@ -190,6 +190,7 @@ def test_wait_for_text_records_capture_with_step(tmp_path):
     assert entry.path.is_file()
     assert entry.path.parent == captures_with_step
     assert entry.step == "s1"
+    assert entry.step_path == ("s1",)
     assert isinstance(entry.time, float)
 
     # Without a step provider.
@@ -203,3 +204,19 @@ def test_wait_for_text_records_capture_with_step(tmp_path):
     assert len(scr_plain.captures) == 1
     assert scr_plain.captures[0].path.is_file()
     assert scr_plain.captures[0].step is None
+    assert scr_plain.captures[0].step_path == ()
+
+    # With a step path provider.
+    scr_path = Screen(
+        hwnd=1234,
+        output_dir=tmp_path / "with_path",
+        step=lambda: "b",
+        step_path=lambda: ("a", "b"),
+    )
+    scr_path.capture = lambda: fail_img
+    scr_path.read = lambda zone=None, image=None: ["Catholic Faith"]
+    with pytest.raises(PilotError):
+        scr_path.wait_for_text("French Culture", timeout=0.05, poll=0.01)
+
+    assert scr_path.captures[0].step == "b"
+    assert scr_path.captures[0].step_path == ("a", "b")
