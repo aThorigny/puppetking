@@ -59,6 +59,8 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `guardian` | `Guardian` | Backup and restoration guard for this session. |
 | `output` | `Path` | Resolved output directory. |
 | `date` | `str \| None` | In-game date (`YYYY.M.D`) tracked by the pilot. |
+| `save_name` | `str \| None` | Name of the starting save passed to `Game.launch()` (without `.ck3`), or `None` if not launched via `Game.launch()`. |
+| `save_date` | `str \| None` | Initial in-game date (`YYYY.M.D`) read from the starting save header on `Game.launch()`, or `None`. |
 | `hwnd` | `int \| None` | Win32 handle of the CK3 window. |
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
@@ -152,6 +154,25 @@ def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> P
 Write save `name`, wait for completion, verify its date, and move it to `output`.
 
 `name` must match `[A-Za-z0-9_\-]+` (`ValueError` otherwise). Raises `PilotError` if `<name>.ck3` already exists in `save games`, times out, has a `meta_date` mismatch against `self.date` (unless `check_date=False`, in which case `self.date` is updated to the save's date without raising), or cannot be moved.
+
+#### `Game.reload`
+
+```python
+def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None
+```
+
+Reload the starting save through the pause menu to isolate tests without restarting CK3.
+
+Sends `Escape` and performs three OCR-guided clicks via bounded mouse loans (`Load Game` → starting save entry → `Load`). Before clicking `Load`, reads the right-hand panel and verifies that `Filename: <save>` matches `self.save_name`. On the third loan (`Load`), parks the pointer on the title bar if it started inside the game client area so no map tooltip covers the screen after loading. Once `Load` is clicked, waits for `Setting idler 'Load Save'` followed by `Setting idler 'In Game'` in `debug.log`, waits briefly for the map to settle, then probes the in-game date (recorded in `self.history`) and verifies it matches `self.save_date`. The game returns paused at the starting save's date.
+
+Measured `[T]` (CK3 1.21.1.1, one run with `-disable_ai`, 1920×1080 window, English UI): about 7.5 s after clicking `Load` (`Load Save` at 4.0 s, `In Game` at 7.5 s).
+
+Raises `PilotError` if the starting save is unknown (`save_name` or `save_date` is `None`), the game process exited, the game window is not initialized, `mouse.policy == "keyboard_only"` (checked before any keystroke), a menu entry or `Load` button is not found within `menu_timeout`, `Filename:` is missing or names a different save (`Load` is not clicked), `Load Save` / `In Game` does not appear within `timeout`, or the probed date differs from `self.save_date`. If an error occurs after clicking `Load`, `self.date` is reset to `None` before re-raising.
+
+**Limitations (`[?]`):**
+- English UI only (`Load Game`, `Filename:`, `Load`).
+- When a playthrough has multiple saves, CK3 groups them by playthrough in the load list; `reload()` clicks the entry matching `self.save_name` and refuses to click `Load` if the `Filename:` guard does not match.
+- Ironman saves and keyboard-only navigation through the load menu have not been measured.
 
 #### `Game.shortcut`
 
@@ -295,6 +316,34 @@ def read(
 
 Run OCR on a client-coordinate `zone` (upscaled 2x). If `image` is omitted, captures a fresh frame first.
 
+#### `Screen.positions`
+
+```python
+def positions(
+    self,
+    zone: tuple[int, int, int, int] | None = None,
+    image: Image.Image | None = None,
+) -> list[tuple[str, tuple[int, int, int, int]]]
+```
+
+Run OCR on a client-coordinate `zone` (upscaled 2x) and return `(text, (x, y, w, h))` entries with bounding boxes converted back to client coordinates. Raises `PilotError` if the OCR worker returns no text positions.
+
+#### `Screen.find`
+
+```python
+def find(
+    self,
+    expected: str,
+    zone: tuple[int, int, int, int] | None = None,
+    image: Image.Image | None = None,
+    *,
+    exact: bool = True,
+    threshold: float = 0.8,
+) -> tuple[int, int] | None
+```
+
+Return the client-coordinate center `(x, y)` of the first OCR line matching `expected`, or `None`. With `exact=True` (default), compares normalized full lines (so `"Load"` does not match `"Load Game"`); with `exact=False`, uses `text_matches(line, expected, threshold)`.
+
 #### `Screen.contains`
 
 ```python
@@ -323,6 +372,23 @@ def wait_for_text(
 ```
 
 Poll screen captures until `expected` is read, or raise `PilotError`. If `output_dir` is set, saves a `failure_<timestamp>.png` screenshot on timeout and includes its path in the error message.
+
+#### `Screen.wait_for_position`
+
+```python
+def wait_for_position(
+    self,
+    expected: str,
+    zone: tuple[int, int, int, int] | None = None,
+    timeout: float = 10.0,
+    poll: float = 0.4,
+    *,
+    exact: bool = True,
+    threshold: float = 0.8,
+) -> tuple[int, int]
+```
+
+Poll screen captures until `expected` is found (using the same matching rules as `Screen.find`), returning its client-coordinate center `(x, y)`. On timeout, saves a `failure_<timestamp>.png` screenshot in `output_dir` (recorded in `self.captures`) and raises `PilotError`.
 
 #### `Screen.close`
 
@@ -376,10 +442,16 @@ def __init__(
 
 ```python
 @contextmanager
-def borrow(self, reason: str, max_duration: float = 3.0) -> Iterator[Loan]
+def borrow(
+    self,
+    reason: str,
+    max_duration: float = 3.0,
+    *,
+    park: tuple[int, int] | None = None,
+) -> Iterator[Loan]
 ```
 
-Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. Raises `PilotError` if refused by policy, user activity, `Pause` key, or if low-level hooks fail to install.
+Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)`. Raises `PilotError` if refused by policy, user activity, `Pause` key, or if low-level hooks fail to install.
 
 #### `Mouse.close`
 

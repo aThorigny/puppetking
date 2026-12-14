@@ -296,3 +296,75 @@ def test_ocr_service_passes_language(monkeypatch):
 
     default_service = OcrService()
     assert default_service._command[-2:] == ["--language", "en"]
+
+
+# --- OCR boxes (issue #114) --------------------------------------------------
+
+
+def test_service_serve_with_boxes_and_plain_strings():
+    spec = importlib.util.spec_from_file_location("ocr_service_boxes_test", SERVICE_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    stdin = io.BytesIO(_png_packet(40, 20) + _png_packet(30, 15))
+    stdout = io.BytesIO()
+    calls = {"n": 0}
+
+    def _fake_recognize(_pil_image):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [("Load Game", (10, 20, 120, 30)), ("Load", (50, 80, 60, 24))]
+        return ["plain line"]
+
+    module.serve(stdin, stdout, _fake_recognize)
+
+    lines = stdout.getvalue().decode("utf-8").splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[0]) == {
+        "lines": ["Load Game", "Load"],
+        "boxes": [[10, 20, 120, 30], [50, 80, 60, 24]],
+    }
+    reply2 = json.loads(lines[1])
+    assert reply2 == {"lines": ["plain line"]}
+    assert "boxes" not in reply2
+
+
+def test_service_read_boxes_and_missing_boxes(tmp_path):
+    image_mod = pytest.importorskip("PIL.Image")
+    cmd_boxes = _write_script(
+        tmp_path / "fake_ocr_boxes.py",
+        _FAKE_SERVICE_HEADER
+        + """
+while True:
+    header = read_exact(sys.stdin.buffer, 4)
+    if len(header) < 4:
+        break
+    (size,) = struct.unpack(">I", header)
+    data = read_exact(sys.stdin.buffer, size)
+    if len(data) < size:
+        break
+    reply({
+        "lines": ["Load Game", "Load"],
+        "boxes": [[10, 20, 120, 30], [50, 80, 60, 24]],
+    })
+""",
+    )
+    service = OcrService(command=cmd_boxes)
+    try:
+        img = image_mod.new("RGB", (40, 20))
+        assert service.read_boxes(img) == [
+            ("Load Game", (10, 20, 120, 30)),
+            ("Load", (50, 80, 60, 24)),
+        ]
+        assert service.read(img) == ["Load Game", "Load"]
+    finally:
+        service.close()
+
+    cmd_no_boxes = _size_script(tmp_path / "fake_ocr_no_boxes.py")
+    service_no_boxes = OcrService(command=cmd_no_boxes)
+    try:
+        with pytest.raises(PilotError, match="no text positions"):
+            service_no_boxes.read_boxes(image_mod.new("RGB", (40, 20)))
+    finally:
+        service_no_boxes.close()

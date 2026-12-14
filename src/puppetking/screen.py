@@ -103,6 +103,24 @@ def _lines_contain(lines: list[str], expected: str, threshold: float) -> bool:
     return bool(lines and text_matches(" ".join(lines), expected, threshold))
 
 
+def _find_in_positions(
+    items: list[tuple[str, tuple[int, int, int, int]]],
+    expected: str,
+    *,
+    exact: bool = True,
+    threshold: float = 0.8,
+) -> tuple[int, int] | None:
+    target = _normalize(expected)
+    for line, (x, y, w, h) in items:
+        if exact:
+            matched = bool(target) and _normalize(line) == target
+        else:
+            matched = text_matches(line, expected, threshold)
+        if matched:
+            return (x + w // 2, y + h // 2)
+    return None
+
+
 class OcrService:
     """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
 
@@ -184,7 +202,9 @@ class OcrService:
             except OSError:
                 pass
 
-    def _send_and_read(self, packet: bytes) -> tuple[list[str] | None, str | None]:
+    def _send_and_read(
+        self, packet: bytes
+    ) -> tuple[tuple[list[str], list[tuple[int, int, int, int]] | None] | None, str | None]:
         if self._proc is None:
             try:
                 self._start()
@@ -216,19 +236,40 @@ class OcrService:
         lines = reply.get("lines")
         if not isinstance(lines, list):
             return None, "unreadable response"
-        return [str(x) for x in lines], None
+        parsed_lines = [str(x) for x in lines]
+        raw_boxes = reply.get("boxes")
+        parsed_boxes: list[tuple[int, int, int, int]] | None = None
+        if isinstance(raw_boxes, list):
+            boxes: list[tuple[int, int, int, int]] = []
+            valid = True
+            for item in raw_boxes:
+                if (
+                    isinstance(item, list)
+                    and len(item) == 4
+                    and all(
+                        isinstance(v, (int, float)) and not isinstance(v, bool) for v in item
+                    )
+                ):
+                    boxes.append((int(item[0]), int(item[1]), int(item[2]), int(item[3])))
+                else:
+                    valid = False
+                    break
+            if valid:
+                parsed_boxes = boxes
+        return (parsed_lines, parsed_boxes), None
 
-    def read(self, image) -> list[str]:
-        """Send a PIL ``image`` to the OCR worker and return recognized lines."""
+    def _request(
+        self, image
+    ) -> tuple[list[str], list[tuple[int, int, int, int]] | None]:
         buf = io.BytesIO()
         image.save(buf, format="PNG")
         payload = buf.getvalue()
         packet = struct.pack(">I", len(payload)) + payload
 
         for attempt in (0, 1):
-            lines, reason = self._send_and_read(packet)
-            if reason is None and lines is not None:
-                return lines
+            result, reason = self._send_and_read(packet)
+            if reason is None and result is not None:
+                return result
             self._kill()
             if attempt == 0:
                 self.restarts += 1
@@ -237,6 +278,18 @@ class OcrService:
             else:
                 raise PilotError(f"OCR unavailable: {reason}")
         raise PilotError("OCR unavailable")  # pragma: no cover
+
+    def read(self, image) -> list[str]:
+        """Send a PIL ``image`` to the OCR worker and return recognized lines."""
+        lines, _ = self._request(image)
+        return lines
+
+    def read_boxes(self, image) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """Send a PIL ``image`` to the OCR worker and return ``(text, (x, y, w, h))`` entries."""
+        lines, boxes = self._request(image)
+        if boxes is None or len(boxes) != len(lines):
+            raise PilotError("OCR service returned no text positions")
+        return list(zip(lines, boxes, strict=True))
 
     def close(self) -> None:
         """Close stdin, wait up to 3 s, then terminate the worker if needed."""
@@ -352,6 +405,40 @@ class Screen:
         img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
         return self._ocr(img)
 
+    def positions(
+        self,
+        zone: tuple[int, int, int, int] | None = None,
+        image: Image.Image | None = None,
+    ) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """Run OCR on a client-coordinate ``zone`` (upscaled 2x) and return client-space boxes."""
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise PilotError(_MSG_DEPS) from exc
+        img = self.capture() if image is None else image
+        ox, oy = (zone[0], zone[1]) if zone is not None else (0, 0)
+        if zone is not None:
+            img = img.crop(zone)
+        img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+        raw = self._service.read_boxes(img)
+        return [
+            (text, (round(x / 2) + ox, round(y / 2) + oy, round(w / 2), round(h / 2)))
+            for text, (x, y, w, h) in raw
+        ]
+
+    def find(
+        self,
+        expected: str,
+        zone: tuple[int, int, int, int] | None = None,
+        image: Image.Image | None = None,
+        *,
+        exact: bool = True,
+        threshold: float = 0.8,
+    ) -> tuple[int, int] | None:
+        """Return the client-coordinate center ``(x, y)`` of the first line matching ``expected``."""
+        items = self.positions(zone=zone, image=image)
+        return _find_in_positions(items, expected, exact=exact, threshold=threshold)
+
     def contains(
         self,
         expected: str,
@@ -362,6 +449,22 @@ class Screen:
         """Return True if any OCR line (or the joined lines) matches ``expected``."""
         lines = self.read(zone=zone, image=image)
         return _lines_contain(lines, expected, threshold)
+
+    def _save_failure(self, image: Image.Image | None) -> Path | None:
+        if self.output_dir is None or image is None:
+            return None
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        failure_path = self.output_dir / f"failure_{timestamp}.png"
+        image.save(failure_path)
+        current_step = self._step() if self._step is not None else None
+        step_path = (
+            tuple(self._step_path())
+            if self._step_path is not None
+            else ((current_step,) if current_step else ())
+        )
+        self.captures.append(CaptureEntry(time.time(), failure_path, current_step, step_path))
+        return failure_path
 
     def wait_for_text(
         self,
@@ -384,23 +487,42 @@ class Screen:
                 break
             time.sleep(poll)
 
-        failure_path: Path | None = None
-        if self.output_dir is not None and last_img is not None:
-            self.output_dir.mkdir(parents=True, exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
-            failure_path = self.output_dir / f"failure_{timestamp}.png"
-            last_img.save(failure_path)
-            current_step = self._step() if self._step is not None else None
-            step_path = (
-                tuple(self._step_path())
-                if self._step_path is not None
-                else ((current_step,) if current_step else ())
-            )
-            self.captures.append(CaptureEntry(time.time(), failure_path, current_step, step_path))
-
+        failure_path = self._save_failure(last_img)
         image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
         raise PilotError(
             f"expected text not found after {timeout:g} s: {expected!r}; "
+            f"read lines: {last_lines!r}{image_detail}"
+        )
+
+    def wait_for_position(
+        self,
+        expected: str,
+        zone: tuple[int, int, int, int] | None = None,
+        timeout: float = 10.0,
+        poll: float = 0.4,
+        *,
+        exact: bool = True,
+        threshold: float = 0.8,
+    ) -> tuple[int, int]:
+        """Poll screen captures until ``expected`` is found, returning its client center."""
+        deadline = time.monotonic() + timeout
+        last_img: Image.Image | None = None
+        last_lines: list[str] = []
+        while True:
+            last_img = self.capture()
+            items = self.positions(zone=zone, image=last_img)
+            last_lines = [line for line, _ in items]
+            pos = _find_in_positions(items, expected, exact=exact, threshold=threshold)
+            if pos is not None:
+                return pos
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(poll)
+
+        failure_path = self._save_failure(last_img)
+        image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+        raise PilotError(
+            f"text not found on screen after {timeout:g} s: {expected!r}; "
             f"read lines: {last_lines!r}{image_detail}"
         )
 

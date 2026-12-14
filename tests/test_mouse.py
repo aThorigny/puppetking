@@ -37,6 +37,7 @@ def _wire_fake_mouse(
     monkeypatch,
     start: tuple[int, int] = (500, 300),
     client_origin: tuple[int, int] = (10, 40),
+    size: tuple[int, int] = (1920, 1080),
 ):
     state = {
         "cursor": start,
@@ -53,6 +54,9 @@ def _wire_fake_mouse(
     def fake_client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
         return client_origin[0] + x, client_origin[1] + y
 
+    def fake_client_size(hwnd: int) -> tuple[int, int]:
+        return size
+
     def fake_post(hwnd: int, msg: int, wparam: int, lparam: int) -> None:
         state["messages"].append((hwnd, msg, wparam, lparam))
 
@@ -62,6 +66,7 @@ def _wire_fake_mouse(
     monkeypatch.setattr(mouse_mod, "cursor_position", fake_pos)
     monkeypatch.setattr(mouse_mod, "set_cursor_position", fake_set)
     monkeypatch.setattr(mouse_mod, "client_to_screen", fake_client_to_screen)
+    monkeypatch.setattr(mouse_mod, "client_size", fake_client_size)
     monkeypatch.setattr(mouse_mod, "post_message", fake_post)
     monkeypatch.setattr(mouse_mod, "beep", fake_beep)
     return state
@@ -158,3 +163,51 @@ def test_mouse_shared_activity_and_pause(monkeypatch):
     with pytest.raises(PilotError, match="refused by user"), m_pause.borrow("click portrait"):
         pass
     assert any("refused by user" in note for note in pause_notes)
+
+
+def test_mouse_borrow_parks_pointer_when_origin_inside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("reload: click Load", max_duration=2.0, park=(400, -16)) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (500, 34)
+    assert any("loan: pointer parked at (500, 34)" in note for note in notes)
+
+
+def test_mouse_borrow_ignores_park_when_origin_outside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(20, 20), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("reload: click Load", max_duration=2.0, park=(400, -16)) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (20, 20)
+    assert not any("parked" in note for note in notes)
+
+
+def test_mouse_borrow_without_park_restores_origin_inside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("click button", max_duration=2.0) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (500, 300)
+    assert not any("parked" in note for note in notes)

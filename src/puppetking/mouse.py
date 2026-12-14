@@ -84,6 +84,13 @@ def client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
     return pt.x, pt.y
 
 
+def client_size(hwnd: int) -> tuple[int, int]:
+    _ensure_dpi()
+    rect = wintypes.RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    return rect.right, rect.bottom
+
+
 def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> None:
     user32.PostMessageW(hwnd, msg, wparam, lp)
 
@@ -255,8 +262,20 @@ class Mouse:
         return self._hooks
 
     @contextmanager
-    def borrow(self, reason: str, max_duration: float = 3.0) -> Iterator[Loan]:
-        """Borrow the mouse for the duration of the block and always restore it."""
+    def borrow(
+        self,
+        reason: str,
+        max_duration: float = 3.0,
+        *,
+        park: tuple[int, int] | None = None,
+    ) -> Iterator[Loan]:
+        """Borrow the mouse for the duration of the block and always restore it.
+
+        When ``park`` (client coordinates ``(x, y)``) is given and the pointer
+        started inside the game window's client area, the pointer is moved to
+        ``park`` instead of returning to its original position. This avoids
+        leaving the pointer over the map where it can trigger a tooltip.
+        """
         if self.policy == "keyboard_only":
             msg = f"mouse loan refused (keyboard_only): {reason}"
             self.log(msg)
@@ -308,10 +327,21 @@ class Mouse:
             yield Loan(self.hwnd, hooks, expired)
         finally:
             timer.cancel()
+            parked_at: tuple[int, int] | None = None
             try:
-                set_cursor_position(*origin)
+                target = origin
+                if park is not None:
+                    cw, ch = client_size(self.hwnd)
+                    left, top = client_to_screen(self.hwnd, 0, 0)
+                    right, bottom = client_to_screen(self.hwnd, cw, ch)
+                    if left <= origin[0] < right and top <= origin[1] < bottom:
+                        target = client_to_screen(self.hwnd, *park)
+                        parked_at = target
+                set_cursor_position(*target)
             finally:
                 hooks.active = False
+            if parked_at is not None:
+                self.log(f"loan: pointer parked at ({parked_at[0]}, {parked_at[1]})")
             duration = time.monotonic() - started
             if hooks.aborted:
                 status = "cut by Pause key"

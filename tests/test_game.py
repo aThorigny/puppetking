@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -389,6 +390,8 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, m
     )
 
     game = Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
+    assert game.save_name == "my_save"
+    assert game.save_date == "1066.9.15"
     assert game._dlc_load_created == dlc_load
     assert dlc_load.is_file()
     game.close()
@@ -1893,3 +1896,206 @@ def test_advance_rejects_non_positive_days(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         game.advance(-5)
     assert commands == []
+
+
+# --- Reload (issue #114) -----------------------------------------------------
+
+
+class _FakeReloadScreen:
+    def __init__(
+        self,
+        positions_map: dict[str, tuple[int, int]],
+        panel_lines: list[str],
+        load_pos: tuple[int, int] | None = (1500, 900),
+    ):
+        self.positions_map = dict(positions_map)
+        self.panel_lines = list(panel_lines)
+        self.load_pos = load_pos
+        self._panel_img = object()
+
+    def wait_for_position(self, expected: str, timeout: float = 10.0, **_kwargs) -> tuple[int, int]:
+        if expected not in self.positions_map:
+            raise PilotError(f"text not found on screen after {timeout:g} s: {expected!r}")
+        return self.positions_map[expected]
+
+    def wait_for_text(self, expected: str, timeout: float = 10.0, **_kwargs):
+        if not any(expected.lower() in line.lower() for line in self.panel_lines):
+            raise PilotError(f"expected text not found after {timeout:g} s: {expected!r}")
+        return self._panel_img
+
+    def read(self, zone=None, image=None) -> list[str]:
+        return list(self.panel_lines)
+
+    def find(self, expected: str, zone=None, image=None, **_kwargs) -> tuple[int, int] | None:
+        if expected == game_mod._RELOAD_LOAD:
+            return self.load_pos
+        return None
+
+
+class _FakeReloadMouse:
+    def __init__(self, policy: str = "autonomous", on_click=None):
+        self.policy = policy
+        self.on_click = on_click
+        self.loans: list[tuple[str, tuple[int, int] | None]] = []
+        self.clicks: list[tuple[int, int]] = []
+
+    @contextmanager
+    def borrow(self, reason: str, max_duration: float = 3.0, *, park=None):
+        self.loans.append((reason, park))
+        mouse_ref = self
+
+        class _FakeLoan:
+            def click(self, x: int, y: int) -> None:
+                mouse_ref.clicks.append((x, y))
+                if mouse_ref.on_click is not None:
+                    mouse_ref.on_click(len(mouse_ref.clicks), x, y)
+
+        yield _FakeLoan()
+
+
+def _game_for_reload(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    initial_log: str = "[00:00:01] Setting idler 'In Game'\n",
+    positions_map: dict[str, tuple[int, int]] | None = None,
+    panel_lines: list[str] | None = None,
+    load_pos: tuple[int, int] | None = (1500, 900),
+    policy: str = "autonomous",
+    on_click=None,
+    save_name: str | None = "pk_lab",
+    save_date: str | None = "1066.9.15",
+    current_date: str | None = "1067.3.1",
+    probe_date: str = "1066.9.15",
+):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, initial_log)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod.mouse, "client_size", lambda hwnd: (1920, 1080))
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        tmp_path / "out",
+        current_date,
+    )
+    game.hwnd = 1234
+    game.save_name = save_name
+    game.save_date = save_date
+    game._keys = _FakeConsoleInput(lambda _: None)
+    game.screen = _FakeReloadScreen(
+        positions_map
+        if positions_map is not None
+        else {"Load Game": (960, 540), "pk_lab": (400, 300)},
+        panel_lines if panel_lines is not None else ["Filename: pk_lab", "Load"],
+        load_pos=load_pos,
+    )
+    game.mouse = _FakeReloadMouse(policy=policy, on_click=on_click)
+    monkeypatch.setattr(game, "_probe_date", lambda timeout=30: probe_date)
+    return game, debug_log_path
+
+
+def test_reload_success(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    game.reload()
+
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.mouse.clicks == [(960, 540), (400, 300), (1500, 900)]
+    assert [park for _, park in game.mouse.loans] == [None, None, (960, -16)]
+    assert game.date == "1066.9.15"
+
+
+def test_reload_wrong_filename_does_not_click_load(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: other_save", "Load"],
+    )
+    with pytest.raises(PilotError, match="wrong save"):
+        game.reload()
+    assert len(game.mouse.clicks) == 2
+
+
+def test_reload_missing_save_entry_stops_after_first_click(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        positions_map={"Load Game": (960, 540)},
+    )
+    with pytest.raises(PilotError):
+        game.reload()
+    assert len(game.mouse.clicks) == 1
+
+
+def test_reload_keyboard_only_refused_before_any_key(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, policy="keyboard_only")
+    with pytest.raises(PilotError, match="keyboard_only"):
+        game.reload()
+    assert game._keys.scancodes == []
+    assert game.mouse.clicks == []
+
+
+def test_reload_missing_in_game_line_times_out_and_clears_date(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    with pytest.raises(PilotError, match="In Game"):
+        game.reload(timeout=0.05)
+    assert game.date is None
+
+
+def test_reload_ignores_in_game_line_before_start(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        initial_log=(
+            "[00:00:00] Setting idler 'Load Save'\n"
+            "[00:00:01] Setting idler 'In Game'\n"
+        ),
+        on_click=_on_click,
+    )
+    with pytest.raises(PilotError, match="In Game"):
+        game.reload(timeout=0.05)
+    assert game.date is None
+
+
+def test_reload_unknown_starting_save_sends_no_key(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, save_name=None)
+    with pytest.raises(PilotError, match="starting save unknown"):
+        game.reload()
+    assert game._keys.scancodes == []
+
+
+def test_reload_mismatched_probed_date_raises_and_clears_date(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        on_click=_on_click,
+        probe_date="1067.5.1",
+    )
+    with pytest.raises(PilotError, match="in-game date"):
+        game.reload()
+    assert game.date is None
