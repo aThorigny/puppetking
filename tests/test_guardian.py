@@ -168,6 +168,7 @@ def test_guardian_resume_handles_legacy_snapshot_without_absent_key(tmp_path):
     report = Guardian.resume(user_dir, backups).restore(output)
     assert report.removed == []
     assert report.anomalies == []
+    assert (user_dir / "dlc_load.json").exists()
 
 
 def test_guardian_reports_anomaly_when_moving_created_dlc_load_fails(tmp_path, monkeypatch):

@@ -20,7 +20,7 @@ Before launch, `Guardian.protect()` records the size and timestamp of every file
 - all `autosave*.ck3` files,
 - `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`.
 
-If `dlc_load.json` did not exist before launch (for example, during a modded run), `Guardian.protect()` records its absence.
+If `dlc_load.json` did not exist before launch (for example, if you have never enabled a mod), `Guardian.protect()` records its absence; `Game.launch(mods=...)` then creates one for the run.
 
 When `game.close()` runs (automatically on exiting the `with` block):
 

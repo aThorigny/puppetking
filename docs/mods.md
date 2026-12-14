@@ -28,7 +28,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_m
 
 Before launching `ck3.exe`, Puppet King writes `enabled_mods` in `dlc_load.json` while keeping your existing `disabled_dlcs`. After the save finishes loading, it confirms every requested mod from its `<display name>|mod/<name>.mod|Enabled` line in `logs/debug.log`. If any mod is not confirmed, `Game.launch` raises `PilotError` naming the mod, closes the game, and restores your player files.
 
-When the run ends, Puppet King restores `dlc_load.json` as it was before launch. If you did not have a `dlc_load.json` file, the one created for the run is deleted.
+When the run ends, Puppet King restores `dlc_load.json` as it was before launch. If you did not have a `dlc_load.json` file, the one created for the run is moved to `<output>/dlc_load.created.json`, so it no longer affects your own games.
 
 ## Reading the Game's Errors
 
