@@ -51,8 +51,8 @@ class FakeGame:
         )
 
     @classmethod
-    def launch(cls, save, *, output, mods=()):
-        cls.calls.append(("launch", save, Path(output), tuple(mods)))
+    def launch(cls, save, *, output, mods=(), options=()):
+        cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         if cls.launch_error is not None:
             raise cls.launch_error
         return cls(Path(output))
@@ -175,7 +175,7 @@ def test_one_launch_for_many_tests(pytester, run, fake_game):
     result = run("--run-game", "--ck3-save", "test_save", "--ck3-mods", "a", "--ck3-mods", "b")
     result.assert_outcomes(passed=2)
     assert fake_game == [
-        ("launch", "test_save", pytester.path / "puppetking-results", ("a", "b")),
+        ("launch", "test_save", pytester.path / "puppetking-results", ("a", "b"), ()),
         ("close",),
     ]
 
@@ -184,6 +184,50 @@ def test_output_folder_option(pytester, run, fake_game):
     pytester.makepyfile(TWO_GAME_TESTS)
     run("--run-game", "--ck3-save", "s", "--ck3-output", "out").assert_outcomes(passed=2)
     assert fake_game[0][2] == pytester.path / "out"
+
+
+def test_ck3_options_passed_to_launch_in_order(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run(
+        "--run-game",
+        "--ck3-save",
+        "test_save",
+        "--ck3-option=-userdir=C:/ck3-test/user/",
+        "--ck3-option=-debug_mode",
+    )
+    result.assert_outcomes(passed=2)
+    assert fake_game == [
+        (
+            "launch",
+            "test_save",
+            pytester.path / "puppetking-results",
+            (),
+            ("-userdir=C:/ck3-test/user/", "-debug_mode"),
+        ),
+        ("close",),
+    ]
+
+
+def test_ck3_options_defaults_to_empty_tuple(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=2)
+    assert fake_game[0][4] == ()
+
+
+def test_ck3_options_fixture_returns_tuple(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_fixture_value(ck3_options):
+    assert ck3_options == ("-userdir=C:/ck3-test/user/", "-debug_mode")
+"""
+    )
+    result = run(
+        "--ck3-option=-userdir=C:/ck3-test/user/",
+        "--ck3-option=-debug_mode",
+    )
+    result.assert_outcomes(passed=1)
+    assert fake_game == []
 
 
 def test_game_is_closed_after_a_failure(pytester, run, fake_game):

@@ -11,6 +11,9 @@ The `[T]` measurements below were first made with the tool Puppet King was extra
 - **`-loadsave=<name>`** (without `.ck3`) loads the specified save directly without navigating the main menu.
 - **`-disable_ai`** disables AI at startup: running the toggle command `AI.Enabled` replies `Enabled` on the first call when `-disable_ai` was passed, and `Disabled` without it (measured on a save made with an older game version, [#29](https://github.com/aThorigny/puppetking/issues/29); in the 13 December 2026 session the first `AI.Enabled` after `-disable_ai` wrote no line in `debug.log` within 60 s, see below).
 - **`--run_console_action="<cmd>"`** runs on the main menu before any save is loaded and then exits the game, so it cannot be used for in-game test runs.
+- **`-userdir=<folder>/`** (with a trailing slash) changes the game's user directory so saves, settings, logs, and mods are stored in `<folder>` (CK3 1.21.1.1, Windows 11).
+- **`userdir.txt`**: a `userdir.txt` file placed next to `ck3.exe` or at the game root directory is ignored by the game (CK3 1.21.1.1, Windows 11).
+- **`-skip -bookmark=<bookmark> -play=<title>`**: starts a new game directly without going through the main menu (CK3 1.21.1.1, Windows 11).
 - **`logs/debug.log`** is recreated at launch. The line `Setting idler 'In Game'` signals that the save is loaded and the game UI is active.
 - **Background keystrokes**: `WM_KEYDOWN` / `WM_KEYUP` and `WM_CHAR` messages posted to the CK3 window are processed even when another window is in the foreground.
 - **Console key side effect**: toggling the console open also types the key's character into the console input field. Puppet King clears the input line with Backspace before typing each command.
@@ -71,6 +74,7 @@ The following behaviors are plausible or partially inferred, and remain to be me
 - `[?]` **QWERTY letter shortcuts**: virtual key codes for letter shortcuts were measured on AZERTY; QWERTY follows the same Win32 rule but has not yet been measured in-game.
 - `[?]` **`run` with a missing file**: the console reply when the file named by `run <file>` does not exist in `<CK3 user directory>\run\` remains to be measured.
 - `[?]` **Reloading a save in a running game**: the console commands `ReloadSave`, `load_game <save>`, `loadsave <save>`, and `reload save` were tried in-game and none started loading (no loading line in `debug.log` within 30 s, the game kept running) `[T]`; reloading through the load menu remains to be measured.
+- `[?]` **`-userdir=<folder>` without a trailing slash**: whether `-userdir=<folder>` works without a trailing `/` has not yet been measured in-game.
 
 ## See Also
 

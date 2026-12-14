@@ -44,6 +44,30 @@ print(report)
 
 3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
 
+## Running Tests on a Separate Copy of the Game
+
+To keep automated runs completely separate from your Steam installation and personal user folder, you can run them against a separate copy of the game:
+
+1. Copy the game installation folder to another location (this is a manual copy; Puppet King does not copy the game for you).
+2. Set `CK3_EXE` to the copy's `ck3.exe` and `CK3_USER_DIR` to a dedicated test user directory.
+3. Pass `--ck3-option=-userdir=<that same folder>/` (with a trailing slash): CK3 stores saves, settings, logs, and mods in that directory (`[T]` CK3 1.21.1.1, Windows 11; the form without a trailing slash is not measured `[?]`). `CK3_USER_DIR` and `-userdir=` must point to the **same** folder, otherwise Puppet King looks for the save and `debug.log` in the wrong place (Puppet King does not check that they match).
+4. Do not rely on `userdir.txt`: a `userdir.txt` file placed next to `ck3.exe` or at the game root directory is ignored (`[T]` CK3 1.21.1.1, Windows 11).
+5. To create a clean test save, launch the copy once with `-skip -bookmark=<bookmark> -play=<title>` (starts a new game without the main menu, `[T]` CK3 1.21.1.1, Windows 11), then save the game.
+
+Example in PowerShell:
+
+```powershell
+$env:CK3_EXE = "C:/ck3-test/game/binaries/ck3.exe"
+```
+
+```powershell
+$env:CK3_USER_DIR = "C:/ck3-test/user"
+```
+
+```powershell
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-option=-userdir=C:/ck3-test/user/
+```
+
 ## See Also
 
 - [Documentation Index](README.md)
