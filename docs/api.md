@@ -538,7 +538,7 @@ Extract `meta_date` from the plaintext header of a non-Ironman save.
 pip install "puppetking[pytest]"
 ```
 
-The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds a `game` marker, a `game` fixture and seven options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds a `game` marker, a `game` fixture and eight options:
 
 | Option | Meaning |
 |---|---|
@@ -549,6 +549,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
+| `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
 
 ```python
 def test_console_answers(game):
@@ -569,7 +570,7 @@ When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) i
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
 
-- the seven options above, listed in `pytest --help`;
+- the eight options above, listed in `pytest --help`;
 - the `game` marker;
 - the `game`, `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` fixtures.
 

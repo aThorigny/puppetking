@@ -23,6 +23,9 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
     Do not save the game when a test fails.
 ``--ck3-fail-on-errors``
     Fail a test that adds lines to the game's ``error.log``.
+``--ck3-fail-on-mod-loading-errors``
+    Fail the run when ``error.log`` lines written while loading name a file of a
+    mod given with ``--ck3-mods``.
 
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
@@ -47,6 +50,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from puppetking import __version__
+from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
 from puppetking.report import RunInfo, TestRecord, write_report
 
 if TYPE_CHECKING:
@@ -74,6 +78,8 @@ class _SessionState:
     records: dict[str, TestRecord] = field(default_factory=dict)
     errors_seen: int = 0
     loading_errors: list[str] = field(default_factory=list)
+    mod_loading_errors: list[str] = field(default_factory=list)
+    mod_problems: list[str] = field(default_factory=list)
     pending_errors: list[str] = field(default_factory=list)
     game_closed: bool = False
     shutdown_errors: list[str] = field(default_factory=list)
@@ -285,9 +291,36 @@ class _RunCollector:
         elif report.outcome == "passed" and wasxfail and record.outcome == "passed":
             record.outcome = "xpassed"
 
+    def _check_mod_loading_errors(self, session: pytest.Session) -> None:
+        if not session.config.getoption("--ck3-fail-on-mod-loading-errors"):
+            return
+        state = session.config.stash.get(_STATE_KEY, None)
+        if state is None or not (state.mod_loading_errors or state.mod_problems):
+            return
+        if session.exitstatus == 0:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        tr = session.config.pluginmanager.get_plugin("terminalreporter")
+
+        def _emit(msg: str) -> None:
+            if tr is not None:
+                tr.write_line(msg)
+            else:
+                sys.stderr.write(msg + "\n")
+
+        if state.mod_loading_errors:
+            n = len(state.mod_loading_errors)
+            first = state.mod_loading_errors[0]
+            _emit(
+                f"Puppet King: {n} error.log line(s) from the mod's own files "
+                f"while loading (--ck3-fail-on-mod-loading-errors); first: {first}"
+            )
+        for problem in state.mod_problems:
+            _emit(f"Puppet King: could not check the mod's files: {problem}")
+
     @pytest.hookimpl(hookwrapper=True, trylast=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> Iterator[None]:
         del exitstatus
+        self._check_mod_loading_errors(session)
         try:
             yield
         finally:
@@ -327,6 +360,8 @@ class _RunCollector:
                 launch_error=state.launch_error,
                 guardian_unavailable=state.guardian_unavailable,
                 loading_errors=list(state.loading_errors),
+                mod_loading_errors=list(state.mod_loading_errors),
+                mod_problems=list(state.mod_problems),
                 shutdown_errors=list(state.shutdown_errors),
             )
             report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
@@ -401,6 +436,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="fail a test that adds lines to the game's error.log",
+    )
+    group.addoption(
+        "--ck3-fail-on-mod-loading-errors",
+        action="store_true",
+        default=False,
+        help=(
+            "fail the run when error.log lines written while loading "
+            "name a file of a mod given with --ck3-mods"
+        ),
     )
 
 
@@ -510,6 +554,21 @@ def game(
     errors = _game_errors(running)
     state.loading_errors = list(errors)
     state.errors_seen = len(errors)
+    if pytestconfig.getoption("--ck3-fail-on-mod-loading-errors") and ck3_mods:
+        try:
+            user_dir = getattr(getattr(running, "guardian", None), "user_dir", None)
+            if user_dir is None:
+                state.mod_problems.append("the user directory is unknown")
+            else:
+                dirs: list[Path] = []
+                for mod in ck3_mods:
+                    try:
+                        dirs.append(mod_dir(Path(user_dir), mod))
+                    except ModDescriptorError as exc:
+                        state.mod_problems.append(str(exc))
+                state.mod_loading_errors = mod_errors(state.loading_errors, dirs)
+        except Exception as exc:  # noqa: BLE001 - never break launch
+            state.mod_problems.append(f"{type(exc).__name__}: {exc}")
     try:
         yield running
     finally:

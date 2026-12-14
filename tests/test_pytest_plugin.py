@@ -35,6 +35,7 @@ class FakeGame:
     save_error: ClassVar[Exception | None] = None
     process_returncode: ClassVar[int | None] = None
     saves_dir: ClassVar[Path | None] = None
+    user_dir: ClassVar[Path | None] = None
     error_lines: ClassVar[list[str]] = []
     close_error_lines: ClassVar[list[str]] = []
 
@@ -47,7 +48,8 @@ class FakeGame:
         self.screen = types.SimpleNamespace(captures=[])
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
-            saves_dir=FakeGame.saves_dir or (self.output / "_fake_saves")
+            saves_dir=FakeGame.saves_dir or (self.output / "_fake_saves"),
+            user_dir=FakeGame.user_dir,
         )
 
     @classmethod
@@ -104,6 +106,7 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.save_error = None
     FakeGame.process_returncode = None
     FakeGame.saves_dir = None
+    FakeGame.user_dir = None
     FakeGame.error_lines = []
     FakeGame.close_error_lines = []
     module = types.ModuleType("puppetking.game")
@@ -879,3 +882,120 @@ def test_with_noisy_setup(prepared):
     assert "#### Game errors" in content
     assert "setup boom" in content
     assert "test body should not run" not in content
+
+
+def _setup_fake_mod(base: Path) -> Path:
+    user_dir = base / "ck3_user"
+    mod_root = user_dir / "mod" / "my_mod"
+    script = mod_root / "common" / "scripted_effects" / "a.txt"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("# effect\n", encoding="utf-8")
+    descriptor = user_dir / "mod" / "my_mod.mod"
+    descriptor.write_text('name="My Mod"\npath="mod/my_mod"\n', encoding="utf-8")
+    return user_dir
+
+
+def test_mod_loading_errors_ignored_without_option(pytester, run, fake_game):
+    FakeGame.user_dir = _setup_fake_mod(pytester.path)
+    FakeGame.error_lines = [
+        'Error: "bad" in file: "common/scripted_effects/a.txt" near line: 2',
+    ]
+    pytester.makepyfile(TWO_GAME_TESTS)
+
+    result = run("--run-game", "--ck3-save", "s", "--ck3-mods", "mod/my_mod.mod")
+    assert result.ret == 0
+    result.assert_outcomes(passed=2)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "## Mod errors during loading" not in content
+
+
+def test_fail_on_mod_loading_errors_fails_run_without_failing_tests(pytester, run, fake_game):
+    FakeGame.user_dir = _setup_fake_mod(pytester.path)
+    mod_line = 'Error: "bad" in file: "common/scripted_effects/a.txt" near line: 2'
+    vanilla_line = 'Error: "base" in file: "common/other/vanilla.txt" near line: 9'
+    FakeGame.error_lines = [vanilla_line, mod_line]
+    pytester.makepyfile(TWO_GAME_TESTS)
+
+    result = run(
+        "--run-game",
+        "--ck3-save",
+        "s",
+        "--ck3-mods",
+        "mod/my_mod.mod",
+        "--ck3-fail-on-mod-loading-errors",
+    )
+    assert result.ret == 1
+    result.assert_outcomes(passed=2)
+    result.stdout.fnmatch_lines(["*from the mod's own files*"])
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "## Mod errors during loading" in content
+    assert "1 line(s) from the mod's own files while the save was loading." in content
+    mod_section = content.split("## Mod errors during loading", 1)[1].split("\n## ", 1)[0]
+    assert mod_line in mod_section
+    assert vanilla_line not in mod_section
+
+
+def test_fail_on_mod_loading_errors_passes_when_only_base_game_errors(pytester, run, fake_game):
+    FakeGame.user_dir = _setup_fake_mod(pytester.path)
+    FakeGame.error_lines = [
+        'Error: "base" in file: "common/other/vanilla.txt" near line: 9',
+    ]
+    pytester.makepyfile(TWO_GAME_TESTS)
+
+    result = run(
+        "--run-game",
+        "--ck3-save",
+        "s",
+        "--ck3-mods",
+        "mod/my_mod.mod",
+        "--ck3-fail-on-mod-loading-errors",
+    )
+    assert result.ret == 0
+    result.assert_outcomes(passed=2)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "## Mod errors during loading" not in content
+
+
+def test_fail_on_mod_loading_errors_fails_on_unreadable_descriptor(pytester, run, fake_game):
+    user_dir = pytester.path / "ck3_user"
+    user_dir.mkdir()
+    FakeGame.user_dir = user_dir
+    FakeGame.error_lines = []
+    pytester.makepyfile(TWO_GAME_TESTS)
+
+    result = run(
+        "--run-game",
+        "--ck3-save",
+        "s",
+        "--ck3-mods",
+        "mod/missing.mod",
+        "--ck3-fail-on-mod-loading-errors",
+    )
+    assert result.ret == 1
+    result.assert_outcomes(passed=2)
+    result.stdout.fnmatch_lines(["*could not check the mod's files*"])
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert "## Mod errors during loading" in content
+    assert "Could not check" in content
+
+
+def test_fail_on_mod_loading_errors_does_nothing_when_game_never_launched(
+    pytester, run, fake_game
+):
+    pytester.makepyfile("def test_offline():\n    pass\n")
+
+    result = run(
+        "--run-game",
+        "--ck3-save",
+        "s",
+        "--ck3-mods",
+        "mod/missing.mod",
+        "--ck3-fail-on-mod-loading-errors",
+    )
+    assert result.ret == 0
+    result.assert_outcomes(passed=1)
+    assert fake_game == []
