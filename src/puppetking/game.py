@@ -561,7 +561,13 @@ class Game:
             is_duplicate = bool(lines_before) and lines_before[-1] == target
         if is_duplicate:
             sep = _DATE_PROBES[0] if target != _DATE_PROBES[0] else _DATE_PROBES[1]
-            self.run(sep, timeout=timeout)
+            try:
+                self.run(sep, timeout=timeout)
+            except PilotError as exc:
+                raise PilotError(
+                    f"separator {sep!r} before repeated command {command!r} not confirmed: "
+                    f"{command!r} was not sent"
+                ) from exc
         before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
         self._type_command(command)
         deadline = time.time() + timeout
@@ -605,7 +611,8 @@ class Game:
             raise LogTimeout(
                 f"no 'Running console command: {target}' line in debug.log after {timeout:.0f} s: "
                 "some console commands (such as 'effect ...') write no such line, so their reply "
-                f"cannot be read from debug.log; see docs/api.md (Game.response) ({exc})"
+                "cannot be read from debug.log; "
+                f"check its effect another way (screen capture, save, errors()) ({exc})"
             ) from exc
         try:
             reply = self.debug_log.wait_for(

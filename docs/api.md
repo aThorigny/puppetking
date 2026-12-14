@@ -91,7 +91,7 @@ def run(self, command: str, timeout: float = 15) -> None
 
 Type a command into the console and wait for confirmation.
 
-Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` (and therefore appears in `report.md`).
+Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` (and therefore appears in `report.md`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
 
 Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
 

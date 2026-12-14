@@ -431,6 +431,26 @@ def test_run_new_command_unchanged(tmp_path, monkeypatch):
     assert [cmd for _, cmd in game.history] == ["tick_day 10"]
 
 
+def _ck3_like_history(hist: Path, typed: list[str], mtime: list[int]):
+    """Return a fake console callback that mirrors CK3's console_history.txt behavior."""
+
+    def _on_enter(cmd: str) -> None:
+        typed.append(cmd)
+        lines = [
+            line.strip()
+            for line in hist.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if lines and lines[-1] == cmd.strip():
+            return
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(f"{cmd}\n")
+        mtime[0] += 1_000_000_000
+        os.utime(hist, ns=(mtime[0], mtime[0]))
+
+    return _on_enter
+
+
 def test_run_duplicate_sends_separator_first(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
@@ -445,18 +465,7 @@ def test_run_duplicate_sends_separator_first(tmp_path, monkeypatch):
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
     typed: list[str] = []
-
-    def _simulate_game(cmd: str) -> None:
-        typed.append(cmd)
-        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
-        if lines and lines[-1] == cmd.strip():
-            return
-        with hist.open("a", encoding="utf-8") as f:
-            f.write(f"{cmd}\n")
-        mtime[0] += 1_000_000_000
-        os.utime(hist, ns=(mtime[0], mtime[0]))
-
-    game._keys = _FakeConsoleInput(_simulate_game)
+    game._keys = _FakeConsoleInput(_ck3_like_history(hist, typed, mtime))
 
     game.run("AI.Enabled")
     assert typed == [game_mod._DATE_PROBES[0], "AI.Enabled"]
@@ -476,18 +485,7 @@ def test_run_duplicate_of_probe_uses_other_probe(tmp_path, monkeypatch):
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
     typed: list[str] = []
-
-    def _simulate_game(cmd: str) -> None:
-        typed.append(cmd)
-        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
-        if lines and lines[-1] == cmd.strip():
-            return
-        with hist.open("a", encoding="utf-8") as f:
-            f.write(f"{cmd}\n")
-        mtime[0] += 1_000_000_000
-        os.utime(hist, ns=(mtime[0], mtime[0]))
-
-    game._keys = _FakeConsoleInput(_simulate_game)
+    game._keys = _FakeConsoleInput(_ck3_like_history(hist, typed, mtime))
 
     game.run(game_mod._DATE_PROBES[0])
     assert typed == [game_mod._DATE_PROBES[1], game_mod._DATE_PROBES[0]]
@@ -524,6 +522,26 @@ def test_run_duplicate_not_confirmed_raises(tmp_path, monkeypatch):
     assert typed.count("AI.Enabled") == 1
 
 
+def test_run_duplicate_separator_not_confirmed_sends_nothing_else(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, "AI.Enabled\n")
+    debug_log = DebugLog(tmp_path / "debug.log")
+
+    orig_sleep = time.sleep
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.02)))
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
+    typed: list[str] = []
+    game._keys = _FakeConsoleInput(typed.append)
+
+    with pytest.raises(PilotError, match="was not sent"):
+        game.run("AI.Enabled", timeout=0.1)
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert game.history == []
+
+
 def test_run_not_duplicate_sends_no_separator(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
@@ -536,19 +554,39 @@ def test_run_not_duplicate_sends_no_separator(tmp_path, monkeypatch):
     guardian = Guardian(user_dir, tmp_path / "backups")
     game = Game(_FakeRunningProcess(), debug_log, guardian, tmp_path / "out", None)
     typed: list[str] = []
-
-    def _simulate_game(cmd: str) -> None:
-        typed.append(cmd)
-        with hist.open("a", encoding="utf-8") as f:
-            f.write(f"{cmd}\n")
-        mtime[0] += 1_000_000_000
-        os.utime(hist, ns=(mtime[0], mtime[0]))
-
-    game._keys = _FakeConsoleInput(_simulate_game)
+    game._keys = _FakeConsoleInput(_ck3_like_history(hist, typed, mtime))
 
     game.run("AI.Enabled")
     assert typed == ["AI.Enabled"]
     assert [cmd for _, cmd in game.history] == ["AI.Enabled"]
+
+
+def test_probe_date_after_repeated_probe(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, f"{game_mod._DATE_PROBES[0]}\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", None)
+    typed: list[str] = []
+    record_history = _ck3_like_history(hist, typed, mtime)
+
+    def _simulate_game(cmd: str) -> None:
+        record_history(cmd)
+        if cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:00][D][effectimpl.cpp:973]: DATE: yes - 1066.9.15\n")
+
+    game._keys = _FakeConsoleInput(_simulate_game)
+
+    assert game._probe_date() == "1066.9.15"
+    assert typed == [game_mod._DATE_PROBES[1], game_mod._DATE_PROBES[0]]
 
 
 # --- Console replies ---------------------------------------------------------
