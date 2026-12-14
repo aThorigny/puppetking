@@ -543,3 +543,81 @@ def test_render_mod_loading_errors_with_lines_problem_only_and_empty(tmp_path: P
     )
     empty_md = render(empty, [], output_dir)
     assert "## Mod errors during loading" not in empty_md
+
+
+def test_render_command_and_capture_step_suffixes(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    cap_plain = output_dir / "captures" / "cap_plain.png"
+    cap_step = output_dir / "captures" / "cap_step.png"
+    cap_tail = output_dir / "captures" / "cap_tail.png"
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.16",
+    )
+    test = TestRecord(
+        nodeid="tests/test_mod.py::test_steps",
+        outcome="failed",
+        duration=1.0,
+        commands=["observe", "tick_day 1", "tick_day 2", "tick_day 3"],
+        captures=[cap_plain, cap_step, cap_tail],
+        command_steps=[
+            (),
+            ("advance",),
+            ("advance", "first day"),
+        ],
+        capture_steps=[
+            (),
+            ("advance", "first day"),
+        ],
+    )
+
+    md = render(run, [test], output_dir)
+    lines = md.splitlines()
+
+    assert "- `observe`" in lines
+    assert "- `tick_day 1` (step: advance)" in lines
+    assert "- `tick_day 2` (step: advance > first day)" in lines
+    assert "- `tick_day 3`" in lines
+    assert "- [cap_plain.png](<captures/cap_plain.png>)" in lines
+    assert "- [cap_step.png](<captures/cap_step.png>) (step: advance > first day)" in lines
+    assert "- [cap_tail.png](<captures/cap_tail.png>)" in lines
+
+
+def test_render_sanitizes_step_names(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.9.15",
+    )
+    test = TestRecord(
+        nodeid="tests/test_mod.py::test_step_sanitize",
+        outcome="passed",
+        duration=0.1,
+        commands=["tick_day 1"],
+        command_steps=[(f"load {output_dir / 'save.ck3'}\nline2",)],
+    )
+
+    md = render(run, [test], output_dir)
+
+    assert "- `tick_day 1` (step: load save.ck3 line2)" in md.splitlines()
+    assert str(output_dir) not in md
+    assert output_dir.as_posix() not in md
+
+
+def test_render_escapes_markdown_in_step_names(tmp_path):
+    record = TestRecord(
+        nodeid="t.py::test_x",
+        outcome="passed",
+        duration=0.1,
+        commands=["observe"],
+        command_steps=[("[click](https://example.com) <b>x</b> *bold*",)],
+    )
+    md = render(RunInfo(puppetking_version="0", save="s", start_date=None, end_date=None), [record], tmp_path)
+    assert (
+        r"- `observe` (step: \[click\]\(https://example.com\) \<b\>x\</b\> \*bold\*)"
+        in md.splitlines()
+    )

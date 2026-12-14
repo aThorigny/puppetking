@@ -45,6 +45,7 @@ class FakeGame:
         self.report: Report | None = None
         self.history: list[types.SimpleNamespace] = []
         self.current_step: str | None = None
+        self.current_step_path: tuple[str, ...] = ()
         self.screen = types.SimpleNamespace(captures=[])
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
@@ -62,15 +63,23 @@ class FakeGame:
     @contextmanager
     def step(self, name: str):
         previous = self.current_step
+        previous_path = self.current_step_path
         self.current_step = name
+        self.current_step_path = (*previous_path, name)
         try:
             yield
         finally:
             self.current_step = previous
+            self.current_step_path = previous_path
 
     def run(self, command: str) -> None:
         self.history.append(
-            types.SimpleNamespace(time=0.0, command=command, step=self.current_step)
+            types.SimpleNamespace(
+                time=0.0,
+                command=command,
+                step=self.current_step,
+                step_path=self.current_step_path,
+            )
         )
         if command.startswith("err:"):
             FakeGame.error_lines.append(command.removeprefix("err:"))
@@ -512,7 +521,7 @@ def test_boom(game):
 
     content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
     assert f"Failure save: [{save_name}.ck3](<{save_name}.ck3>)" in content
-    assert f"- `save {save_name}`" in content
+    assert f"- `save {save_name}`" in content.splitlines()
 
 
 def test_no_failure_save_on_passing_test(pytester, run, fake_game):
@@ -999,3 +1008,85 @@ def test_fail_on_mod_loading_errors_does_nothing_when_game_never_launched(
     assert result.ret == 0
     result.assert_outcomes(passed=1)
     assert fake_game == []
+
+
+def test_named_steps_inside_test_appear_in_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_nested_steps(game):
+    game.run("observe")
+    with game.step("advance"):
+        game.run("tick_day 1")
+        with game.step("first day"):
+            game.run("tick_day 2")
+            cap = game.output / "captures" / "failure_nested.png"
+            game.screen.captures.append(
+                types.SimpleNamespace(
+                    time=0.0,
+                    path=cap,
+                    step=game.current_step,
+                    step_path=game.current_step_path,
+                )
+            )
+"""
+    )
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=1)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    lines = content.splitlines()
+    assert "- `observe`" in lines
+    assert "- `tick_day 1` (step: advance)" in lines
+    assert "- `tick_day 2` (step: advance > first day)" in lines
+    assert (
+        "- [failure_nested.png](<captures/failure_nested.png>) (step: advance > first day)"
+        in lines
+    )
+
+
+def test_fixture_commands_stay_under_the_test_in_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def prepared(game):
+    game.run("setup cmd")
+    with game.step("prep"):
+        game.run("prep cmd")
+    yield
+    game.run("teardown cmd")
+
+def test_launches_the_game(game):
+    pass
+
+def test_uses_fixture(game, prepared):
+    game.run("body cmd")
+"""
+    )
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=2)
+
+    # The game is launched during the first test's setup, so use the second test.
+    lines = (pytester.path / "puppetking-results" / "report.md").read_text(
+        encoding="utf-8"
+    ).splitlines()
+    commands = [line for line in lines if line.startswith("- `")]
+    assert commands == [
+        "- `setup cmd`",
+        "- `prep cmd` (step: prep)",
+        "- `body cmd`",
+        "- `teardown cmd`",
+    ]
+
+
+def test_step_named_after_another_test_stays_with_its_own_test():
+    nodeids = {"t.py::test_a", "t.py::test_b"}
+    entry = types.SimpleNamespace(step="t.py::test_b", step_path=("t.py::test_a", "t.py::test_b"))
+    assert plugin._steps_inside(entry, "t.py::test_a", nodeids) == ("t.py::test_b",)
+    assert plugin._steps_inside(entry, "t.py::test_b", nodeids) is None
+    legacy = types.SimpleNamespace(step="t.py::test_a")
+    assert plugin._steps_inside(legacy, "t.py::test_a", nodeids) == ()
+    assert plugin._steps_inside(types.SimpleNamespace(step=None), "t.py::test_a", nodeids) is None

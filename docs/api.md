@@ -63,8 +63,9 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
 | `report` | `Report \| None` | Restoration summary populated by `close()`. |
-| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including the `effect debug_log_date = yes` probes sent by `advance()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, and `.step`. The step is not part of the tuple: comparing, slicing or serialising an entry as a tuple drops it, so read `.step` explicitly. |
+| `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including the `effect debug_log_date = yes` probes sent by `advance()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, `.step`, and `.step_path` (full active step path, outermost first). The step attributes are not part of the tuple: comparing, slicing or serialising an entry as a tuple drops them, so read `.step` or `.step_path` explicitly. |
 | `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
+| `current_step_path` | `tuple[str, ...]` | Path of active `step(...)` blocks, outermost first, or `()` outside any step. |
 
 ### `Game` Methods
 
@@ -75,7 +76,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 def step(self, name: str) -> Iterator[None]
 ```
 
-Label commands recorded in `history` and failure captures recorded in `screen.captures` inside the `with` block. Steps can be nested: the inner step takes precedence, and the previous step name is restored on exit (even if an exception is raised). Logs `step start: <name>` and `step end: <name>` to `pilot_log.txt`. Raises `ValueError` if `name` is empty or whitespace-only.
+Label commands recorded in `history` and failure captures recorded in `screen.captures` inside the `with` block. Steps can be nested: the inner step takes precedence in `current_step` and `.step`, while the full path of active steps (outermost first) is kept in `current_step_path` and each entry's `.step_path`, and the previous step state is restored on exit (even if an exception is raised). Logs `step start: <name>` and `step end: <name>` to `pilot_log.txt`. Raises `ValueError` if `name` is empty or whitespace-only.
 
 ```python
 with game.step("open the console"):
@@ -258,16 +259,17 @@ def __init__(
     language: str = "en",
     *,
     step: Callable[[], str | None] | None = None,
+    step_path: Callable[[], tuple[str, ...]] | None = None,
 )
 ```
 
-`step` is an optional zero-argument callable returning the current step name (`Game.launch()` passes `lambda: game.current_step`).
+`step` is an optional zero-argument callable returning the current step name (`Game.launch()` passes `lambda: game.current_step`). `step_path` is an optional zero-argument callable returning the full active step path, outermost first (`Game.launch()` passes `lambda: game.current_step_path`); if omitted, it falls back to `(step,)` when `step` is set, or `()`.
 
 ### `Screen` Attributes
 
 | Attribute | Type | Description |
 |---|---|---|
-| `captures` | `list[CaptureEntry]` | Screenshots saved to disk (such as timeout captures from `wait_for_text()`), each recorded as `CaptureEntry(time, path, step)`. |
+| `captures` | `list[CaptureEntry]` | Screenshots saved to disk (such as timeout captures from `wait_for_text()`), each recorded as `CaptureEntry(time, path, step, step_path)`. |
 
 ### `Screen` Methods
 
