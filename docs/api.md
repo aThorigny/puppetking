@@ -86,12 +86,12 @@ with game.step("open the console"):
 #### `Game.run`
 
 ```python
-def run(self, command: str, timeout: float = 15, duplicate_timeout: float = 60) -> None
+def run(self, command: str, timeout: float = 15) -> None
 ```
 
 Type a command into the console and wait for confirmation.
 
-Confirmation comes from `console_history.txt` (flushed immediately), unless `command` matches the last line already in the history: in that case CK3 does not rewrite `console_history.txt`, so confirmation falls back to `debug.log` (flushed in batches, hence `duplicate_timeout`).
+Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` (and therefore appears in `report.md`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
 
 Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
 
@@ -106,6 +106,8 @@ Return the console reply to the latest `run` of `command`, read from `debug.log`
 If `command` was sent N times through `run`, wait for the N-th `Running console command: <command>` line (`debug.log` is flushed in batches, so it may not be written yet) and read the reply on the next line. If it was never sent through `run`, read the reply to the last such line already in the log, or wait for the first one.
 
 A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds.
+
+**Commands that log nothing.** Some console commands never write a `Running console command:` line to `debug.log` (`effect ...` `[T]` CK3 1.21.1.1; `AI.Enabled` in one of two sessions `[T]`). Calling `response()` on such a command raises `LogTimeout` after `timeout` seconds; the full list of affected commands remains to be measured (`[?]`, issue #97). To verify the effect of those commands, check the game state another way (a screenshot via `game.screen`, a save via `game.save()`, or `game.errors()`).
 
 #### `Game.errors`
 
