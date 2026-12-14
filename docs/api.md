@@ -39,7 +39,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Must be a plaintext (non-Ironman) save. |
 | `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
-| `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is deleted. |
+| `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. |
 | `load_timeout` | `600` | Maximum seconds to wait for `Setting idler 'In Game'` in `logs/debug.log`. |
 | `mouse_policy` | `"shared"` | Mouse loan policy: `"shared"`, `"autonomous"`, or `"keyboard_only"`. |
@@ -209,7 +209,7 @@ Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already runnin
 
 - A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
 - If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `PilotError`.
-- Player files backed up by the guardian are restored once the process exits, unless another CK3 instance is running (then `PilotError`, backups kept; see docs/safety.md), and a `dlc_load.json` created for the run (when the player had none) is deleted. If no anomalies are reported, `<output>/_guardian_backup` is removed.
+- Player files backed up by the guardian are restored once the process exits, unless another CK3 instance is running (then `PilotError`, backups kept; see docs/safety.md), and a `dlc_load.json` created for the run (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). If no anomalies are reported, `<output>/_guardian_backup` is removed.
 
 ### `LoadCheckResult`
 
@@ -472,6 +472,7 @@ class Report:
     restored: list[str]
     moved: list[Path]
     anomalies: list[str]
+    removed: list[str]
 ```
 
 Summary returned by `Guardian.restore`.

@@ -211,13 +211,19 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         reason = " ".join(_sanitize(run.guardian_unavailable, output_dir).splitlines()).strip()
         lines.append(reason)
     elif guardian is None or (
-        not guardian.restored and not guardian.moved and not guardian.anomalies
+        not guardian.restored
+        and not guardian.removed
+        and not guardian.moved
+        and not guardian.anomalies
     ):
         lines.append("Nothing to report.")
     else:
         if guardian.restored:
             restored = ", ".join(_inline_code(name) for name in guardian.restored)
             lines.append(f"- Restored: {restored}")
+        if guardian.removed:
+            removed = ", ".join(_inline_code(name) for name in guardian.removed)
+            lines.append(f"- Removed: {removed}")
         if guardian.moved:
             moved = ", ".join(_inline_code(_relative(path, output_dir)) for path in guardian.moved)
             lines.append(f"- Moved saves: {moved}")
