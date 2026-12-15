@@ -49,6 +49,11 @@ _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
 _RELOAD_FILENAME_RE = re.compile(r"^\s*Filename\s*:\s*(.+?)\s*$", re.IGNORECASE)
 _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
+_RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
+_RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
+_RELOAD_MAX_SCROLLS = 15
+_RELOAD_LIST_OFFSET = 300  # [T] 1920x1080: list centre ~300 px above the checkbox
+_RELOAD_SCROLL_NOTCHES = 3  # [?]
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -860,11 +865,79 @@ class Game:
             raise PilotError(f"could not move {target}")
         return dest
 
+    def _open_pause_menu(self, menu_timeout: float) -> tuple[int, int]:
+        """Send Escape and return the position of ``Load Game``; retry Escape once.
+
+        The first wait polls with ``find`` so that a menu that opens on the
+        second Escape leaves no failure capture behind.
+        """
+        assert self._keys is not None and self.screen is not None
+        self._keys.key(keys.SC_ESCAPE)
+        polls = int(_RELOAD_MENU_RETRY / 0.4) + 1
+        for i in range(polls):
+            if i:
+                time.sleep(0.4)
+            pos = self.screen.find(_RELOAD_LOAD_GAME)
+            if pos is not None:
+                return pos
+        self._log("reload: pause menu not open, sending Escape again")
+        self._keys.key(keys.SC_ESCAPE)
+        return self.screen.wait_for_position(_RELOAD_LOAD_GAME, timeout=menu_timeout)
+
+    def _find_save_entry(self, menu_timeout: float) -> tuple[int, int]:
+        assert self.screen is not None and self.mouse is not None and self.save_name is not None
+        anchor_x, anchor_y = self.screen.wait_for_position(
+            _RELOAD_LIST_ANCHOR,
+            timeout=menu_timeout,
+            exact=False,
+        )
+        prev_texts: list[str] | None = None
+        last_img = None
+        for scroll_idx in range(_RELOAD_MAX_SCROLLS + 1):
+            last_img = self.screen.capture()
+            items = self.screen.positions(image=last_img)
+            above = [
+                (line, (x, y, w, h))
+                for line, (x, y, w, h) in items
+                if y + h // 2 < anchor_y
+            ]
+            pos = screen._find_in_positions(above, self.save_name, exact=True)
+            if pos is not None:
+                return pos
+            above_texts = [screen._normalize(line) for line, _ in above]
+            if prev_texts is not None and above_texts == prev_texts:
+                failure_path = self.screen._save_failure(last_img)
+                image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+                raise PilotError(
+                    f"save {self.save_name!r} not found in the load list "
+                    f"(list did not move after scrolling){image_detail}"
+                )
+            prev_texts = above_texts
+            if scroll_idx == _RELOAD_MAX_SCROLLS:
+                break
+            with self.mouse.borrow("reload: scroll save list", max_duration=3) as loan:
+                loan.scroll(
+                    anchor_x,
+                    anchor_y - _RELOAD_LIST_OFFSET,
+                    _RELOAD_SCROLL_NOTCHES,
+                )
+            time.sleep(0.5)
+
+        failure_path = self.screen._save_failure(last_img)
+        image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+        raise PilotError(
+            f"save {self.save_name!r} not found in the load list "
+            f"after {_RELOAD_MAX_SCROLLS} scrolls{image_detail}"
+        )
+
     def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None:
         """Reload the starting save through the pause menu to reset the session.
 
-        Sends ``Escape`` and performs three OCR-guided clicks via bounded mouse
-        loans (``Load Game`` -> starting save entry -> ``Load``). Before clicking
+        Sends ``Escape`` (retried once if the pause menu does not open) and
+        performs three OCR-guided clicks via bounded mouse loans (``Load Game``
+        -> starting save entry -> ``Load``). If the starting save is not
+        immediately visible in the load list, scrolls down with the mouse wheel
+        (up to 15 scrolls) above ``Show Invalid Savegames``. Before clicking
         ``Load``, checks that the right-hand panel displays ``Filename: <save>``
         matching ``self.save_name`` (English UI only).
 
@@ -890,12 +963,11 @@ class Game:
         self.debug_log.read()
         start = len(self.debug_log.lines)
 
-        self._keys.key(keys.SC_ESCAPE)
-        pos = self.screen.wait_for_position(_RELOAD_LOAD_GAME, timeout=menu_timeout)
+        pos = self._open_pause_menu(menu_timeout)
         with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
             loan.click(*pos)
 
-        pos = self.screen.wait_for_position(self.save_name, timeout=menu_timeout)
+        pos = self._find_save_entry(menu_timeout)
         with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
             loan.click(*pos)
 

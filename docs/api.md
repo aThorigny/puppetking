@@ -163,14 +163,15 @@ def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None
 
 Reload the starting save through the pause menu to isolate tests without restarting CK3.
 
-Sends `Escape` and performs three OCR-guided clicks via bounded mouse loans (`Load Game` → starting save entry → `Load`). Before clicking `Load`, reads the right-hand panel and verifies that `Filename: <save>` matches `self.save_name`. On the third loan (`Load`), parks the pointer on the title bar if it started inside the game client area so no map tooltip covers the screen after loading. Once `Load` is clicked, waits for `Setting idler 'Load Save'` followed by `Setting idler 'In Game'` in `debug.log`, waits briefly for the map to settle, then probes the in-game date (recorded in `self.history`) and verifies it matches `self.save_date`. The game returns paused at the starting save's date.
+Sends `Escape` (retried once if the pause menu does not open within 3 s) and performs three OCR-guided clicks via bounded mouse loans (`Load Game` → starting save entry → `Load`). After clicking `Load Game`, waits for `Show Invalid Savegames` as an anchor and searches the entries above it; if the starting save is not visible (the list may contain other saves, including account cloud saves), scrolls down with the mouse wheel up to 15 times until the entry appears or the list stops moving. Before clicking `Load`, reads the right-hand panel and verifies that `Filename: <save>` matches `self.save_name`. On the third click loan (`Load`), parks the pointer on the title bar if it started inside the game client area so no map tooltip covers the screen after loading. Once `Load` is clicked, waits for `Setting idler 'Load Save'` followed by `Setting idler 'In Game'` in `debug.log`, waits briefly for the map to settle, then probes the in-game date (recorded in `self.history`) and verifies it matches `self.save_date`. The game returns paused at the starting save's date.
 
 Measured `[T]` (CK3 1.21.1.1, one run with `-disable_ai`, 1920×1080 window, English UI): about 7.5 s after clicking `Load` (`Load Save` at 4.0 s, `In Game` at 7.5 s).
 
-Raises `PilotError` if the starting save is unknown (`save_name` or `save_date` is `None`), the game process exited, the game window is not initialized, `mouse.policy == "keyboard_only"` (checked before any keystroke), a menu entry or `Load` button is not found within `menu_timeout`, `Filename:` is missing or names a different save (`Load` is not clicked), `Load Save` / `In Game` does not appear within `timeout`, or the probed date differs from `self.save_date`. If an error occurs after clicking `Load`, `self.date` is reset to `None` before re-raising.
+Raises `PilotError` if the starting save is unknown (`save_name` or `save_date` is `None`), the game process exited, the game window is not initialized, `mouse.policy == "keyboard_only"` (checked before any keystroke), a menu entry or `Load` button is not found within `menu_timeout`, the starting save is not found in the load list (list stops moving or after 15 scrolls), `Filename:` is missing or names a different save (`Load` is not clicked), `Load Save` / `In Game` does not appear within `timeout`, or the probed date differs from `self.save_date`. If an error occurs after clicking `Load`, `self.date` is reset to `None` before re-raising.
 
 **Limitations (`[?]`):**
-- English UI only (`Load Game`, `Filename:`, `Load`).
+- English UI only (`Load Game`, `Show Invalid Savegames`, `Filename:`, `Load`).
+- Scrolling the save list with posted `WM_MOUSEWHEEL` messages has not been measured in game yet (`[?]`).
 - When a playthrough has multiple saves, CK3 groups them by playthrough in the load list; `reload()` clicks the entry matching `self.save_name` and refuses to click `Load` if the `Filename:` guard does not match.
 - Ironman saves and keyboard-only navigation through the load menu have not been measured.
 
@@ -488,6 +489,14 @@ def click(self, x: int, y: int) -> None
 ```
 
 Move the cursor to `(x, y)`, wait 0.15 s, then post a left click.
+
+#### `Loan.scroll`
+
+```python
+def scroll(self, x: int, y: int, notches: int) -> None
+```
+
+Move the cursor to `(x, y)`, wait 0.15 s, and post `WM_MOUSEWHEEL` (with screen coordinates in `lParam`) for `notches` steps (`> 0` scrolls down, `< 0` scrolls up, `0` posts nothing), waiting 0.05 s between notches. Whether CK3 handles posted `WM_MOUSEWHEEL` messages has not been measured in game yet (`[?]`).
 
 ---
 

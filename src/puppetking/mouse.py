@@ -30,6 +30,8 @@ WH_MOUSE_LL, WH_KEYBOARD_LL = 14, 13
 LLMHF_INJECTED = 0x01
 VK_PAUSE = 0x13
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT = 0x0200, 0x0201, 0x0202, 0x0012
+WM_MOUSEWHEEL = 0x020A
+WHEEL_DELTA = 120
 MK_LBUTTON = 0x0001
 
 LRESULT = ctypes.c_ssize_t
@@ -224,6 +226,28 @@ class Loan:
         post_message(self._hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam(x, y))
         time.sleep(0.05)
         post_message(self._hwnd, WM_LBUTTONUP, 0, lparam(x, y))
+
+    def scroll(self, x: int, y: int, notches: int) -> None:
+        """Move the cursor to ``(x, y)`` and post ``WM_MOUSEWHEEL`` for ``notches`` steps.
+
+        Positive ``notches`` scrolls down, negative scrolls up, and ``0`` posts
+        nothing. Whether CK3 handles posted ``WM_MOUSEWHEEL`` messages is not
+        measured yet [?].
+        """
+        self._ensure_active()
+        if notches == 0:
+            return
+        self.move(x, y)
+        time.sleep(0.15)
+        sx, sy = client_to_screen(self._hwnd, x, y)
+        lp = lparam(sx, sy)
+        sign = 1 if notches > 0 else -1
+        wparam = ((-WHEEL_DELTA * sign) & 0xFFFF) << 16
+        for idx in range(abs(notches)):
+            if idx > 0:
+                time.sleep(0.05)
+            self._ensure_active()
+            post_message(self._hwnd, WM_MOUSEWHEEL, wparam, lp)
 
 
 class Mouse:
