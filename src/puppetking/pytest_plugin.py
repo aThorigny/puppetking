@@ -365,13 +365,16 @@ class _RunCollector:
             for record in state.records.values():
                 commands: list[str] = []
                 command_steps: list[tuple[str, ...]] = []
+                command_probes: list[bool] = []
                 for entry in history:
                     steps = _steps_inside(entry, record.nodeid, state.records)
                     if steps is not None:
                         commands.append(entry.command)
                         command_steps.append(steps)
+                        command_probes.append(bool(getattr(entry, "probe", False)))
                 record.commands = commands
                 record.command_steps = command_steps
+                record.command_probes = command_probes
 
                 record_captures: list[Path] = []
                 capture_steps: list[tuple[str, ...]] = []

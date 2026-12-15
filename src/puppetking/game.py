@@ -40,6 +40,7 @@ DEFAULT_STEAM_EXE = Path(
 )
 # Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
 _CONSOLE_SUCCESS = "console_success: "
+_RESPONSE_PROBE_AFTER = 2.0
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # alternated: never a repeated command
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
 _SHORT_ADVANCE_DAYS = 10  # measured [T]: 10 days end before the next console command is confirmed (6-7 s)
@@ -68,15 +69,17 @@ class PilotError(RuntimeError):
 
 
 class HistoryEntry(tuple):
-    """A confirmed console command with its timestamp and optional test step.
+    """A confirmed console command with its timestamp, optional test step, and probe flag.
 
     Behaves as a 2-tuple ``(time, command)`` for backward compatibility, while
-    also exposing ``.time``, ``.command``, ``.step``, and ``.step_path`` (the
-    full active step path, outermost first).
+    also exposing ``.time``, ``.command``, ``.step``, ``.step_path`` (the full
+    active step path, outermost first), and ``.probe`` (``True`` for probes and
+    separators sent automatically by Puppet King).
     """
 
     step: str | None
     step_path: tuple[str, ...]
+    probe: bool
 
     def __new__(
         cls,
@@ -84,6 +87,7 @@ class HistoryEntry(tuple):
         command: str,
         step: str | None = None,
         step_path: Iterable[str] | None = None,
+        probe: bool = False,
     ) -> Self:
         entry = super().__new__(cls, (time, command))
         entry.step = step
@@ -91,13 +95,14 @@ class HistoryEntry(tuple):
             entry.step_path = (step,) if step else ()
         else:
             entry.step_path = tuple(step_path)
+        entry.probe = bool(probe)
         return entry
 
     def __reduce__(
         self,
-    ) -> tuple[type[HistoryEntry], tuple[float, str, str | None, tuple[str, ...]]]:
+    ) -> tuple[type[HistoryEntry], tuple[float, str, str | None, tuple[str, ...], bool]]:
         # tuple's default reduce passes one argument to __new__: keep copy and pickle working.
-        return (HistoryEntry, (self[0], self[1], self.step, self.step_path))
+        return (HistoryEntry, (self[0], self[1], self.step, self.step_path, self.probe))
 
     @property
     def time(self) -> float:
@@ -110,7 +115,7 @@ class HistoryEntry(tuple):
     def __repr__(self) -> str:
         return (
             f"HistoryEntry(time={self[0]!r}, command={self[1]!r}, "
-            f"step={self.step!r}, step_path={self.step_path!r})"
+            f"step={self.step!r}, step_path={self.step_path!r}, probe={self.probe!r})"
         )
 
 
@@ -544,8 +549,11 @@ class Game:
         first sends a neutral separator (``effect debug_log_date = yes``, or
         ``effect debug_log_date=yes`` when repeating that probe) so the command
         is confirmed through ``console_history.txt`` like any other. The
-        separator is also recorded in ``self.history``.
+        separator is also recorded in ``self.history`` with ``probe=True``.
         """
+        self._run(command, timeout, probe=False)
+
+    def _run(self, command: str, timeout: float = 15, probe: bool = False) -> None:
         if "\n" in command or not command.strip():
             raise ValueError("expected a single non-empty line command")
         self._ensure_alive()
@@ -562,7 +570,7 @@ class Game:
         if is_duplicate:
             sep = _DATE_PROBES[0] if target != _DATE_PROBES[0] else _DATE_PROBES[1]
             try:
-                self.run(sep, timeout=timeout)
+                self._run(sep, timeout=timeout, probe=True)
             except PilotError as exc:
                 raise PilotError(
                     f"separator {sep!r} before repeated command {command!r} not confirmed: "
@@ -577,55 +585,132 @@ class Game:
                 lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines and lines[-1].strip() == target:
                     self.history.append(
-                        HistoryEntry(time.time(), command, self.current_step, self.current_step_path)
+                        HistoryEntry(
+                            time.time(),
+                            command,
+                            self.current_step,
+                            self.current_step_path,
+                            probe=probe,
+                        )
                     )
                     return
             time.sleep(0.2)
         raise PilotError(f"command not received by the game: {command}")
 
+    def _send_probe(self, timeout: float, avoid: str) -> None:
+        """Send one date probe without waiting for its reply or DATE line.
+
+        The probe text is never ``avoid`` and, when possible, differs from the last
+        command in ``self.history`` so that ``run`` adds no separator before it.
+        """
+        last = self.history[-1].command.strip() if self.history else None
+        choices = [p for p in _DATE_PROBES if p != avoid] or list(_DATE_PROBES)
+        preferred = [p for p in choices if p != last] or choices
+        text = _DATE_PROBES[self._next_probe]
+        if text not in preferred:
+            text = preferred[0]
+        self._next_probe = 1 - _DATE_PROBES.index(text)
+        self._run(text, timeout, probe=True)
+
     def response(self, command: str, timeout: float = 60) -> str:
         """Return the console reply to the latest ``run`` of ``command``, read from ``debug.log``.
 
         If ``command`` was sent N times through ``run``, wait for the N-th
-        ``Running console command: <command>`` line (``debug.log`` is flushed in
-        batches, so it may not be written yet) and read the reply on the next
-        line. If it was never sent through ``run``, read the reply to the last
-        such line already in the log, or wait for the first one.
+        ``Running console command: <command>`` line and read the reply on the
+        next line. If it was never sent through ``run``, read the reply to the
+        last such line already in the log, or wait for the first one.
+
+        While the game is paused, CK3 holds back some ``debug.log`` lines until
+        another command writes to the file. If the command line or its reply has
+        not appeared after 2 s (``_RESPONSE_PROBE_AFTER``) and time remains,
+        Puppet King sends at most one ``effect debug_log_date = yes`` probe (or
+        ``effect debug_log_date=yes`` when awaiting that probe) to flush the
+        log, then waits the rest of ``timeout``. The probe is recorded in
+        ``self.history`` with ``probe=True``, and its own reply is not awaited.
 
         A leading ``console_success: `` is removed; any other reply line (a
         warning or an error) is returned as it is. Raises ``LogTimeout`` if a
-        line does not appear within ``timeout`` seconds. Some console commands
-        (such as ``effect ...``) never write a ``Running console command:``
-        line to ``debug.log``, so their reply cannot be read with this method.
+        line does not appear within ``timeout`` seconds, or ``PilotError`` if
+        the probe command is not confirmed.
         """
         target = command.strip()
         runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
+        cmd_pattern = r"Running console command: " + re.escape(target) + r"\s*$"
+        deadline = time.monotonic() + timeout
+        probed = False
+
         try:
+            remaining = deadline - time.monotonic()
             idx = self.debug_log.wait_for_nth(
-                r"Running console command: " + re.escape(target) + r"\s*$",
+                cmd_pattern,
                 runs,
-                timeout,
+                min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0)),
                 check_alive=self._ensure_alive,
             )
         except LogTimeout as exc:
-            raise LogTimeout(
-                f"no 'Running console command: {target}' line in debug.log after {timeout:.0f} s: "
-                "some console commands (such as 'effect ...') write no such line, so their reply "
-                "cannot be read from debug.log; "
-                f"check its effect another way (screen capture, save, errors()) ({exc})"
-            ) from exc
+            remaining = deadline - time.monotonic()
+            if not probed and remaining > 0:
+                self._send_probe(min(15, remaining), avoid=target)
+                probed = True
+                try:
+                    idx = self.debug_log.wait_for_nth(
+                        cmd_pattern,
+                        runs,
+                        max(deadline - time.monotonic(), 0.01),
+                        check_alive=self._ensure_alive,
+                    )
+                except LogTimeout as exc2:
+                    raise LogTimeout(
+                        f"no 'Running console command: {target}' line in debug.log within "
+                        f"{timeout:.0f} s (even after one 'effect debug_log_date = yes' probe) "
+                        f"({exc2})"
+                    ) from exc2
+            else:
+                raise LogTimeout(
+                    f"no 'Running console command: {target}' line in debug.log within "
+                    f"{timeout:.0f} s (no probe was sent) ({exc})"
+                ) from exc
+
+        remaining = deadline - time.monotonic()
+        if probed:
+            reply_wait = max(remaining, 0.01)
+        else:
+            reply_wait = min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0))
         try:
             reply = self.debug_log.wait_for(
                 r"\]: (.*)$",
-                timeout,
+                reply_wait,
                 start=idx + 1,
                 check_alive=self._ensure_alive,
             )
         except LogTimeout as exc:
-            raise LogTimeout(
-                f"no reply line after 'Running console command: {target}' in debug.log "
-                f"after {timeout:.0f} s"
-            ) from exc
+            remaining = deadline - time.monotonic()
+            if not probed and remaining > 0:
+                self._send_probe(min(15, remaining), avoid=target)
+                probed = True
+                try:
+                    reply = self.debug_log.wait_for(
+                        r"\]: (.*)$",
+                        max(deadline - time.monotonic(), 0.01),
+                        start=idx + 1,
+                        check_alive=self._ensure_alive,
+                    )
+                except LogTimeout as exc2:
+                    raise LogTimeout(
+                        f"no reply line after 'Running console command: {target}' in debug.log "
+                        f"within {timeout:.0f} s "
+                        "(even after one 'effect debug_log_date = yes' probe)"
+                    ) from exc2
+            else:
+                if probed:
+                    probe_note = "even after one 'effect debug_log_date = yes' probe"
+                else:
+                    probe_note = "no probe was sent"
+                raise LogTimeout(
+                    f"no reply line after 'Running console command: {target}' in debug.log "
+                    f"within {timeout:.0f} s ({probe_note})"
+                ) from exc
+
         return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
 
     def errors(self) -> list[str]:
@@ -641,7 +726,7 @@ class Game:
         start = len(self.debug_log.lines)
         probe = _DATE_PROBES[self._next_probe]
         self._next_probe = 1 - self._next_probe
-        self.run(probe)
+        self._run(probe, probe=True)
         try:
             self.debug_log.wait_for(
                 _DATE_LINE,

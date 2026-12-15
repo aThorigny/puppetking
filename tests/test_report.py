@@ -621,3 +621,40 @@ def test_render_escapes_markdown_in_step_names(tmp_path):
         r"- `observe` (step: \[click\]\(https://example.com\) \<b\>x\</b\> \*bold\*)"
         in md.splitlines()
     )
+
+
+def test_render_command_probes_with_and_without_steps(tmp_path: Path):
+    run = RunInfo(
+        puppetking_version="0.1.1",
+        save="s",
+        start_date="1066.9.15",
+        end_date="1066.10.15",
+    )
+    record = TestRecord(
+        nodeid="tests/test_mod.py::test_probes",
+        outcome="passed",
+        duration=0.5,
+        commands=[
+            "AI.Enabled",
+            "effect debug_log_date = yes",
+            "tick_day 30",
+            "effect debug_log_date=yes",
+            "observe",
+        ],
+        command_probes=[False, True, False, True],
+        command_steps=[
+            (),
+            (),
+            ("wait", "one month"),
+            ("wait", "one month"),
+            ("done",),
+        ],
+    )
+
+    lines = render(run, [record], tmp_path).splitlines()
+
+    assert "- `AI.Enabled`" in lines
+    assert "- `effect debug_log_date = yes` (probe)" in lines
+    assert "- `tick_day 30` (step: wait > one month)" in lines
+    assert "- `effect debug_log_date=yes` (probe) (step: wait > one month)" in lines
+    assert "- `observe` (step: done)" in lines

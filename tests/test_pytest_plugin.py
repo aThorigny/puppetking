@@ -1090,3 +1090,43 @@ def test_step_named_after_another_test_stays_with_its_own_test():
     legacy = types.SimpleNamespace(step="t.py::test_a")
     assert plugin._steps_inside(legacy, "t.py::test_a", nodeids) == ()
     assert plugin._steps_inside(types.SimpleNamespace(step=None), "t.py::test_a", nodeids) is None
+
+
+def test_probe_commands_marked_in_report(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_with_probes(game):
+    game.run("AI.Enabled")
+    game.history.append(
+        types.SimpleNamespace(
+            time=0.0,
+            command="effect debug_log_date = yes",
+            step=game.current_step,
+            step_path=game.current_step_path,
+            probe=True,
+        )
+    )
+    with game.step("wait"):
+        game.run("tick_day 30")
+        game.history.append(
+            types.SimpleNamespace(
+                time=0.0,
+                command="effect debug_log_date=yes",
+                step=game.current_step,
+                step_path=game.current_step_path,
+                probe=True,
+            )
+        )
+"""
+    )
+    result = run("--run-game", "--ck3-save", "test_save")
+    result.assert_outcomes(passed=1)
+
+    content = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    lines = content.splitlines()
+    assert "- `AI.Enabled`" in lines
+    assert "- `effect debug_log_date = yes` (probe)" in lines
+    assert "- `tick_day 30` (step: wait)" in lines
+    assert "- `effect debug_log_date=yes` (probe) (step: wait)" in lines
