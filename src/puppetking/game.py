@@ -45,6 +45,15 @@ _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # a
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
 _SHORT_ADVANCE_DAYS = 10  # measured [T]: 10 days end before the next console command is confirmed (6-7 s)
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
+_RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
+_RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
+_RELOAD_FILENAME_RE = re.compile(r"^\s*Filename\s*:\s*(.+?)\s*$", re.IGNORECASE)
+_RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
+_RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
+_RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
+_RELOAD_MAX_SCROLLS = 15
+_RELOAD_LIST_OFFSET = 300  # [T] 1920x1080: list centre ~300 px above the checkbox
+_RELOAD_SCROLL_NOTCHES = 3  # [?]
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -285,6 +294,8 @@ class Game:
         self.guardian = guardian
         self.output = Path(output)
         self.date = date  # in-game date tracked by the pilot
+        self.save_name: str | None = None
+        self.save_date: str | None = None
         self._console_scancode = _validate_console_scancode(console_scancode)
         self.hwnd: int | None = None
         self._keys: keys.WindowMessages | None = None
@@ -407,6 +418,8 @@ class Game:
             console_scancode=console_scancode,
             error_log=error_log,
         )
+        game.save_name = save
+        game.save_date = initial_date
         game._background = background
         game._previous_window = previous_window
         game._dlc_load_created = dlc_load if (mods and dlc_created) else None
@@ -851,6 +864,188 @@ class Game:
         else:
             raise PilotError(f"could not move {target}")
         return dest
+
+    def _open_pause_menu(self, menu_timeout: float) -> tuple[int, int]:
+        """Send Escape and return the position of ``Load Game``; retry Escape once.
+
+        The first wait polls with ``find`` so that a menu that opens on the
+        second Escape leaves no failure capture behind.
+        """
+        assert self._keys is not None and self.screen is not None
+        self._keys.key(keys.SC_ESCAPE)
+        polls = int(_RELOAD_MENU_RETRY / 0.4) + 1
+        for i in range(polls):
+            if i:
+                time.sleep(0.4)
+            pos = self.screen.find(_RELOAD_LOAD_GAME)
+            if pos is not None:
+                return pos
+        self._log("reload: pause menu not open, sending Escape again")
+        self._keys.key(keys.SC_ESCAPE)
+        return self.screen.wait_for_position(_RELOAD_LOAD_GAME, timeout=menu_timeout)
+
+    def _find_save_entry(self, menu_timeout: float) -> tuple[int, int]:
+        assert self.screen is not None and self.mouse is not None and self.save_name is not None
+        anchor_x, anchor_y = self.screen.wait_for_position(
+            _RELOAD_LIST_ANCHOR,
+            timeout=menu_timeout,
+            exact=False,
+        )
+        prev_texts: list[str] | None = None
+        last_img = None
+        for scroll_idx in range(_RELOAD_MAX_SCROLLS + 1):
+            last_img = self.screen.capture()
+            items = self.screen.positions(image=last_img)
+            above = [
+                (line, (x, y, w, h))
+                for line, (x, y, w, h) in items
+                if y + h // 2 < anchor_y
+            ]
+            pos = screen._find_in_positions(above, self.save_name, exact=True)
+            if pos is not None:
+                return pos
+            above_texts = [screen._normalize(line) for line, _ in above]
+            if prev_texts is not None and above_texts == prev_texts:
+                failure_path = self.screen._save_failure(last_img)
+                image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+                raise PilotError(
+                    f"save {self.save_name!r} not found in the load list "
+                    f"(list did not move after scrolling){image_detail}"
+                )
+            prev_texts = above_texts
+            if scroll_idx == _RELOAD_MAX_SCROLLS:
+                break
+            with self.mouse.borrow("reload: scroll save list", max_duration=3) as loan:
+                loan.scroll(
+                    anchor_x,
+                    anchor_y - _RELOAD_LIST_OFFSET,
+                    _RELOAD_SCROLL_NOTCHES,
+                )
+            time.sleep(0.5)
+
+        failure_path = self.screen._save_failure(last_img)
+        image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+        raise PilotError(
+            f"save {self.save_name!r} not found in the load list "
+            f"after {_RELOAD_MAX_SCROLLS} scrolls{image_detail}"
+        )
+
+    def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None:
+        """Reload the starting save through the pause menu to reset the session.
+
+        Sends ``Escape`` (retried once if the pause menu does not open) and
+        performs three OCR-guided clicks via bounded mouse loans (``Load Game``
+        -> starting save entry -> ``Load``). If the starting save is not
+        immediately visible in the load list, scrolls down with the mouse wheel
+        (up to 15 scrolls) above ``Show Invalid Savegames``. Before clicking
+        ``Load``, checks that the right-hand panel displays ``Filename: <save>``
+        matching ``self.save_name`` (English UI only).
+
+        On success, the game returns paused at the starting save's date, the
+        pointer is parked on the title bar if it started inside the game client
+        area, and ``self.date`` is updated from a date probe (which is recorded
+        in ``self.history``). If an error occurs after clicking ``Load``,
+        ``self.date`` is reset to ``None`` before re-raising.
+        """
+        if self.save_name is None or self.save_date is None:
+            raise PilotError(
+                "reload needs a game started by Game.launch with -loadsave: starting save unknown"
+            )
+        self._ensure_alive()
+        if self._keys is None or self.screen is None or self.mouse is None:
+            raise PilotError("game window not initialized")
+        if self.mouse.policy == "keyboard_only":
+            raise PilotError(
+                "mouse loan refused (keyboard_only): reload clicks through the pause menu"
+            )
+
+        self._log(f"reload: {self.save_name}")
+        self.debug_log.read()
+        start = len(self.debug_log.lines)
+
+        pos = self._open_pause_menu(menu_timeout)
+        with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
+            loan.click(*pos)
+
+        pos = self._find_save_entry(menu_timeout)
+        with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
+            loan.click(*pos)
+
+        img = self.screen.wait_for_text("Filename", timeout=menu_timeout)
+        lines = self.screen.read(image=img)
+        filename_match = None
+        for line in lines:
+            match = _RELOAD_FILENAME_RE.match(line)
+            if match is not None:
+                filename_match = match
+                break
+        if filename_match is None:
+            raise PilotError("no 'Filename:' line on the load menu; Load not clicked")
+        value = filename_match.group(1)
+        if value.casefold() != self.save_name.casefold():
+            raise PilotError(
+                f"wrong save selected in the load menu: Filename {value!r}, "
+                f"expected {self.save_name!r}; Load not clicked"
+            )
+        pos = self.screen.find(_RELOAD_LOAD, image=img)
+        if pos is None:
+            raise PilotError("'Load' button not found on the load menu; Load not clicked")
+
+        w, _h = mouse.client_size(self.hwnd or 0)
+        with self.mouse.borrow(
+            "reload: click Load", max_duration=3, park=(w // 2, -16)
+        ) as loan:
+            loan.click(*pos)
+
+        try:
+            try:
+                self.debug_log.wait_for(
+                    r"Setting idler 'Load Save'",
+                    timeout,
+                    start=start,
+                    check_alive=self._monitor_loading,
+                )
+            except LogTimeout as exc:
+                raise PilotError(
+                    "reload: no \"Setting idler 'Load Save'\" line in debug.log "
+                    f"after {timeout:.0f} s"
+                ) from exc
+
+            load_save_rx = re.compile(r"Setting idler 'Load Save'")
+            load_save_idx = start
+            for idx in range(start, len(self.debug_log.lines)):
+                if load_save_rx.search(self.debug_log.lines[idx]):
+                    load_save_idx = idx
+                    break
+
+            try:
+                self.debug_log.wait_for(
+                    r"Setting idler 'In Game'",
+                    timeout,
+                    start=load_save_idx + 1,
+                    check_alive=self._monitor_loading,
+                )
+            except LogTimeout as exc:
+                raise PilotError(
+                    "reload: no \"Setting idler 'In Game'\" line in debug.log "
+                    f"after {timeout:.0f} s"
+                ) from exc
+
+            remaining = _RELOAD_SETTLE
+            while remaining > 0:
+                step = min(0.5, remaining)
+                self._monitor_loading()
+                time.sleep(step)
+                remaining -= step
+
+            seen = self._probe_date(30)
+            if dates.to_days(seen) != dates.to_days(self.save_date):
+                raise PilotError(f"reload: in-game date {seen} != save date {self.save_date}")
+            self.date = seen
+        except BaseException:
+            self.date = None
+            raise
+        self._log("reload: done")
 
     # --- shutdown ------------------------------------------------------------
     def close(self) -> Report:

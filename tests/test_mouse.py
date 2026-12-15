@@ -37,6 +37,7 @@ def _wire_fake_mouse(
     monkeypatch,
     start: tuple[int, int] = (500, 300),
     client_origin: tuple[int, int] = (10, 40),
+    size: tuple[int, int] = (1920, 1080),
 ):
     state = {
         "cursor": start,
@@ -53,6 +54,9 @@ def _wire_fake_mouse(
     def fake_client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
         return client_origin[0] + x, client_origin[1] + y
 
+    def fake_client_size(hwnd: int) -> tuple[int, int]:
+        return size
+
     def fake_post(hwnd: int, msg: int, wparam: int, lparam: int) -> None:
         state["messages"].append((hwnd, msg, wparam, lparam))
 
@@ -62,6 +66,7 @@ def _wire_fake_mouse(
     monkeypatch.setattr(mouse_mod, "cursor_position", fake_pos)
     monkeypatch.setattr(mouse_mod, "set_cursor_position", fake_set)
     monkeypatch.setattr(mouse_mod, "client_to_screen", fake_client_to_screen)
+    monkeypatch.setattr(mouse_mod, "client_size", fake_client_size)
     monkeypatch.setattr(mouse_mod, "post_message", fake_post)
     monkeypatch.setattr(mouse_mod, "beep", fake_beep)
     return state
@@ -158,3 +163,115 @@ def test_mouse_shared_activity_and_pause(monkeypatch):
     with pytest.raises(PilotError, match="refused by user"), m_pause.borrow("click portrait"):
         pass
     assert any("refused by user" in note for note in pause_notes)
+
+
+def test_mouse_borrow_parks_pointer_when_origin_inside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("reload: click Load", max_duration=2.0, park=(400, -16)) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (500, 34)
+    assert any("loan: pointer parked at (500, 34)" in note for note in notes)
+
+
+def test_mouse_borrow_ignores_park_when_origin_outside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(20, 20), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("reload: click Load", max_duration=2.0, park=(400, -16)) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (20, 20)
+    assert not any("parked" in note for note in notes)
+
+
+def test_mouse_borrow_without_park_restores_origin_inside_client(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("click button", max_duration=2.0) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (500, 300)
+    assert not any("parked" in note for note in notes)
+
+
+def test_loan_scroll_down_and_up_uses_screen_coords_and_wheel_delta(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(monkeypatch, start=(500, 300), client_origin=(10, 40))
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    monkeypatch.setattr(mouse_mod.time, "sleep", lambda _: None)
+    m = Mouse(hwnd=123, policy="autonomous", log=lambda _: None)
+
+    expected_screen_lp = mouse_mod.lparam(110, 240)
+    expected_down_wp = ((-mouse_mod.WHEEL_DELTA) & 0xFFFF) << 16
+    expected_up_wp = (mouse_mod.WHEEL_DELTA & 0xFFFF) << 16
+
+    with m.borrow("scroll down", max_duration=2.0) as loan:
+        loan.scroll(100, 200, 3)
+
+    wheel_down = [msg for msg in state["messages"] if msg[1] == mouse_mod.WM_MOUSEWHEEL]
+    assert len(wheel_down) == 3
+    assert all(
+        msg == (123, mouse_mod.WM_MOUSEWHEEL, expected_down_wp, expected_screen_lp)
+        for msg in wheel_down
+    )
+    assert expected_down_wp == 0xFF880000
+    assert expected_screen_lp != mouse_mod.lparam(100, 200)
+
+    state["messages"].clear()
+    with m.borrow("scroll up", max_duration=2.0) as loan:
+        loan.scroll(100, 200, -1)
+
+    wheel_up = [msg for msg in state["messages"] if msg[1] == mouse_mod.WM_MOUSEWHEEL]
+    assert wheel_up == [(123, mouse_mod.WM_MOUSEWHEEL, expected_up_wp, expected_screen_lp)]
+    assert expected_up_wp == 0x00780000
+
+
+def test_loan_scroll_zero_posts_nothing(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(monkeypatch, start=(500, 300), client_origin=(10, 40))
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    monkeypatch.setattr(mouse_mod.time, "sleep", lambda _: None)
+    m = Mouse(hwnd=123, policy="autonomous", log=lambda _: None)
+
+    with m.borrow("scroll noop", max_duration=2.0) as loan:
+        loan.scroll(100, 200, 0)
+
+    assert state["messages"] == []
+
+
+def test_loan_scroll_raises_when_loan_expires_between_notches(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(monkeypatch, start=(500, 300), client_origin=(10, 40))
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+
+    def _expire_between_notches(seconds: float) -> None:
+        if seconds == 0.05:
+            _FakeHooks.instances[0].active = False
+
+    monkeypatch.setattr(mouse_mod.time, "sleep", _expire_between_notches)
+    m = Mouse(hwnd=123, policy="autonomous", log=lambda _: None)
+
+    with m.borrow("scroll cut", max_duration=2.0) as loan, pytest.raises(PilotError):
+        loan.scroll(100, 200, 3)
+
+    wheel_msgs = [msg for msg in state["messages"] if msg[1] == mouse_mod.WM_MOUSEWHEEL]
+    assert len(wheel_msgs) == 1

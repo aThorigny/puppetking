@@ -220,3 +220,85 @@ def test_wait_for_text_records_capture_with_step(tmp_path):
 
     assert scr_path.captures[0].step == "b"
     assert scr_path.captures[0].step_path == ("a", "b")
+
+
+# --- Text positions and find (issue #114) ------------------------------------
+
+
+class _FakeBoxService:
+    def __init__(self, replies):
+        self._replies = list(replies)
+        self.seen_sizes: list[tuple[int, int]] = []
+
+    def read_boxes(self, image):
+        self.seen_sizes.append(image.size)
+        if len(self._replies) > 1:
+            return self._replies.pop(0)
+        return self._replies[0]
+
+
+def test_screen_positions_scales_and_offsets_zone():
+    image_mod = pytest.importorskip("PIL.Image")
+    img = image_mod.new("RGB", (400, 300), (0, 0, 0))
+    scr = Screen(hwnd=1234)
+    fake_svc = _FakeBoxService(
+        [
+            [("Load Game", (200, 100, 160, 40))],
+            [("Load", (20, 40, 80, 24))],
+        ]
+    )
+    scr._service = fake_svc
+
+    assert scr.positions(image=img) == [("Load Game", (100, 50, 80, 20))]
+    assert fake_svc.seen_sizes[0] == (800, 600)
+
+    assert scr.positions(zone=(50, 80, 250, 200), image=img) == [("Load", (60, 100, 40, 12))]
+    assert fake_svc.seen_sizes[1] == (400, 240)
+
+
+def test_screen_find_exact_and_fuzzy():
+    image_mod = pytest.importorskip("PIL.Image")
+    img = image_mod.new("RGB", (400, 400), (0, 0, 0))
+    scr = Screen(hwnd=1234)
+    scr._service = _FakeBoxService(
+        [[("Load Game", (20, 40, 200, 40)), ("Load", (400, 600, 120, 40))]]
+    )
+
+    # Exact match skips "Load Game" and returns the center of "Load": (200 + 30, 300 + 10).
+    assert scr.find("Load", image=img) == (230, 310)
+    assert scr.find("Missing", image=img) is None
+
+    scr._service = _FakeBoxService([[("Frcnch Culturc", (100, 200, 160, 40))]])
+    assert scr.find("French Culture", image=img, exact=True) is None
+    assert scr.find("French Culture", image=img, exact=False) == (90, 110)
+
+
+def test_screen_wait_for_position_found_and_timeout(tmp_path):
+    image_mod = pytest.importorskip("PIL.Image")
+    captures_dir = tmp_path / "captures"
+    scr = Screen(hwnd=1234, output_dir=captures_dir)
+    img1 = image_mod.new("RGB", (400, 300), (10, 0, 0))
+    img2 = image_mod.new("RGB", (400, 300), (0, 10, 0))
+    frames = iter([img1, img2])
+    scr.capture = lambda: next(frames)
+    scr._service = _FakeBoxService(
+        [
+            [("Resume", (20, 20, 100, 20))],
+            [("Load Game", (200, 100, 160, 40))],
+        ]
+    )
+
+    assert scr.wait_for_position("Load Game", timeout=2.0, poll=0.01) == (140, 60)
+
+    fail_img = image_mod.new("RGB", (400, 300), (200, 100, 50))
+    scr.capture = lambda: fail_img
+    scr._service = _FakeBoxService([[("Resume", (20, 20, 100, 20))]])
+    with pytest.raises(PilotError) as exc_info:
+        scr.wait_for_position("Load Game", timeout=0.06, poll=0.02)
+
+    msg = str(exc_info.value)
+    assert "Load Game" in msg
+    assert "Resume" in msg
+    assert len(scr.captures) == 1
+    assert scr.captures[0].path.is_file()
+    assert str(scr.captures[0].path) in msg

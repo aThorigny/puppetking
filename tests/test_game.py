@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -389,6 +390,8 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, m
     )
 
     game = Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
+    assert game.save_name == "my_save"
+    assert game.save_date == "1066.9.15"
     assert game._dlc_load_created == dlc_load
     assert dlc_load.is_file()
     game.close()
@@ -1893,3 +1896,426 @@ def test_advance_rejects_non_positive_days(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         game.advance(-5)
     assert commands == []
+
+
+# --- Reload (issue #114) -----------------------------------------------------
+
+
+class _FakeReloadScreen:
+    def __init__(
+        self,
+        *,
+        load_game_results: list[tuple[int, int] | None] | None = None,
+        find_load_game_result: tuple[int, int] | None = None,
+        anchor_pos: tuple[int, int] | None = (707, 819),
+        list_pages: list[list[tuple[str, tuple[int, int, int, int]]]] | None = None,
+        panel_lines: list[str] | None = None,
+        load_pos: tuple[int, int] | None = (1500, 900),
+        failure_path: Path | None = None,
+    ):
+        self._load_game_results = (
+            list(load_game_results) if load_game_results is not None else [(960, 540)]
+        )
+        self._find_load_game_result = find_load_game_result
+        self.keys = None
+        self.anchor_pos = anchor_pos
+        self.list_pages = (
+            list(list_pages)
+            if list_pages is not None
+            else [[("pk_lab", (360, 290, 80, 20))]]
+        )
+        self.page_index = 0
+        self.panel_lines = (
+            list(panel_lines) if panel_lines is not None else ["Filename: pk_lab", "Load"]
+        )
+        self.load_pos = load_pos
+        self.failure_path = failure_path
+        self.saved_failures: list[object] = []
+        self._panel_img = object()
+
+    def _menu_result(self) -> tuple[int, int] | None:
+        # load_game_results[k] is what the screen shows after the (k+1)-th Escape.
+        escapes = len(self.keys.scancodes) if self.keys is not None else 1
+        idx = escapes - 1
+        if 0 <= idx < len(self._load_game_results):
+            return self._load_game_results[idx]
+        return None
+
+    def advance_page(self) -> None:
+        if self.page_index + 1 < len(self.list_pages):
+            self.page_index += 1
+
+    def capture(self):
+        return f"page-{self.page_index}"
+
+    def positions(self, zone=None, image=None) -> list[tuple[str, tuple[int, int, int, int]]]:
+        return list(self.list_pages[self.page_index])
+
+    def wait_for_position(self, expected: str, timeout: float = 10.0, **_kwargs) -> tuple[int, int]:
+        if expected == game_mod._RELOAD_LOAD_GAME:
+            result = self._menu_result()
+            if result is None:
+                raise PilotError(f"text not found on screen after {timeout:g} s: {expected!r}")
+            return result
+        if expected == game_mod._RELOAD_LIST_ANCHOR:
+            if self.anchor_pos is None:
+                raise PilotError(f"text not found on screen after {timeout:g} s: {expected!r}")
+            return self.anchor_pos
+        raise PilotError(f"text not found on screen after {timeout:g} s: {expected!r}")
+
+    def wait_for_text(self, expected: str, timeout: float = 10.0, **_kwargs):
+        if not any(expected.lower() in line.lower() for line in self.panel_lines):
+            raise PilotError(f"expected text not found after {timeout:g} s: {expected!r}")
+        return self._panel_img
+
+    def read(self, zone=None, image=None) -> list[str]:
+        return list(self.panel_lines)
+
+    def find(self, expected: str, zone=None, image=None, **_kwargs) -> tuple[int, int] | None:
+        if expected == game_mod._RELOAD_LOAD:
+            return self.load_pos
+        if expected == game_mod._RELOAD_LOAD_GAME:
+            if self._find_load_game_result is not None:
+                return self._find_load_game_result
+            return self._menu_result()
+        return None
+
+    def _save_failure(self, image) -> Path | None:
+        self.saved_failures.append(image)
+        return self.failure_path
+
+
+class _FakeReloadMouse:
+    def __init__(self, policy: str = "autonomous", on_click=None, on_scroll=None):
+        self.policy = policy
+        self.on_click = on_click
+        self.on_scroll = on_scroll
+        self.loans: list[tuple[str, tuple[int, int] | None]] = []
+        self.clicks: list[tuple[int, int]] = []
+        self.scrolls: list[tuple[int, int, int]] = []
+
+    @contextmanager
+    def borrow(self, reason: str, max_duration: float = 3.0, *, park=None):
+        self.loans.append((reason, park))
+        mouse_ref = self
+
+        class _FakeLoan:
+            def click(self, x: int, y: int) -> None:
+                mouse_ref.clicks.append((x, y))
+                if mouse_ref.on_click is not None:
+                    mouse_ref.on_click(len(mouse_ref.clicks), x, y)
+
+            def scroll(self, x: int, y: int, notches: int) -> None:
+                mouse_ref.scrolls.append((x, y, notches))
+                if mouse_ref.on_scroll is not None:
+                    mouse_ref.on_scroll(len(mouse_ref.scrolls), x, y, notches)
+
+        yield _FakeLoan()
+
+
+def _game_for_reload(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    initial_log: str = "[00:00:01] Setting idler 'In Game'\n",
+    load_game_results: list[tuple[int, int] | None] | None = None,
+    find_load_game_result: tuple[int, int] | None = None,
+    anchor_pos: tuple[int, int] | None = (707, 819),
+    list_pages: list[list[tuple[str, tuple[int, int, int, int]]]] | None = None,
+    panel_lines: list[str] | None = None,
+    load_pos: tuple[int, int] | None = (1500, 900),
+    failure_path: Path | None = None,
+    policy: str = "autonomous",
+    on_click=None,
+    save_name: str | None = "pk_lab",
+    save_date: str | None = "1066.9.15",
+    current_date: str | None = "1067.3.1",
+    probe_date: str = "1066.9.15",
+):
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, initial_log)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod.mouse, "client_size", lambda hwnd: (1920, 1080))
+
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        tmp_path / "out",
+        current_date,
+    )
+    game.hwnd = 1234
+    game.save_name = save_name
+    game.save_date = save_date
+    game._keys = _FakeConsoleInput(lambda _: None)
+    fake_screen = _FakeReloadScreen(
+        load_game_results=load_game_results,
+        find_load_game_result=find_load_game_result,
+        anchor_pos=anchor_pos,
+        list_pages=list_pages,
+        panel_lines=panel_lines,
+        load_pos=load_pos,
+        failure_path=failure_path,
+    )
+    fake_screen.keys = game._keys
+    game.screen = fake_screen
+    game.mouse = _FakeReloadMouse(
+        policy=policy,
+        on_click=on_click,
+        on_scroll=lambda _n, _x, _y, _notches: fake_screen.advance_page(),
+    )
+    monkeypatch.setattr(game, "_probe_date", lambda timeout=30: probe_date)
+    return game, debug_log_path
+
+
+def test_reload_success(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    game.reload()
+
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.mouse.scrolls == []
+    assert game.mouse.clicks == [(960, 540), (400, 300), (1500, 900)]
+    assert [park for _, park in game.mouse.loans] == [None, None, (960, -16)]
+    assert game.date == "1066.9.15"
+
+
+def test_reload_wrong_filename_does_not_click_load(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: other_save", "Load"],
+    )
+    with pytest.raises(PilotError, match="wrong save"):
+        game.reload()
+    assert len(game.mouse.clicks) == 2
+
+
+def test_reload_missing_save_entry_stops_after_first_click(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        list_pages=[[("other_save", (360, 290, 80, 20))]],
+    )
+    with pytest.raises(PilotError):
+        game.reload()
+    assert len(game.mouse.clicks) == 1
+
+
+def test_reload_keyboard_only_refused_before_any_key(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, policy="keyboard_only")
+    with pytest.raises(PilotError, match="keyboard_only"):
+        game.reload()
+    assert game._keys.scancodes == []
+    assert game.mouse.clicks == []
+
+
+def test_reload_missing_in_game_line_times_out_and_clears_date(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    with pytest.raises(PilotError, match="In Game"):
+        game.reload(timeout=0.05)
+    assert game.date is None
+
+
+def test_reload_ignores_in_game_line_before_start(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        initial_log=(
+            "[00:00:00] Setting idler 'Load Save'\n"
+            "[00:00:01] Setting idler 'In Game'\n"
+        ),
+        on_click=_on_click,
+    )
+    with pytest.raises(PilotError, match="In Game"):
+        game.reload(timeout=0.05)
+    assert game.date is None
+
+
+def test_reload_unknown_starting_save_sends_no_key(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, save_name=None)
+    with pytest.raises(PilotError, match="starting save unknown"):
+        game.reload()
+    assert game._keys.scancodes == []
+
+
+def test_reload_mismatched_probed_date_raises_and_clears_date(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        on_click=_on_click,
+        probe_date="1067.5.1",
+    )
+    with pytest.raises(PilotError, match="in-game date"):
+        game.reload()
+    assert game.date is None
+
+
+def test_reload_retries_escape_once_when_first_ignored(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_game_results=[None, (960, 540)],
+        find_load_game_result=None,
+        on_click=_on_click,
+    )
+    game.reload()
+
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE, game_mod.keys.SC_ESCAPE]
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "reload: pause menu not open, sending Escape again" in log_text
+    assert game.date == "1066.9.15"
+
+
+def test_reload_late_pause_menu_sends_only_one_escape(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_game_results=[None],
+        find_load_game_result=(960, 540),
+        on_click=_on_click,
+    )
+    game.reload()
+
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "sending Escape again" not in log_text
+    assert game.mouse.clicks == [(960, 540), (400, 300), (1500, 900)]
+    assert game.date == "1066.9.15"
+
+
+def test_reload_two_escapes_without_menu_raises(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_game_results=[None, None],
+        find_load_game_result=None,
+    )
+    with pytest.raises(PilotError, match=r"text not found.*'Load Game'"):
+        game.reload()
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE, game_mod.keys.SC_ESCAPE]
+    assert game.mouse.clicks == []
+
+
+def test_reload_scrolls_save_list_until_found(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    pages = [
+        [("cloud_save_1", (560, 300, 200, 24))],
+        [("cloud_save_2", (560, 300, 200, 24))],
+        [("pk_lab", (560, 400, 120, 20))],
+    ]
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        anchor_pos=(707, 819),
+        list_pages=pages,
+        on_click=_on_click,
+    )
+    game.reload()
+
+    assert game.mouse.scrolls == [(707, 519, 3), (707, 519, 3)]
+    assert game.mouse.clicks == [(960, 540), (620, 410), (1500, 900)]
+    assert game.date == "1066.9.15"
+
+
+def test_reload_stops_when_save_list_does_not_move(tmp_path, monkeypatch):
+    failure_img = tmp_path / "out" / "captures" / "failure_still.png"
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        list_pages=[[("cloud_save_1", (560, 300, 200, 24))]],
+        failure_path=failure_img,
+    )
+    with pytest.raises(PilotError, match="list did not move") as exc_info:
+        game.reload()
+    assert str(failure_img) in str(exc_info.value)
+    assert len(game.mouse.scrolls) == 1
+    assert len(game.mouse.clicks) == 1
+    assert len(game.screen.saved_failures) == 1
+
+
+def test_reload_stops_after_max_scrolls(tmp_path, monkeypatch):
+    failure_img = tmp_path / "out" / "captures" / "failure_15.png"
+    pages = [[(f"cloud_save_{i}", (560, 300, 200, 24))] for i in range(20)]
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        list_pages=pages,
+        failure_path=failure_img,
+    )
+    with pytest.raises(PilotError, match="after 15 scrolls") as exc_info:
+        game.reload()
+    assert str(failure_img) in str(exc_info.value)
+    assert len(game.mouse.scrolls) == 15
+    assert len(game.mouse.clicks) == 1
+    assert len(game.screen.saved_failures) == 1
+
+
+def test_reload_ignores_matching_line_below_anchor(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    pages = [
+        [
+            ("cloud_save_1", (560, 300, 200, 24)),
+            ("pk_lab", (560, 840, 120, 20)),  # centre y=850 >= anchor_y=819
+        ],
+        [
+            ("pk_lab", (560, 400, 120, 20)),  # centre y=410 < anchor_y=819
+        ],
+    ]
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        anchor_pos=(707, 819),
+        list_pages=pages,
+        on_click=_on_click,
+    )
+    game.reload()
+
+    assert game.mouse.scrolls == [(707, 519, 3)]
+    assert game.mouse.clicks == [(960, 540), (620, 410), (1500, 900)]
+    assert game.date == "1066.9.15"

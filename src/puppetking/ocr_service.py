@@ -4,7 +4,9 @@ Launched as a standalone script (``python ocr_service.py``) with no imports
 from ``puppetking``. Binary stdin / stdout protocol:
 - request: 4-byte big-endian length ``N``, followed by ``N`` bytes of PNG data;
 - response: a UTF-8 JSON line terminated by ``\\n``, either
-  ``{"lines": ["...", ...]}`` or ``{"error": "..."}``.
+  ``{"lines": ["...", ...], "boxes": [[x, y, w, h], ...]}``,
+  ``{"lines": ["...", ...]}`` (when ``recognize_fn`` returns plain strings),
+  or ``{"error": "..."}``.
 """
 
 from __future__ import annotations
@@ -66,11 +68,24 @@ def serve(stdin, stdout, recognize_fn) -> None:
         except Exception as exc:  # noqa: BLE001
             _write_response(stdout, {"error": f"{type(exc).__name__}: {exc}"})
         else:
-            _write_response(stdout, {"lines": list(lines)})
+            items = list(lines)
+            if items and all(isinstance(item, str) for item in items):
+                _write_response(stdout, {"lines": items})
+            else:
+                texts: list[str] = []
+                boxes: list[list[int]] = []
+                for text, box in items:
+                    texts.append(str(text))
+                    boxes.append([int(v) for v in box])
+                _write_response(stdout, {"lines": texts, "boxes": boxes})
 
 
-def recognize(image, language: str = "en") -> list[str]:
-    """Run Windows OCR on a single reusable asyncio loop for the worker process."""
+def recognize(image, language: str = "en") -> list[tuple[str, tuple[int, int, int, int]]]:
+    """Run Windows OCR on a single reusable asyncio loop for the worker process.
+
+    Returns one ``(text, (x, y, w, h))`` entry per OCR line, where the box is
+    the integer pixel union of the line's word bounding rectangles.
+    """
     global _event_loop
     try:
         import winocr
@@ -81,7 +96,21 @@ def recognize(image, language: str = "en") -> list[str]:
     result = _event_loop.run_until_complete(
         winocr.to_coroutine(winocr.recognize_pil(image, language))
     )
-    return [line.text for line in result.lines]
+    output: list[tuple[str, tuple[int, int, int, int]]] = []
+    for line in result.lines:
+        words = getattr(line, "words", None) or []
+        if words:
+            left = min(w.bounding_rect.x for w in words)
+            top = min(w.bounding_rect.y for w in words)
+            right = max(w.bounding_rect.x + w.bounding_rect.width for w in words)
+            bottom = max(w.bounding_rect.y + w.bounding_rect.height for w in words)
+            x = round(left)
+            y = round(top)
+            box = (x, y, max(0, round(right) - x), max(0, round(bottom) - y))
+        else:
+            box = (0, 0, 0, 0)
+        output.append((line.text, box))
+    return output
 
 
 def main(argv: list[str] | None = None) -> None:
