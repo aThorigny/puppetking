@@ -24,7 +24,7 @@ Adds a pytest plugin with a Markdown report, error and mod checks, and a first e
 - `advance()` and `advance_to()` accept a `timeout`.
 - `Mouse.borrow(park=...)` leaves the pointer at a given point instead of moving it back, and `Mouse.scroll()` scrolls the mouse wheel.
 - `check_load()` checks that the game and your mods load, without a window and without a save, and returns the errors written to `error.log`.
-- `Game.reload()` reloads the starting save in a running game from the pause menu (English UI), with a check of the selected save before loading. It borrows the mouse and has only been measured in a 1920×1080 window. `Screen.find()` and `Screen.wait_for_position()` locate text on screen.
+- `Game.reload()` reloads the starting save in a running game from the pause menu (English UI), with a check of the selected save before loading. It borrows the mouse; it has been measured in 1920×1080 fullscreen and borderless modes and in a 1280×720 window. `Screen.find()` and `Screen.wait_for_position()` locate text on screen.
 - In-game test suite (`tests/test_game_live.py`) for launching, console commands, advancing time, saving, shortcuts, capture and OCR, and run files; the package itself has now been run in CK3 1.21.1.1.
 - Guides and examples: testing a mod with ck3-tiger and Puppet King, `docs/pytest.md` with an example suite in `examples/pytest/`, `examples/smoke_test.py`, and a sample `run/` effect file with a step-by-step guide.
 
@@ -42,6 +42,7 @@ Adds a pytest plugin with a Markdown report, error and mod checks, and a first e
 - `advance()` and `advance_to()` wait until the game has finished a long advance, so a `save()` right after it lands on the expected date.
 - `Game.response` returns replies that CK3 holds back in `debug.log` while paused, by sending one date probe after 2 s; probes are marked `(probe)` in `report.md`.
 - `Game.reload()` closes the pause and load menus when it fails before loading.
+- `Game.reload()` no longer leaves a map tooltip open in windowed mode after loading the save.
 - `report.md` lists, under each test, the commands and captures sent inside the test's own `game.step(...)` blocks.
 - `Game.launch(mods=...)` no longer leaves a `dlc_load.json` behind when the player had none, and after a crash `Guardian.resume(...).restore()` moves a `dlc_load.json` created by Puppet King out of the user directory.
 - The pytest plugin only marks and skips tests that use its own `game` fixture, not a project's own.
