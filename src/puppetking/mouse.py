@@ -31,6 +31,7 @@ LLMHF_INJECTED = 0x01
 VK_PAUSE = 0x13
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT = 0x0200, 0x0201, 0x0202, 0x0012
 WM_MOUSEWHEEL = 0x020A
+WM_MOUSELEAVE = 0x02A3
 WHEEL_DELTA = 120
 MK_LBUTTON = 0x0001
 
@@ -48,6 +49,7 @@ user32.PostThreadMessageW.argtypes = (
     wintypes.LPARAM,
 )
 user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.PostMessageW.restype = wintypes.BOOL
 
 _DPI_INITIALIZED = False
 
@@ -93,8 +95,9 @@ def client_size(hwnd: int) -> tuple[int, int]:
     return rect.right, rect.bottom
 
 
-def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> None:
-    user32.PostMessageW(hwnd, msg, wparam, lp)
+def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
+    """Post ``msg`` to ``hwnd``; return ``False`` if Windows refused it."""
+    return bool(user32.PostMessageW(hwnd, msg, wparam, lp))
 
 
 def beep() -> None:
@@ -298,7 +301,12 @@ class Mouse:
         When ``park`` (client coordinates ``(x, y)``) is given and the pointer
         started inside the game window's client area, the pointer is moved to
         ``park`` instead of returning to its original position. This avoids
-        leaving the pointer over the map where it can trigger a tooltip.
+        leaving the pointer over the map where it can trigger a tooltip. If the
+        actual cursor position after parking is outside the client area, posts
+        ``WM_MOUSELEAVE`` to the game window so CK3 closes any open map tooltip
+        (in windowed mode, moving the cursor onto the title bar with
+        ``SetCursorPos`` left a map tooltip open for at least 10 s, and posting
+        ``WM_MOUSELEAVE`` closed it within 1 s, [T] 16 Dec 2026).
         """
         if self.policy == "keyboard_only":
             msg = f"mouse loan refused (keyboard_only): {reason}"
@@ -352,6 +360,7 @@ class Mouse:
         finally:
             timer.cancel()
             parked_at: tuple[int, int] | None = None
+            client_bounds: tuple[int, int, int, int] | None = None
             try:
                 target = origin
                 if park is not None:
@@ -360,12 +369,26 @@ class Mouse:
                     right, bottom = client_to_screen(self.hwnd, cw, ch)
                     if left <= origin[0] < right and top <= origin[1] < bottom:
                         target = client_to_screen(self.hwnd, *park)
-                        parked_at = target
+                        client_bounds = (left, top, right, bottom)
                 set_cursor_position(*target)
+                if client_bounds is not None:
+                    parked_at = cursor_position()
             finally:
                 hooks.active = False
             if parked_at is not None:
                 self.log(f"loan: pointer parked at ({parked_at[0]}, {parked_at[1]})")
+                assert client_bounds is not None
+                left, top, right, bottom = client_bounds
+                if not (left <= parked_at[0] < right and top <= parked_at[1] < bottom):
+                    try:
+                        posted = post_message(self.hwnd, WM_MOUSELEAVE, 0, 0)
+                    except Exception as exc:  # noqa: BLE001 - a failed post must not fail the loan
+                        self.log(f"loan: WM_MOUSELEAVE failed: {exc}")
+                    else:
+                        if posted:
+                            self.log("loan: pointer left the client area, WM_MOUSELEAVE posted")
+                        else:
+                            self.log("loan: WM_MOUSELEAVE failed: PostMessageW refused it")
             duration = time.monotonic() - started
             if hooks.aborted:
                 status = "cut by Pause key"
