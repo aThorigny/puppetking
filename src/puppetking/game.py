@@ -52,10 +52,10 @@ _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
 _RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
 _RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
 _RELOAD_MAX_SCROLLS = 15
-_RELOAD_LIST_OFFSET = 300  # [T] 1920x1080: list centre ~300 px above the checkbox
+_RELOAD_LIST_OFFSET = 300  # [T] list centre ~300 px above the checkbox (1920x1080 fullscreen and 1280x720 window)
 _RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (1920x1080, 15 Dec 2026)
-_RELOAD_CLOSE_PRESSES = 3
-_RELOAD_CLOSE_WAIT = 0.7  # seconds to wait after each cleanup Escape [?]
+_RELOAD_CLOSE_PRESSES = 3  # [T] 2 presses were needed (load screen, then pause menu), 16 Dec 2026
+_RELOAD_CLOSE_WAIT = 0.7  # seconds after each cleanup Escape [T] menus closed within 0.25 s
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -977,7 +977,9 @@ class Game:
         On success, the game returns paused at the starting save's date, the
         pointer is parked on the title bar if it started inside the game client
         area, and ``self.date`` is updated from a date probe (which is recorded
-        in ``self.history``). If an error occurs after opening the pause menu
+        in ``self.history``). If the parked pointer ends outside the client
+        area, ``WM_MOUSELEAVE`` is posted to the game window so the game closes
+        any map tooltip. If an error occurs after opening the pause menu
         and before clicking ``Load``, closes any pause or load menu still read
         by OCR with up to 3 ``Escape`` presses while leaving ``self.date``
         unchanged, then re-raises the error. If an error occurs after clicking
