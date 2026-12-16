@@ -162,7 +162,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 - **`-debug_mode` obligatoire** : les succès Steam sont désactivés pendant les sessions automatisées.
 - **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman ou binaires sont refusées avant le lancement, car la console y est désactivée ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
 - **Couche UI expérimentale** : la capture et l'OCR demandent une fenêtre non réduite et les dépendances `[screen]`.
-- **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement (le nettoyage automatique est prévu dans la [feuille de route](ROADMAP.md#disk-footprint-and-performance)).
+- **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement (le nettoyage automatique est prévu dans la [feuille de route](ROADMAP.md#next-v04)).
 
 Voir [`docs/faq.md`](docs/faq.md) pour les questions fréquentes.
 

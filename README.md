@@ -162,7 +162,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
 - **Never use on Ironman or multiplayer**: Ironman/binary saves are rejected before launch because console commands are disabled in Ironman; multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
-- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#disk-footprint-and-performance)).
+- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#next-v04)).
 
 See [`docs/faq.md`](https://github.com/aThorigny/puppetking/blob/main/docs/faq.md) for answers to common questions.
 
