@@ -10,11 +10,7 @@ pip install "puppetking[pytest]"
 
 The `[pytest]` extra adds pytest itself; the plugin is part of every `puppetking` install and pytest loads it on its own, with no `conftest.py` to copy. To leave it out of a run, pass `-p no:puppetking`.
 
-The plugin is not in a published release yet (it comes after 0.1.1). Until then, install from the repository:
-
-```bash
-pip install "puppetking[pytest] @ git+https://github.com/aThorigny/puppetking"
-```
+The plugin ships with Puppet King 0.2.0 and later.
 
 Puppet King runs on Windows only (see the [prerequisites](getting-started.md#prerequisites)). Run `python -m puppetking doctor` once to check your setup (see [Getting Started](getting-started.md)).
 

@@ -185,7 +185,8 @@ def test_same_command_twice(session: Session) -> None:
     start = time.monotonic()
     game.advance(1)
     session.timed("run_repeated", start)
-    assert [cmd for _, cmd in game.history[-2:]] == [TICK, TICK]
+    sent = [entry[1] for entry in game.history if not entry.probe]  # skip separators and probes
+    assert sent[-2:] == [TICK, TICK]
     lines = _console_lines(game, TICK)
     assert len(lines) == 2
     reply = game.response(TICK)
