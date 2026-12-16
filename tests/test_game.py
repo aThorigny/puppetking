@@ -1912,6 +1912,7 @@ class _FakeReloadScreen:
         panel_lines: list[str] | None = None,
         load_pos: tuple[int, int] | None = (1500, 900),
         failure_path: Path | None = None,
+        close_reads: list[list[str] | BaseException] | None = None,
     ):
         self._load_game_results = (
             list(load_game_results) if load_game_results is not None else [(960, 540)]
@@ -1930,6 +1931,8 @@ class _FakeReloadScreen:
         )
         self.load_pos = load_pos
         self.failure_path = failure_path
+        self._close_reads = list(close_reads) if close_reads is not None else None
+        self.fresh_reads: int = 0
         self.saved_failures: list[object] = []
         self._panel_img = object()
 
@@ -1969,7 +1972,16 @@ class _FakeReloadScreen:
         return self._panel_img
 
     def read(self, zone=None, image=None) -> list[str]:
-        return list(self.panel_lines)
+        if image is not None:
+            return list(self.panel_lines)
+        idx = self.fresh_reads
+        self.fresh_reads += 1
+        if not self._close_reads:
+            return []
+        entry = self._close_reads[min(idx, len(self._close_reads) - 1)]
+        if isinstance(entry, BaseException):
+            raise entry
+        return list(entry)
 
     def find(self, expected: str, zone=None, image=None, **_kwargs) -> tuple[int, int] | None:
         if expected == game_mod._RELOAD_LOAD:
@@ -2025,6 +2037,7 @@ def _game_for_reload(
     panel_lines: list[str] | None = None,
     load_pos: tuple[int, int] | None = (1500, 900),
     failure_path: Path | None = None,
+    close_reads: list[list[str] | BaseException] | None = None,
     policy: str = "autonomous",
     on_click=None,
     save_name: str | None = "pk_lab",
@@ -2058,6 +2071,7 @@ def _game_for_reload(
         panel_lines=panel_lines,
         load_pos=load_pos,
         failure_path=failure_path,
+        close_reads=close_reads,
     )
     fake_screen.keys = game._keys
     game.screen = fake_screen
@@ -2115,6 +2129,7 @@ def test_reload_keyboard_only_refused_before_any_key(tmp_path, monkeypatch):
         game.reload()
     assert game._keys.scancodes == []
     assert game.mouse.clicks == []
+    assert game.screen.fresh_reads == 0
 
 
 def test_reload_missing_in_game_line_times_out_and_clears_date(tmp_path, monkeypatch):
@@ -2127,6 +2142,8 @@ def test_reload_missing_in_game_line_times_out_and_clears_date(tmp_path, monkeyp
     with pytest.raises(PilotError, match="In Game"):
         game.reload(timeout=0.05)
     assert game.date is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.screen.fresh_reads == 0
 
 
 def test_reload_ignores_in_game_line_before_start(tmp_path, monkeypatch):
@@ -2154,6 +2171,7 @@ def test_reload_unknown_starting_save_sends_no_key(tmp_path, monkeypatch):
     with pytest.raises(PilotError, match="starting save unknown"):
         game.reload()
     assert game._keys.scancodes == []
+    assert game.screen.fresh_reads == 0
 
 
 def test_reload_mismatched_probed_date_raises_and_clears_date(tmp_path, monkeypatch):
@@ -2172,6 +2190,8 @@ def test_reload_mismatched_probed_date_raises_and_clears_date(tmp_path, monkeypa
     with pytest.raises(PilotError, match="in-game date"):
         game.reload()
     assert game.date is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.screen.fresh_reads == 0
 
 
 def test_reload_retries_escape_once_when_first_ignored(tmp_path, monkeypatch):
@@ -2319,3 +2339,233 @@ def test_reload_ignores_matching_line_below_anchor(tmp_path, monkeypatch):
     assert game.mouse.scrolls == [(707, 519, 3)]
     assert game.mouse.clicks == [(960, 540), (620, 410), (1500, 900)]
     assert game.date == "1066.9.15"
+
+
+# --- Reload menu cleanup (issue #117) ----------------------------------------
+
+
+def test_reload_menu_visible():
+    assert game_mod._reload_menu_visible(["Load Game"]) is True
+    assert game_mod._reload_menu_visible(["Resume", "Load Game", "Exit"]) is True
+    assert game_mod._reload_menu_visible(["Show lnvalid Savegames"]) is True
+    assert game_mod._reload_menu_visible(["Load"]) is False
+    assert game_mod._reload_menu_visible(["Load Game Info"]) is False
+    assert game_mod._reload_menu_visible([]) is False
+
+
+def test_reload_pause_menu_missing_runs_cleanup_without_extra_escape(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_game_results=[None, None],
+        find_load_game_result=None,
+        close_reads=[[]],
+    )
+    with pytest.raises(PilotError, match=r"text not found.*'Load Game'") as exc_info:
+        game.reload()
+    assert "menu may still be open" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert game.screen.fresh_reads == 1
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE, game_mod.keys.SC_ESCAPE]
+    assert game.date == "1067.3.1"
+
+
+def test_reload_missing_save_closes_menus_until_clear(tmp_path, monkeypatch):
+    failure_img = tmp_path / "out" / "captures" / "failure_still.png"
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        list_pages=[[("cloud_save_1", (560, 300, 200, 24))]],
+        failure_path=failure_img,
+        close_reads=[["Show Invalid Savegames"], ["Load Game"], ["1066.9.15"]],
+    )
+    with pytest.raises(PilotError, match="list did not move") as exc_info:
+        game.reload()
+    assert str(exc_info.value) == (
+        "save 'pk_lab' not found in the load list "
+        f"(list did not move after scrolling); screenshot: {failure_img}"
+    )
+    assert exc_info.value.__cause__ is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 3
+    assert game.screen.fresh_reads == 3
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert log_text.count("reload: closing menus (Escape)") == 2
+    assert game.date == "1067.3.1"
+
+
+def test_reload_missing_filename_line_closes_menus(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename missing colon", "Load"],
+        close_reads=[["Show Invalid Savegames"], ["Load Game"], []],
+    )
+    with pytest.raises(PilotError, match="no 'Filename:' line") as exc_info:
+        game.reload()
+    assert "menu may still be open" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 3
+    assert len(game.mouse.clicks) == 2
+    assert game.date == "1067.3.1"
+
+
+def test_reload_wrong_filename_closes_menus_without_clicking_load(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: other_save", "Load"],
+        close_reads=[["Show Invalid Savegames"], ["Load Game"], []],
+    )
+    with pytest.raises(PilotError, match="wrong save") as exc_info:
+        game.reload()
+    assert "menu may still be open" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 3
+    assert len(game.mouse.clicks) == 2
+    assert game.date == "1067.3.1"
+
+
+def test_reload_missing_load_button_closes_menus(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_pos=None,
+        close_reads=[["Show Invalid Savegames"], []],
+    )
+    with pytest.raises(PilotError, match="'Load' button not found") as exc_info:
+        game.reload()
+    assert "menu may still be open" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 2
+    assert len(game.mouse.clicks) == 2
+    assert game.date == "1067.3.1"
+
+
+def test_reload_menus_still_open_after_max_escapes(tmp_path, monkeypatch):
+    failure_img = tmp_path / "out" / "captures" / "failure_open.png"
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        list_pages=[[("cloud_save_1", (560, 300, 200, 24))]],
+        failure_path=failure_img,
+        close_reads=[["Show Invalid Savegames"]],
+    )
+    with pytest.raises(PilotError) as exc_info:
+        game.reload()
+    msg = str(exc_info.value)
+    cause = exc_info.value.__cause__
+    assert isinstance(cause, PilotError)
+    assert msg.startswith(str(cause))
+    assert "list did not move" in msg
+    assert str(failure_img) in msg
+    assert "the pause or load menu may still be open" in msg
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
+    assert game.screen.fresh_reads == 4
+    assert game.date == "1067.3.1"
+
+
+def test_reload_cleanup_ocr_error_preserves_original_error(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: other_save", "Load"],
+        close_reads=[PilotError("OCR worker dead")],
+    )
+    with pytest.raises(PilotError) as exc_info:
+        game.reload()
+    msg = str(exc_info.value)
+    assert msg.startswith("wrong save selected in the load menu:")
+    assert "the pause or load menu may still be open" in msg
+    assert "OCR worker dead" not in msg
+    assert isinstance(exc_info.value.__cause__, PilotError)
+    assert "wrong save selected" in str(exc_info.value.__cause__)
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "reload: could not close menus: OCR worker dead" in log_text
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.date == "1067.3.1"
+
+
+def test_reload_cleanup_key_error_preserves_original_error(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: other_save", "Load"],
+        close_reads=[["Show Invalid Savegames"]],
+    )
+    orig_key = game._keys.key
+
+    def _fail_on_cleanup(sc: int) -> None:
+        if len(game._keys.scancodes) >= 1:
+            raise OSError("PostMessage failed")
+        orig_key(sc)
+
+    monkeypatch.setattr(game._keys, "key", _fail_on_cleanup)
+    with pytest.raises(PilotError) as exc_info:
+        game.reload()
+    msg = str(exc_info.value)
+    assert msg.startswith("wrong save selected in the load menu:")
+    assert "the pause or load menu may still be open" in msg
+    assert "PostMessage failed" not in msg
+    assert isinstance(exc_info.value.__cause__, PilotError)
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "reload: could not close menus: PostMessage failed" in log_text
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game.date == "1067.3.1"
+
+
+def test_reload_non_pilot_error_adds_note_when_menus_stay_open(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        close_reads=[["Load Game"]],
+    )
+
+    def _boom(_timeout: float) -> tuple[int, int]:
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(game, "_find_save_entry", _boom)
+    with pytest.raises(RuntimeError, match="unexpected failure") as exc_info:
+        game.reload()
+    assert exc_info.value.__notes__ == ["the pause or load menu may still be open"]
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
+    assert game.date == "1067.3.1"
+
+
+def test_reload_failure_after_load_click_skips_cleanup(tmp_path, monkeypatch):
+    def _on_click_no_in_game(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with log_a.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+
+    game_a, log_a = _game_for_reload(
+        tmp_path / "a",
+        monkeypatch,
+        on_click=_on_click_no_in_game,
+        close_reads=[["Load Game"]],
+    )
+    with pytest.raises(PilotError, match="In Game") as exc_a:
+        game_a.reload(timeout=0.05)
+    assert "menu may still be open" not in str(exc_a.value)
+    assert game_a._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game_a.screen.fresh_reads == 0
+    assert game_a.date is None
+
+    def _on_click_full(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with log_b.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game_b, log_b = _game_for_reload(
+        tmp_path / "b",
+        monkeypatch,
+        on_click=_on_click_full,
+        probe_date="1067.5.1",
+        close_reads=[["Load Game"]],
+    )
+    with pytest.raises(PilotError, match="in-game date") as exc_b:
+        game_b.reload()
+    assert "menu may still be open" not in str(exc_b.value)
+    assert game_b._keys.scancodes == [game_mod.keys.SC_ESCAPE]
+    assert game_b.screen.fresh_reads == 0
+    assert game_b.date is None

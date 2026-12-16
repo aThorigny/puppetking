@@ -169,9 +169,11 @@ Measured `[T]` (CK3 1.21.1.1, one run with `-disable_ai`, 1920×1080 window, Eng
 
 Raises `PilotError` if the starting save is unknown (`save_name` or `save_date` is `None`), the game process exited, the game window is not initialized, `mouse.policy == "keyboard_only"` (checked before any keystroke), a menu entry or `Load` button is not found within `menu_timeout`, the starting save is not found in the load list (list stops moving or after 15 scrolls), `Filename:` is missing or names a different save (`Load` is not clicked), `Load Save` / `In Game` does not appear within `timeout`, or the probed date differs from `self.save_date`. If an error occurs after clicking `Load`, `self.date` is reset to `None` before re-raising.
 
+If `reload()` fails after opening the pause menu and before clicking `Load`, it reads the screen with OCR before each `Escape` and sends one (at most 3 presses, about 0.7 s apart `[?]`) while the pause menu or the load screen is read — never when no menu is read, because `Escape` on the map reopens the pause menu. It then re-raises the original error; if the menus are still read (or cleanup fails), the message ends with `the pause or load menu may still be open` (or is attached as an exception note for non-`PilotError` exceptions). `self.date` is not modified in this case. After a failure following the click on `Load`, no cleanup `Escape` is sent and `self.date` is reset to `None`.
+
 **Limitations (`[?]`):**
 - English UI only (`Load Game`, `Show Invalid Savegames`, `Filename:`, `Load`).
-- Scrolling the save list with posted `WM_MOUSEWHEEL` messages has not been measured in game yet (`[?]`).
+- Scrolling the save list with posted `WM_MOUSEWHEEL` messages works (`[T]`, 15 December 2026, CK3 1.21.1.1, Windows 11, 1920×1080, English UI): 3 notches moved the list down by 2 entries, and `reload()` scrolled twice to find a save below 8 others.
 - When a playthrough has multiple saves, CK3 groups them by playthrough in the load list; `reload()` clicks the entry matching `self.save_name` and refuses to click `Load` if the `Filename:` guard does not match.
 - Ironman saves and keyboard-only navigation through the load menu have not been measured.
 

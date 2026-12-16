@@ -53,7 +53,9 @@ _RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored onc
 _RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
 _RELOAD_MAX_SCROLLS = 15
 _RELOAD_LIST_OFFSET = 300  # [T] 1920x1080: list centre ~300 px above the checkbox
-_RELOAD_SCROLL_NOTCHES = 3  # [?]
+_RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (1920x1080, 15 Dec 2026)
+_RELOAD_CLOSE_PRESSES = 3
+_RELOAD_CLOSE_WAIT = 0.7  # seconds to wait after each cleanup Escape [?]
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -272,6 +274,15 @@ def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
         if not any(line.endswith(needle) for line in normalized):
             missing.append(mod)
     return missing
+
+
+def _reload_menu_visible(lines: list[str]) -> bool:
+    """Return True if OCR ``lines`` show the pause menu or the load menu."""
+    load_game = screen._normalize(_RELOAD_LOAD_GAME)
+    for line in lines:
+        if screen._normalize(line) == load_game or screen.text_matches(line, _RELOAD_LIST_ANCHOR):
+            return True
+    return False
 
 
 class Game:
@@ -930,6 +941,28 @@ class Game:
             f"after {_RELOAD_MAX_SCROLLS} scrolls{image_detail}"
         )
 
+    def _close_reload_menus(self) -> bool:
+        """Close any pause or load menu left open by a failed ``reload()``.
+
+        Reads the screen before each ``Escape`` (at most ``_RELOAD_CLOSE_PRESSES``
+        presses) so ``Escape`` is never sent onto the map, where it would open
+        the pause menu. Returns ``True`` once no menu is read, ``False``
+        otherwise (never raises ``Exception``).
+        """
+        if self.screen is None or self._keys is None:
+            return False
+        try:
+            for _ in range(_RELOAD_CLOSE_PRESSES):
+                if not _reload_menu_visible(self.screen.read()):
+                    return True
+                self._keys.key(keys.SC_ESCAPE)
+                self._log("reload: closing menus (Escape)")
+                time.sleep(_RELOAD_CLOSE_WAIT)
+            return not _reload_menu_visible(self.screen.read())
+        except Exception as exc:  # noqa: BLE001 - never hide the original reload error
+            self._log(f"reload: could not close menus: {exc}")
+            return False
+
     def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None:
         """Reload the starting save through the pause menu to reset the session.
 
@@ -944,8 +977,11 @@ class Game:
         On success, the game returns paused at the starting save's date, the
         pointer is parked on the title bar if it started inside the game client
         area, and ``self.date`` is updated from a date probe (which is recorded
-        in ``self.history``). If an error occurs after clicking ``Load``,
-        ``self.date`` is reset to ``None`` before re-raising.
+        in ``self.history``). If an error occurs after opening the pause menu
+        and before clicking ``Load``, closes any pause or load menu still read
+        by OCR with up to 3 ``Escape`` presses while leaving ``self.date``
+        unchanged, then re-raises the error. If an error occurs after clicking
+        ``Load``, ``self.date`` is reset to ``None`` before re-raising.
         """
         if self.save_name is None or self.save_date is None:
             raise PilotError(
@@ -963,33 +999,42 @@ class Game:
         self.debug_log.read()
         start = len(self.debug_log.lines)
 
-        pos = self._open_pause_menu(menu_timeout)
-        with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
-            loan.click(*pos)
+        try:
+            pos = self._open_pause_menu(menu_timeout)
+            with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
+                loan.click(*pos)
 
-        pos = self._find_save_entry(menu_timeout)
-        with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
-            loan.click(*pos)
+            pos = self._find_save_entry(menu_timeout)
+            with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
+                loan.click(*pos)
 
-        img = self.screen.wait_for_text("Filename", timeout=menu_timeout)
-        lines = self.screen.read(image=img)
-        filename_match = None
-        for line in lines:
-            match = _RELOAD_FILENAME_RE.match(line)
-            if match is not None:
-                filename_match = match
-                break
-        if filename_match is None:
-            raise PilotError("no 'Filename:' line on the load menu; Load not clicked")
-        value = filename_match.group(1)
-        if value.casefold() != self.save_name.casefold():
-            raise PilotError(
-                f"wrong save selected in the load menu: Filename {value!r}, "
-                f"expected {self.save_name!r}; Load not clicked"
-            )
-        pos = self.screen.find(_RELOAD_LOAD, image=img)
-        if pos is None:
-            raise PilotError("'Load' button not found on the load menu; Load not clicked")
+            img = self.screen.wait_for_text("Filename", timeout=menu_timeout)
+            lines = self.screen.read(image=img)
+            filename_match = None
+            for line in lines:
+                match = _RELOAD_FILENAME_RE.match(line)
+                if match is not None:
+                    filename_match = match
+                    break
+            if filename_match is None:
+                raise PilotError("no 'Filename:' line on the load menu; Load not clicked")
+            value = filename_match.group(1)
+            if value.casefold() != self.save_name.casefold():
+                raise PilotError(
+                    f"wrong save selected in the load menu: Filename {value!r}, "
+                    f"expected {self.save_name!r}; Load not clicked"
+                )
+            pos = self.screen.find(_RELOAD_LOAD, image=img)
+            if pos is None:
+                raise PilotError("'Load' button not found on the load menu; Load not clicked")
+        except PilotError as exc:
+            if not self._close_reload_menus():
+                raise PilotError(f"{exc}; the pause or load menu may still be open") from exc
+            raise
+        except Exception as exc:
+            if not self._close_reload_menus():
+                exc.add_note("the pause or load menu may still be open")
+            raise
 
         w, _h = mouse.client_size(self.hwnd or 0)
         with self.mouse.borrow(
