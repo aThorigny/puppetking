@@ -21,15 +21,18 @@ Adds a pytest plugin with a Markdown report, error and mod checks, and a first e
 - `Game.step(name)` labels console commands and screenshots with the current step (`HistoryEntry.step`, `Screen.captures`, `Game.current_step_path`).
 - `Game.errors()` returns the lines the game wrote to `error.log` since launch.
 - `Game.launch(mods=...)` checks that each mod is loaded.
+- `advance()` and `advance_to()` accept a `timeout`.
+- `Mouse.borrow(park=...)` leaves the pointer at a given point instead of moving it back, and `Mouse.scroll()` scrolls the mouse wheel.
 - `check_load()` checks that the game and your mods load, without a window and without a save, and returns the errors written to `error.log`.
-- `Game.reload()` reloads the starting save in a running game from the pause menu (English UI), with a check of the selected save before loading. `Screen.find()` and `Screen.wait_for_position()` locate text on screen.
-- In-game test suite covering the whole public API; the package itself has now been run in CK3 1.21.1.1.
+- `Game.reload()` reloads the starting save in a running game from the pause menu (English UI), with a check of the selected save before loading. It borrows the mouse and has only been measured in a 1920×1080 window. `Screen.find()` and `Screen.wait_for_position()` locate text on screen.
+- In-game test suite (`tests/test_game_live.py`) for launching, console commands, advancing time, saving, shortcuts, capture and OCR, and run files; the package itself has now been run in CK3 1.21.1.1.
 - Guides and examples: testing a mod with ck3-tiger and Puppet King, `docs/pytest.md` with an example suite in `examples/pytest/`, `examples/smoke_test.py`, and a sample `run/` effect file with a step-by-step guide.
 
 ### Changed
 
 - `Game.response` returns the bare reply, without the `console_success: ` prefix, and the reply to the latest run of a repeated command. It explains when a command logs no reply.
 - `Game.run` confirms a repeated console command by sending a separator first; the `duplicate_timeout` argument is removed.
+- `Game.history` also lists the probes and separators Puppet King sends on its own, marked `.probe == True`; code that counts or replays `history` should skip them.
 - `CaptureEntry` now has four fields (`time`, `path`, `step`, `step_path`): code that unpacks it into three names must read its attributes instead.
 - The pytest plugin docs explain that it loads in every pytest run where `puppetking` is installed, and how to turn it off with `-p no:puppetking`.
 - Measured facts document repeated console commands, OCR after a mouse loan, reloading a save from the pause menu, and the `debug.log` lines the paused game holds back.
