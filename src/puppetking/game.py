@@ -975,8 +975,9 @@ class Game:
         matching ``self.save_name`` (English UI only).
 
         On success, the game returns paused at the starting save's date, the
-        pointer is parked on the title bar if it started inside the game client
-        area, and ``self.date`` is updated from a date probe (which is recorded
+        pointer is parked just above the client area if it started inside it
+        (on the title bar in a window; Windows keeps it at the top edge of the
+        screen in fullscreen), and ``self.date`` is updated from a date probe (which is recorded
         in ``self.history``). If the parked pointer ends outside the client
         area, ``WM_MOUSELEAVE`` is posted to the game window so the game closes
         any map tooltip. If an error occurs after opening the pause menu

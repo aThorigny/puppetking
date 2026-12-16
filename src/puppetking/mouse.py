@@ -49,6 +49,7 @@ user32.PostThreadMessageW.argtypes = (
     wintypes.LPARAM,
 )
 user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.PostMessageW.restype = wintypes.BOOL
 
 _DPI_INITIALIZED = False
 
@@ -94,8 +95,9 @@ def client_size(hwnd: int) -> tuple[int, int]:
     return rect.right, rect.bottom
 
 
-def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> None:
-    user32.PostMessageW(hwnd, msg, wparam, lp)
+def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
+    """Post ``msg`` to ``hwnd``; return ``False`` if Windows refused it."""
+    return bool(user32.PostMessageW(hwnd, msg, wparam, lp))
 
 
 def beep() -> None:
@@ -379,11 +381,14 @@ class Mouse:
                 left, top, right, bottom = client_bounds
                 if not (left <= parked_at[0] < right and top <= parked_at[1] < bottom):
                     try:
-                        post_message(self.hwnd, WM_MOUSELEAVE, 0, 0)
+                        posted = post_message(self.hwnd, WM_MOUSELEAVE, 0, 0)
                     except Exception as exc:  # noqa: BLE001 - a failed post must not fail the loan
                         self.log(f"loan: WM_MOUSELEAVE failed: {exc}")
                     else:
-                        self.log("loan: pointer left the client area, WM_MOUSELEAVE posted")
+                        if posted:
+                            self.log("loan: pointer left the client area, WM_MOUSELEAVE posted")
+                        else:
+                            self.log("loan: WM_MOUSELEAVE failed: PostMessageW refused it")
             duration = time.monotonic() - started
             if hooks.aborted:
                 status = "cut by Pause key"

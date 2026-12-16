@@ -57,8 +57,9 @@ def _wire_fake_mouse(
     def fake_client_size(hwnd: int) -> tuple[int, int]:
         return size
 
-    def fake_post(hwnd: int, msg: int, wparam: int, lparam: int) -> None:
+    def fake_post(hwnd: int, msg: int, wparam: int, lparam: int) -> bool:
         state["messages"].append((hwnd, msg, wparam, lparam))
+        return True
 
     def fake_beep() -> None:
         state["beeps"] += 1
@@ -294,10 +295,10 @@ def test_mouse_borrow_logs_and_continues_when_mouseleave_fails(monkeypatch):
     )
     original_post = mouse_mod.post_message
 
-    def failing_mouseleave(hwnd: int, msg: int, wparam: int, lp: int) -> None:
+    def failing_mouseleave(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
         if msg == mouse_mod.WM_MOUSELEAVE:
             raise OSError("post failed")
-        original_post(hwnd, msg, wparam, lp)
+        return original_post(hwnd, msg, wparam, lp)
 
     monkeypatch.setattr(mouse_mod, "post_message", failing_mouseleave)
     monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
@@ -312,6 +313,31 @@ def test_mouse_borrow_logs_and_continues_when_mouseleave_fails(monkeypatch):
     assert any("loan: pointer parked at (500, 34)" in note for note in notes)
     assert any("loan: WM_MOUSELEAVE failed: post failed" in note for note in notes)
     assert any("loan: reload: click Load;" in note for note in notes)
+
+
+def test_mouse_borrow_logs_when_mouseleave_is_refused(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(100, 50), size=(800, 600)
+    )
+    original_post = mouse_mod.post_message
+
+    def refusing_mouseleave(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
+        if msg == mouse_mod.WM_MOUSELEAVE:
+            return False
+        return original_post(hwnd, msg, wparam, lp)
+
+    monkeypatch.setattr(mouse_mod, "post_message", refusing_mouseleave)
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    notes: list[str] = []
+    m = Mouse(hwnd=123, policy="autonomous", log=notes.append)
+
+    with m.borrow("reload: click Load", max_duration=2.0, park=(400, -16)) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (500, 34)
+    assert any("loan: WM_MOUSELEAVE failed: PostMessageW refused it" in note for note in notes)
+    assert not any("WM_MOUSELEAVE posted" in note for note in notes)
 
 
 def test_loan_scroll_down_and_up_uses_screen_coords_and_wheel_delta(monkeypatch):
