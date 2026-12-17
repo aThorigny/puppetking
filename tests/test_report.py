@@ -5,7 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from puppetking.guardian import Report
-from puppetking.report import RunInfo, TestRecord, render, write_report
+from puppetking.report import (
+    FreshSave,
+    RunInfo,
+    TestRecord,
+    format_duration,
+    render,
+    write_report,
+)
 
 
 def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
@@ -658,3 +665,59 @@ def test_render_command_probes_with_and_without_steps(tmp_path: Path):
     assert "- `tick_day 30` (step: wait > one month)" in lines
     assert "- `effect debug_log_date=yes` (probe) (step: wait > one month)" in lines
     assert "- `observe` (step: done)" in lines
+
+
+def _fresh_section(md: str, name: str) -> str:
+    return next(s for s in md.split("\n### ") if s.startswith(f"`{name}`"))
+
+
+def test_render_fresh_save_lines(tmp_path: Path):
+    output_dir = tmp_path / "out"
+    run = RunInfo(puppetking_version="0.3.0", save="s", start_date=None, end_date=None)
+    tests = [
+        TestRecord(nodeid="t::plain", outcome="passed", duration=0.1),
+        TestRecord(
+            nodeid="t::first",
+            outcome="passed",
+            duration=0.1,
+            fresh_save=FreshSave(status="not needed"),
+        ),
+        TestRecord(
+            nodeid="t::reloaded",
+            outcome="passed",
+            duration=38.2,
+            fresh_save=FreshSave(status="reloaded", duration=37.6, game_errors=["bad gfx"]),
+        ),
+        TestRecord(
+            nodeid="t::broken",
+            outcome="error",
+            duration=12.0,
+            fresh_save=FreshSave(
+                status="failed",
+                duration=12.4,
+                error=f"PilotError: Load not found\nsee {output_dir / 'pilot_log.txt'}",
+            ),
+        ),
+    ]
+
+    md = render(run, tests, output_dir)
+
+    assert "Fresh save" not in _fresh_section(md, "t::plain")
+    assert "Fresh save: not needed" in _fresh_section(md, "t::first")
+    reloaded = _fresh_section(md, "t::reloaded")
+    assert "Fresh save: reloaded in 38 s" in reloaded
+    assert "#### Game errors during reload" in reloaded
+    assert "bad gfx" in reloaded
+    broken = _fresh_section(md, "t::broken")
+    assert "Fresh save: reload failed after 12 s: PilotError: Load not found see pilot_log.txt" in (
+        broken
+    )
+    assert str(output_dir) not in md
+
+
+def test_format_duration():
+    assert format_duration(0.04) == "0.0 s"
+    assert format_duration(7.46) == "7.5 s"
+    assert format_duration(38.4) == "38 s"
+    assert format_duration(59.6) == "1 min 0 s"
+    assert format_duration(460) == "7 min 40 s"

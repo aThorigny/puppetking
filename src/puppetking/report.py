@@ -14,6 +14,22 @@ from puppetking.guardian import Report
 
 
 @dataclass
+class FreshSave:
+    """What the pytest plugin did for a test that asked for a fresh save.
+
+    ``status`` is ``"reloaded"``, ``"failed"`` or ``"not needed"`` (the game had
+    just been launched on the starting save). ``duration`` is the time spent in
+    ``Game.reload()`` in seconds, ``error`` the reload error, and ``game_errors``
+    the lines written to ``error.log`` during the reload.
+    """
+
+    status: str
+    duration: float | None = None
+    error: str | None = None
+    game_errors: list[str] = field(default_factory=list)
+
+
+@dataclass
 class TestRecord:
     """Outcome and artefacts collected for a single test.
 
@@ -40,6 +56,7 @@ class TestRecord:
     failure_save_note: str | None = None
     game_errors: list[str] = field(default_factory=list)
     command_probes: list[bool] = field(default_factory=list)
+    fresh_save: FreshSave | None = None
 
 
 @dataclass
@@ -177,6 +194,39 @@ def _render_game_errors_block(error_lines: list[str], output_dir: Path) -> list[
     if extra > 0:
         block.extend(["", f"... and {extra} more line(s)"])
     return block
+
+
+def format_duration(seconds: float) -> str:
+    """Format a duration for the report: ``7.5 s``, ``38 s`` or ``7 min 40 s``."""
+    if seconds < 10:
+        return f"{seconds:.1f} s"
+    total = round(seconds)
+    if total < 60:
+        return f"{total} s"
+    minutes, rest = divmod(total, 60)
+    return f"{minutes} min {rest} s"
+
+
+def _fresh_save_lines(fresh: FreshSave, output_dir: Path) -> list[str]:
+    if fresh.status == "not needed":
+        return ["", "Fresh save: not needed, the game had just loaded the starting save"]
+    took = f" in {format_duration(fresh.duration)}" if fresh.duration is not None else ""
+    if fresh.status == "reloaded":
+        lines = ["", f"Fresh save: reloaded{took}"]
+    else:
+        after = f" after {format_duration(fresh.duration)}" if fresh.duration is not None else ""
+        error = " ".join(_sanitize(fresh.error or "", output_dir).splitlines()).strip()
+        lines = ["", f"Fresh save: reload failed{after}" + (f": {error}" if error else "")]
+    if fresh.game_errors:
+        lines.extend(
+            [
+                "",
+                "#### Game errors during reload",
+                "",
+                *_render_game_errors_block(fresh.game_errors, output_dir),
+            ]
+        )
+    return lines
 
 
 def _format_dates(start_date: str | None, end_date: str | None) -> str:
@@ -317,6 +367,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                     f"Status: {test.outcome} ({test.duration:.2f} s)",
                 ]
             )
+            if test.fresh_save is not None:
+                lines.extend(_fresh_save_lines(test.fresh_save, output_dir))
             if test.failure_save is not None:
                 target = Path(test.failure_save)
                 rel = _relative(target, output_dir)

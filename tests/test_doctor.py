@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 
 from puppetking import __main__ as cli_mod
+from puppetking import extras as extras_mod
 from puppetking import game as game_mod
 
 
@@ -42,7 +43,7 @@ def test_doctor_ok_without_optional_deps(tmp_path, monkeypatch):
     monkeypatch.setattr(game_mod, "find_user_dir", lambda: user_dir)
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
-    real_import_module = cli_mod.importlib.import_module
+    real_import_module = extras_mod.importlib.import_module
     blocked = {"PIL", "numpy", "windows_capture", "winocr"}
 
     def _blocking_import(name: str, package: str | None = None):
@@ -50,7 +51,7 @@ def test_doctor_ok_without_optional_deps(tmp_path, monkeypatch):
             raise ImportError(f"blocked in test: {name}")
         return real_import_module(name, package)
 
-    monkeypatch.setattr(cli_mod.importlib, "import_module", _blocking_import)
+    monkeypatch.setattr(extras_mod.importlib, "import_module", _blocking_import)
 
     buf = io.StringIO()
     code = cli_mod.run_doctor(out=buf)

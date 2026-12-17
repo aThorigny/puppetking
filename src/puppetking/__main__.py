@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import importlib
-import importlib.metadata
 import platform
 import sys
 from contextlib import suppress
@@ -16,16 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__, game
+from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
+from .extras import check_module as _check_optional_dep
 
 if TYPE_CHECKING:
     from .timing import StepRecord
-
-_OPTIONAL_DEPS: tuple[tuple[str, str], ...] = (
-    ("pillow", "PIL"),
-    ("numpy", "numpy"),
-    ("windows-capture", "windows_capture"),
-    ("winocr", "winocr"),
-)
 
 
 def _keyboard_layout_name() -> str:
@@ -38,18 +31,6 @@ def _keyboard_layout_name() -> str:
     except (OSError, AttributeError):
         return "unknown"
     return "unknown"
-
-
-def _check_optional_dep(dist_name: str, module_name: str) -> tuple[bool, str]:
-    try:
-        importlib.import_module(module_name)
-    except ImportError:
-        return False, 'not installed (optional: pip install "puppetking[screen]")'
-    try:
-        ver = importlib.metadata.version(dist_name)
-    except importlib.metadata.PackageNotFoundError:
-        ver = "installed"
-    return True, ver
 
 
 def run_doctor(out: TextIO | None = None) -> int:
