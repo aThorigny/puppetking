@@ -29,9 +29,9 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
-from . import dates, keys
+from . import dates, keys, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
 
@@ -322,6 +322,102 @@ class Game:
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self._next_probe: int = 0
+        self._timings: list[timing.StepRecord] = []
+        self._next_timing_id: int = 1
+        self._timing_depth: int = 0
+        self._step_ids: list[int] = []
+        self._listeners: list[object] = []
+        self._mods_hash: str | None = None
+
+    # --- timings -------------------------------------------------------------
+    @property
+    def timings(self) -> tuple[timing.StepRecord, ...]:
+        """Timing records for this session, in completion order.
+
+        ``id`` follows start order, so a ``step`` record has a smaller ``id``
+        than the actions inside it while appearing after them.
+        """
+        return tuple(self._timings)
+
+    def _notify(self, method: str, *args: object) -> None:
+        for listener in list(self._listeners):
+            callback = getattr(listener, method, None)
+            if callback is None:
+                continue
+            try:
+                callback(*args)
+            except Exception as exc:  # noqa: BLE001
+                self._log(f"timing listener error in {method}: {type(exc).__name__}")
+
+    def _begin(self, kind: str, label: str) -> tuple[int, int | None, str, float]:
+        record_id = self._next_timing_id
+        self._next_timing_id += 1
+        parent = self._step_ids[-1] if self._step_ids else None
+        clean = timing.clean_label(label, self.output)
+        self._notify("on_step_start", kind, clean)
+        return (record_id, parent, clean, timing._clock())
+
+    def _end(
+        self,
+        token: tuple[int, int | None, str, float],
+        kind: str,
+        ok: bool,
+        **extra: Any,
+    ) -> timing.StepRecord | None:
+        try:
+            record_id, parent, clean, t0 = token
+            seconds = timing._clock() - t0
+            at = timing._now().isoformat(timespec="seconds")
+            days = extra.get("days")
+            seconds_per_day = extra.get("seconds_per_day")
+            if (
+                seconds_per_day is None
+                and isinstance(days, int)
+                and not isinstance(days, bool)
+                and days > 0
+            ):
+                seconds_per_day = seconds / days
+            record = timing.StepRecord(
+                id=record_id,
+                parent=parent,
+                at=at,
+                kind=kind,
+                label=clean,
+                seconds=seconds,
+                ok=ok,
+                pk=timing.pk_version(),
+                mods=self._mods_hash,
+                days=days,
+                seconds_per_day=seconds_per_day,
+                save=extra.get("save"),
+                size_bytes=extra.get("size_bytes"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            with suppress(Exception):
+                self._log(f"timing record error in {kind}: {type(exc).__name__}")
+            return None
+        self._timings.append(record)
+        self._notify("on_step_end", record)
+        return record
+
+    @contextmanager
+    def _timed(self, kind: str, label: str, **extra: Any) -> Iterator[dict[str, Any]]:
+        if self._timing_depth > 0:
+            yield extra
+            return
+        self._timing_depth = 1
+        try:
+            token = self._begin(kind, label)
+        except BaseException:
+            self._timing_depth = 0
+            raise
+        ok = False
+        try:
+            yield extra
+            ok = True
+        finally:
+            self._timing_depth = 0
+            self._end(token, kind, ok, **extra)
 
     # --- launch --------------------------------------------------------------
     @classmethod
@@ -410,6 +506,7 @@ class Game:
         error_log.skip_existing()
         previous_window = keys.user32.GetForegroundWindow() if background else 0
         started = time.time()
+        t_launch = timing._clock()
         try:
             proc = subprocess.Popen(args, cwd=str(exe.parent))
         except Exception as exc:
@@ -434,8 +531,22 @@ class Game:
         game._background = background
         game._previous_window = previous_window
         game._dlc_load_created = dlc_load if (mods and dlc_created) else None
+        save_label = Path(save).name
+        active_token: tuple[int, int | None, str, float] | None = None
+        active_kind: str | None = None
         try:
+            game._mods_hash = timing.mods_hash(mods)
+            launch_id, launch_parent, launch_label, _ = game._begin(
+                "launch", f"launch {save_label}"
+            )
+            active_token = (launch_id, launch_parent, launch_label, t_launch)
+            active_kind = "launch"
             game._wait_for_new_log(started)
+            game._end(active_token, "launch", True, save=save_label)
+            active_token = None
+            active_kind = None
+            active_token = game._begin("load", f"load {save_label}")
+            active_kind = "load"
             debug_log.wait_for(
                 r"Setting idler 'In Game'",
                 load_timeout,
@@ -454,6 +565,9 @@ class Game:
             for _ in range(16):  # allow the UI to finish rendering (~8 s)
                 game._monitor_loading()
                 time.sleep(0.5)
+            game._end(active_token, "load", True, save=save_label)
+            active_token = None
+            active_kind = None
             game.hwnd = keys.process_window(proc.pid)
             if not game.hwnd:
                 raise PilotError("game window not found")
@@ -469,6 +583,8 @@ class Game:
             )
             game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
         except BaseException:
+            if active_token is not None and active_kind is not None:
+                game._end(active_token, active_kind, False, save=save_label)
             game.close()
             raise
         return game
@@ -489,9 +605,15 @@ class Game:
         self.current_step = name
         self.current_step_path = (*previous_path, name)
         self._log(f"step start: {name}")
+        token = self._begin("step", name)
+        self._step_ids.append(token[0])
+        ok = False
         try:
             yield
+            ok = True
         finally:
+            self._step_ids.pop()
+            self._end(token, "step", ok)
             self.current_step = previous
             self.current_step_path = previous_path
             self._log(f"step end: {name}")
@@ -575,7 +697,8 @@ class Game:
         is confirmed through ``console_history.txt`` like any other. The
         separator is also recorded in ``self.history`` with ``probe=True``.
         """
-        self._run(command, timeout, probe=False)
+        with self._timed("run", command):
+            self._run(command, timeout, probe=False)
 
     def _run(self, command: str, timeout: float = 15, probe: bool = False) -> None:
         if "\n" in command or not command.strip():
@@ -657,6 +780,10 @@ class Game:
         line does not appear within ``timeout`` seconds, or ``PilotError`` if
         the probe command is not confirmed.
         """
+        with self._timed("response", command):
+            return self._response(command, timeout)
+
+    def _response(self, command: str, timeout: float = 60) -> str:
         target = command.strip()
         runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
         cmd_pattern = r"Running console command: " + re.escape(target) + r"\s*$"
@@ -807,20 +934,21 @@ class Game:
         if days < 1:
             raise ValueError("days must be at least 1")
         days = int(days)
-        if days <= _SHORT_ADVANCE_DAYS:
+        with self._timed("advance", f"advance {days}", days=days):
+            if days <= _SHORT_ADVANCE_DAYS:
+                self.run(f"tick_day {days}")
+                if self.date:
+                    self.date = dates.add_days(self.date, days)
+                return
+            wait = timeout if timeout is not None else 120 + days
+            start = self.date if self.date is not None else self._probe_date(min(30, wait))
+            target = dates.add_days(start, days)
             self.run(f"tick_day {days}")
-            if self.date:
-                self.date = dates.add_days(self.date, days)
-            return
-        wait = timeout if timeout is not None else 120 + days
-        start = self.date if self.date is not None else self._probe_date(min(30, wait))
-        target = dates.add_days(start, days)
-        self.run(f"tick_day {days}")
-        try:
-            self.date = self._wait_for_date(target, wait)
-        except BaseException:
-            self.date = None
-            raise
+            try:
+                self.date = self._wait_for_date(target, wait)
+            except BaseException:
+                self.date = None
+                raise
 
     def advance_to(self, date: str, timeout: float | None = None) -> None:
         """Advance to the target CK3 ``date`` string (``YYYY.M.D``).
@@ -832,8 +960,9 @@ class Game:
         delta = dates.days_between(self.date, date)
         if delta < 0:
             raise PilotError(f"{date} is before the current in-game date {self.date}")
-        if delta:
-            self.advance(delta, timeout=timeout)
+        with self._timed("advance", f"advance_to {date}", days=delta):
+            if delta:
+                self.advance(delta, timeout=timeout)
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""
@@ -842,39 +971,41 @@ class Game:
         target = self.guardian.saves_dir / f"{name}.ck3"
         if target.exists():
             raise PilotError(f"save {target.name} already exists: choose a different name")
-        self.run(f"save {name}")
-        deadline, stable, last_size = time.time() + timeout, 0, -1
-        while time.time() < deadline:
-            self._ensure_alive()
-            if target.exists():
-                size = target.stat().st_size
-                stable = stable + 1 if (size == last_size and size > 0) else 0
-                last_size = size
-                if stable >= 4:  # size unchanged for ~2 s
-                    break
-            time.sleep(0.5)
-        else:
-            raise PilotError(f"save {target.name} not written after {timeout:.0f} s")
-        actual_date = save_date(target)
-        if (
-            check_date
-            and self.date
-            and actual_date
-            and dates.to_days(actual_date) != dates.to_days(self.date)
-        ):
-            raise PilotError(f"save date {actual_date} != expected date {self.date}")
-        self.date = actual_date or self.date
-        self.output.mkdir(parents=True, exist_ok=True)
-        dest = self.output / target.name
-        for _ in range(20):  # the game may keep the handle open briefly
-            try:
-                os.replace(target, dest)
-                break
-            except PermissionError:
+        with self._timed("save", f"save {name}", save=name) as extra:
+            self.run(f"save {name}")
+            deadline, stable, last_size = time.time() + timeout, 0, -1
+            while time.time() < deadline:
+                self._ensure_alive()
+                if target.exists():
+                    size = target.stat().st_size
+                    stable = stable + 1 if (size == last_size and size > 0) else 0
+                    last_size = size
+                    if stable >= 4:  # size unchanged for ~2 s
+                        break
                 time.sleep(0.5)
-        else:
-            raise PilotError(f"could not move {target}")
-        return dest
+            else:
+                raise PilotError(f"save {target.name} not written after {timeout:.0f} s")
+            actual_date = save_date(target)
+            if (
+                check_date
+                and self.date
+                and actual_date
+                and dates.to_days(actual_date) != dates.to_days(self.date)
+            ):
+                raise PilotError(f"save date {actual_date} != expected date {self.date}")
+            self.date = actual_date or self.date
+            self.output.mkdir(parents=True, exist_ok=True)
+            dest = self.output / target.name
+            for _ in range(20):  # the game may keep the handle open briefly
+                try:
+                    os.replace(target, dest)
+                    break
+                except PermissionError:
+                    time.sleep(0.5)
+            else:
+                raise PilotError(f"could not move {target}")
+            extra["size_bytes"] = dest.stat().st_size
+            return dest
 
     def _open_pause_menu(self, menu_timeout: float) -> tuple[int, int]:
         """Send Escape and return the position of ``Load Game``; retry Escape once.
@@ -998,6 +1129,13 @@ class Game:
                 "mouse loan refused (keyboard_only): reload clicks through the pause menu"
             )
 
+        save_label = Path(self.save_name).name
+        with self._timed("reload", f"reload {save_label}", save=save_label):
+            self._reload(timeout, menu_timeout)
+
+    def _reload(self, timeout: float, menu_timeout: float) -> None:
+        assert self.save_name is not None and self.save_date is not None
+        assert self.screen is not None and self.mouse is not None
         self._log(f"reload: {self.save_name}")
         self.debug_log.read()
         start = len(self.debug_log.lines)
@@ -1100,6 +1238,10 @@ class Game:
         """Terminate CK3 and restore all player files through the guardian."""
         if self.report is not None:
             return self.report
+        with self._timed("close", "close"):
+            return self._close()
+
+    def _close(self) -> Report:
         if self.mouse is not None:
             with suppress(Exception):
                 self.mouse.close()
