@@ -732,7 +732,7 @@ Extract `meta_date` from the plaintext header of a non-Ironman save.
 pip install "puppetking[pytest]"
 ```
 
-The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and eight options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and nine options:
 
 | Option | Meaning |
 |---|---|
@@ -744,6 +744,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
+| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |
 
 ```python
 def test_console_answers(game):
@@ -772,7 +773,8 @@ def test_gold_is_added(game):
 - The test whose setup launched the game is not reloaded when `game.history` is still empty at that point, since the game is already on the starting save. Keyboard shortcuts and mouse actions are not in `game.history`: a session fixture that only used them is not detected.
 - The marker does nothing on a test that does not use the plugin's `game` fixture, and marked tests are still skipped without `--run-game`.
 - A reload takes about 36 to 46 s (`[T]`, see [measured facts](measured-facts.md)), borrows the mouse three times and needs the English UI and the screen extra. With `--run-game`, the run stops before the game is launched if a collected game test carries the marker and the screen extra is missing (`pip install "puppetking[screen]"`).
-- In `report.md`, the commands sent by the reload are listed under the test with `(step: reload)`, followed by a `Fresh save: reloaded in 38 s` line (or the error). Lines written to `error.log` during the reload are listed under **Game errors during reload** and do not count for `--ck3-fail-on-errors`.
+- `--ck3-isolation=reload` applies the same rules to every test that uses `game`, without marking each one; with the default `--ck3-isolation=none`, marked tests are still reloaded. Each reload costs about 40 s, so this suits nightly runs better than quick checks.
+- In `report.md`, the header shows the isolation mode, the number of tests reloaded and the total time (`Isolation: reload (12 tests reloaded, 7 min 40 s)`). The commands sent by the reload are listed under the test with `(step: reload)`, followed by a `Fresh save: reloaded in 38 s` line (or the error). Lines written to `error.log` during the reload are listed under **Game errors during reload** and do not count for `--ck3-fail-on-errors`.
 - If the reload fails, the test is reported as an error in setup, and every remaining test that uses `game` fails at setup with `game not trusted after a failed reload in <test>`, without sending anything to the game. The game is still closed and the player files restored at the end of the session.
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` give the option values.
@@ -783,7 +785,7 @@ When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) i
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
 
-- the eight options above, listed in `pytest --help`;
+- the nine options above, listed in `pytest --help`;
 - the `game` and `fresh_save` markers;
 - the `game`, `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` fixtures.
 

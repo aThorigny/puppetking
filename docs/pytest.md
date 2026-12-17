@@ -53,6 +53,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
+| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 

@@ -75,6 +75,9 @@ class RunInfo:
     mod_loading_errors: list[str] = field(default_factory=list)
     mod_problems: list[str] = field(default_factory=list)
     shutdown_errors: list[str] = field(default_factory=list)
+    isolation: str | None = None
+    reload_count: int = 0
+    reload_seconds: float = 0.0
 
 
 _GAME_ERRORS_MAX = 50
@@ -278,6 +281,14 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             f"- Results: {', '.join(result_parts)}",
         ]
     )
+    if run.isolation is not None:
+        isolation = f"- Isolation: {run.isolation}"
+        if run.reload_count:
+            noun = "test" if run.reload_count == 1 else "tests"
+            isolation += (
+                f" ({run.reload_count} {noun} reloaded, {format_duration(run.reload_seconds)})"
+            )
+        lines.append(isolation)
 
     if run.launch_error:
         launch_msg = " ".join(_sanitize(run.launch_error, output_dir).splitlines()).strip()
