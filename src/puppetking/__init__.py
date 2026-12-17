@@ -31,6 +31,7 @@ _EXPORTS = {
     "Screen": "screen",
     "text_matches": "screen",
     "Series": "series",
+    "read_status": "status",
 }
 
 __all__ = [
@@ -50,6 +51,7 @@ __all__ = [
     "find_exe",
     "find_user_dir",
     "is_game_running",
+    "read_status",
     "save_date",
     "text_matches",
 ]
@@ -70,6 +72,7 @@ if TYPE_CHECKING:
     from .mouse import Mouse
     from .screen import CaptureEntry, Screen, text_matches
     from .series import Series
+    from .status import read_status
 
 
 def __getattr__(name: str) -> object:

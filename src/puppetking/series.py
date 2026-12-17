@@ -10,20 +10,24 @@ scenario or the series itself writes a summary record with its outcome.
 
 from __future__ import annotations
 
+import os
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from . import timing
 from .timing import Journal, StepRecord
 
 if TYPE_CHECKING:
-    from .estimate import SeriesEstimate
+    from .estimate import ScenarioEstimate, SeriesEstimate
 
 _ABS_PATH_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
+_ADVANCE_DAYS_RE = re.compile(r"^advance (\d+)$")
+_FINAL_STATES = {"passed": "finished", "failed": "failed", "interrupted": "interrupted"}
 
 
 def _check_name(value: object, what: str) -> str:
@@ -64,6 +68,7 @@ class Series:
         scenarios: Iterable[str] | None = None,
         output: str | Path | None = None,
         journal: str | Path | Journal | None = None,
+        printer: Callable[[str], None] | None = None,
     ) -> None:
         self.name: str = _check_name(name, "series name")
         if scenarios is None:
@@ -85,6 +90,22 @@ class Series:
         self._closed: bool = False
         self._write_error_logged: bool = False
         self._log: Callable[[str], None] | None = None
+        if printer is None:
+            from .status import print_line
+
+            printer = print_line
+        self.printer: Callable[[str], None] = printer
+        self._lock = threading.RLock()
+        self._state: str = "running"
+        self._records: list[StepRecord] = []
+        self._estimate: SeriesEstimate | None = None
+        self._planned: tuple[str, ...] = self.scenarios
+        self._index: int = 0
+        self._done: int = 0
+        self._failed: int = 0
+        self._scenario_t0: float | None = None
+        self._steps: list[dict[str, Any]] = []
+        self._pid_started: float | None = None
 
     def __enter__(self) -> Self:
         if self._closed:
@@ -95,6 +116,7 @@ class Series:
         t0 = timing._clock()
         self.run = start.strftime("%Y%m%d-%H%M%S")
         self._t0 = t0
+        self._start_progress()
         return self
 
     def __exit__(
@@ -106,7 +128,13 @@ class Series:
         t0 = self._t0 if self._t0 is not None else timing._clock()
         self._closed = True
         self.current_scenario = None
-        self._finish("series", self.name, t0, _outcome(exc_type))
+        outcome = _outcome(exc_type)
+        self._finish("series", self.name, t0, outcome)
+        with self._lock:
+            self._state = _FINAL_STATES[outcome]
+            self._steps.clear()
+            self._scenario_t0 = None
+            self._write_status()
         return False
 
     def estimate(self) -> SeriesEstimate:
@@ -130,8 +158,13 @@ class Series:
             raise RuntimeError(
                 "nested scenarios are not allowed: finish the current scenario first"
             )
-        self.current_scenario = checked
         t0 = timing._clock()
+        with self._lock:
+            self.current_scenario = checked
+            self._index += 1
+            self._scenario_t0 = t0
+            self._steps.clear()
+            self._write_status()
         outcome = "passed"
         try:
             yield
@@ -139,8 +172,198 @@ class Series:
             outcome = _outcome(type(exc))
             raise
         finally:
-            self.current_scenario = None
+            with self._lock:
+                self.current_scenario = None
+                self._scenario_t0 = None
+                self._steps.clear()
+                if outcome == "passed":
+                    self._done += 1
+                elif outcome == "failed":
+                    self._failed += 1
             self._finish("scenario", checked, t0, outcome)
+            with self._lock:
+                self._write_status()
+
+    # --- progress ------------------------------------------------------------
+    def _start_progress(self) -> None:
+        try:
+            from .estimate import estimate_series
+            from .status import current_process_start
+
+            self._pid_started = current_process_start()
+            try:
+                self._records = self.journal.read()
+            except Exception:  # noqa: BLE001
+                self._records = []
+            self._estimate = estimate_series(self._records, self.name, self.scenarios or None)
+            if not self._planned:
+                self._planned = tuple(s.name for s in self._estimate.scenarios)
+            self._print(f"[{self.name}] estimated duration: {self._estimate.message}")
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+        with self._lock:
+            self._write_status()
+
+    def _scenario_estimate(self, name: str) -> ScenarioEstimate:
+        if self._estimate is not None:
+            for item in self._estimate.scenarios:
+                if item.name == name:
+                    return item
+        from .estimate import scenario_estimate
+
+        return scenario_estimate(self._records, self.name, name)
+
+    def _eta(self) -> tuple[float | None, str | None]:
+        """Time left: medians of the remaining scenarios plus what is left of the current one."""
+        if self._state not in ("running", "stalled"):
+            return (0.0, None) if self._state == "finished" else (None, None)
+        remaining = list(self._planned[self._index :])
+        known: list[ScenarioEstimate] = []
+        unknown = False
+        total = 0.0
+        if self.current_scenario is not None:
+            current = self._scenario_estimate(self.current_scenario)
+            if current.seconds is None:
+                unknown = True
+            else:
+                now = timing._clock()
+                started = self._scenario_t0 if self._scenario_t0 is not None else now
+                elapsed = now - started
+                total += max(0.0, current.seconds - elapsed)
+                known.append(current)
+        for name in remaining:
+            item = self._scenario_estimate(name)
+            if item.seconds is None:
+                unknown = True
+            else:
+                total += item.seconds
+                known.append(item)
+        if not known:
+            return None, None
+        fewest = min(item.measurements for item in known)
+        basis = f"median of {fewest} run{'s' if fewest > 1 else ''}"
+        if fewest < 3:
+            basis += ", rough"
+        if unknown:
+            basis += ", lower bound"
+        return max(0.0, total), basis
+
+    def _status_data(self) -> dict[str, Any]:
+        eta, basis = self._eta()
+        total = len(self._planned) or None
+        scenario = None
+        if self.current_scenario is not None:
+            scenario = {"name": self.current_scenario, "index": self._index, "total": total}
+        step = None
+        if self._steps:
+            top = self._steps[-1]
+            step = {
+                "kind": top["kind"],
+                "label": top["label"],
+                "started": top["started"],
+                "expected_s": top["expected_s"],
+            }
+        remaining = None
+        if total is not None:
+            remaining = max(0, total - self._index)
+            if self._state in ("finished", "failed", "interrupted"):
+                remaining = max(0, total - self._done - self._failed)
+        return {
+            "v": 1,
+            "series": self.name,
+            "run": self.run,
+            "state": self._state,
+            "pid": os.getpid(),
+            "pid_started": self._pid_started,
+            "updated": timing._now().isoformat(timespec="seconds"),
+            "scenario": scenario,
+            "step": step,
+            "done": self._done,
+            "failed": self._failed,
+            "remaining": remaining,
+            "eta_s": None if eta is None else round(eta, 1),
+            "eta_basis": basis,
+        }
+
+    def _write_status(self) -> None:
+        """Rewrite ``status.json`` (caller holds the lock). Never raises."""
+        if self.output is None:
+            return
+        try:
+            from .status import write_status
+
+            write_status(self.output, self._status_data(), log=self._log)
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+
+    def _print(self, line: str) -> None:
+        try:
+            self.printer(line)
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+
+    def _report_progress_error(self, exc: Exception) -> None:
+        msg = f"series progress error: {type(exc).__name__}"
+        with suppress(Exception):
+            if self._log is not None:
+                self._log(msg)
+            elif self.output is not None:
+                from .status import _append_log
+
+                _append_log(self.output, msg)
+
+    def on_step_start(self, kind: str, label: str) -> None:
+        """``Game`` listener: a step started (prints a progress line, updates the status)."""
+        if self._closed:
+            return
+        try:
+            from .estimate import format_duration, usual_step_seconds
+
+            match = _ADVANCE_DAYS_RE.match(label) if kind == "advance" else None
+            days = int(match.group(1)) if match else None
+            expected = usual_step_seconds(
+                self._records,
+                series=self.name,
+                scenario=self.current_scenario,
+                kind=kind,
+                label=label,
+                days=days,
+            )
+            with self._lock:
+                self._steps.append(
+                    {
+                        "kind": kind,
+                        "label": label,
+                        "started": timing._now().isoformat(timespec="seconds"),
+                        "expected_s": None if expected is None else round(expected, 1),
+                    }
+                )
+                eta, _ = self._eta()
+                self._write_status()
+            if self.current_scenario is not None:
+                total = len(self._planned)
+                position = f"{self._index}/{total}" if total else f"{self._index}"
+                prefix = f"[{position} {self.current_scenario}]"
+            else:
+                prefix = f"[{self.name}]"
+            text = f"{prefix} {label}{' days' if days is not None else ''}"
+            if eta is not None:
+                text += f" - about {format_duration(eta)} left"
+            self._print(text)
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+
+    def on_step_end(self, record: StepRecord) -> None:
+        """``Game`` listener: a step ended (updates the status)."""
+        if self._closed:
+            return
+        try:
+            with self._lock:
+                if self._steps:
+                    self._steps.pop()
+                self._write_status()
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
 
     def _finish(self, kind: str, label: str, t0: float, outcome: str) -> None:
         try:
