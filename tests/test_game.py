@@ -2569,3 +2569,500 @@ def test_reload_failure_after_load_click_skips_cleanup(tmp_path, monkeypatch):
     assert game_b._keys.scancodes == [game_mod.keys.SC_ESCAPE]
     assert game_b.screen.fresh_reads == 0
     assert game_b.date is None
+
+
+# --- Step timings (issue #124) -----------------------------------------------
+
+
+def _patch_timing_clocks(monkeypatch, values):
+    from datetime import datetime, timedelta, timezone
+
+    from puppetking import timing as timing_mod
+
+    ticks = iter(values)
+    fixed_now = datetime(2026, 12, 17, 10, 0, tzinfo=timezone(timedelta(hours=1)))
+    monkeypatch.setattr(timing_mod, "_clock", lambda: next(ticks))
+    monkeypatch.setattr(timing_mod, "_now", lambda: fixed_now)
+    return fixed_now.isoformat(timespec="seconds")
+
+
+def _game_for_timing_run(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    initial_history: str = "init\n",
+    confirm: bool = True,
+) -> tuple[Game, list[str]]:
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, initial_history)
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    if confirm:
+        monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    else:
+        orig_sleep = time.sleep
+        monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.01)))
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(debug_log_path),
+        guardian,
+        tmp_path / "out",
+        "1066.9.15",
+    )
+    typed: list[str] = []
+    if confirm:
+        game._keys = _FakeConsoleInput(_ck3_like_history(hist, typed, mtime))
+    else:
+        game._keys = _FakeConsoleInput(typed.append)
+    return game, typed
+
+
+def test_timing_run_records_single_step(tmp_path, monkeypatch):
+    from puppetking import timing as timing_mod
+
+    expected_at = _patch_timing_clocks(monkeypatch, [10.0, 12.5])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+
+    game.run("observe")
+
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.id == 1
+    assert rec.parent is None
+    assert rec.at == expected_at
+    assert rec.kind == "run"
+    assert rec.label == "observe"
+    assert rec.ok is True
+    assert rec.seconds == 2.5
+    assert rec.pk == timing_mod.pk_version()
+
+
+def test_timing_run_repeated_command_records_once(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [1.0, 4.0])
+    game, typed = _game_for_timing_run(tmp_path, monkeypatch, initial_history="AI.Enabled\n")
+
+    game.run("AI.Enabled")
+
+    assert typed == [game_mod._DATE_PROBES[0], "AI.Enabled"]
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "run"
+    assert rec.label == "AI.Enabled"
+    assert rec.ok is True
+    assert rec.seconds == 3.0
+
+
+def test_timing_run_failure_records_ok_false(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [5.0, 6.25])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch, confirm=False)
+
+    with pytest.raises(PilotError, match="command not received"):
+        game.run("observe", timeout=0.05)
+
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "run"
+    assert rec.label == "observe"
+    assert rec.ok is False
+    assert rec.seconds == 1.25
+
+
+def test_timing_response_with_probe_records_once(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("[21:04:10][console.cpp:94]: Running console command: AI.Enabled\n")
+                f.write(_reply_line("console_success: Enabled"))
+                f.write(f"[21:04:12][console.cpp:94]: Running console command: {cmd}\n")
+
+    game, _, typed = _game_with_probe_harness(
+        tmp_path,
+        monkeypatch,
+        initial_history="AI.Enabled\n",
+        on_command=_on_cmd,
+    )
+    game.history = [HistoryEntry(time.time(), "AI.Enabled")]
+    _patch_timing_clocks(monkeypatch, [2.0, 5.5])
+
+    assert game.response("AI.Enabled", timeout=30) == "Enabled"
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "response"
+    assert rec.label == "AI.Enabled"
+    assert rec.ok is True
+    assert rec.seconds == 3.5
+
+
+def test_timing_advance_short_and_long(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        date="1066.9.15",
+        probe_dates=["1066.10.20"],
+    )
+    _patch_timing_clocks(monkeypatch, [0.0, 2.0, 10.0, 25.0])
+
+    game.advance(5)
+    game.advance(30)
+
+    assert len(game.timings) == 2
+    short_rec, long_rec = game.timings
+    assert short_rec.kind == "advance"
+    assert short_rec.label == "advance 5"
+    assert short_rec.days == 5
+    assert short_rec.seconds == 2.0
+    assert short_rec.seconds_per_day == pytest.approx(0.4)
+    assert short_rec.ok is True
+
+    assert long_rec.kind == "advance"
+    assert long_rec.label == "advance 30"
+    assert long_rec.days == 30
+    assert long_rec.seconds == 15.0
+    assert long_rec.seconds_per_day == pytest.approx(0.5)
+    assert long_rec.ok is True
+
+    with pytest.raises(ValueError):
+        game.advance(0)
+    assert len(game.timings) == 2
+
+
+def test_timing_advance_to(tmp_path, monkeypatch):
+    game, _ = _game_for_advance(
+        tmp_path,
+        monkeypatch,
+        date="1066.9.15",
+        probe_dates=["1066.10.15"],
+    )
+    _patch_timing_clocks(monkeypatch, [1.0, 16.0, 20.0, 20.5])
+
+    game.advance_to("1066.10.15")
+    game.advance_to("1066.10.15")
+
+    assert len(game.timings) == 2
+    moved, zero = game.timings
+    assert moved.kind == "advance"
+    assert moved.label == "advance_to 1066.10.15"
+    assert moved.days == 30
+    assert moved.seconds == 15.0
+    assert moved.seconds_per_day == pytest.approx(0.5)
+    assert moved.ok is True
+
+    assert zero.kind == "advance"
+    assert zero.label == "advance_to 1066.10.15"
+    assert zero.days == 0
+    assert zero.seconds == 0.5
+    assert zero.seconds_per_day is None
+    assert zero.ok is True
+
+
+def test_timing_save(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "out"
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        output,
+        "1066.9.15",
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    _patch_timing_clocks(monkeypatch, [2.0, 5.5])
+
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
+        assert cmd == "save ckpt"
+        _write(guardian.saves_dir / "ckpt.ck3", "meta_date=1066.9.15\npayload_data\n")
+
+    monkeypatch.setattr(game, "_run", _fake_run)
+
+    dest = game.save("ckpt")
+
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "save"
+    assert rec.label == "save ckpt"
+    assert rec.save == "ckpt"
+    assert rec.size_bytes == dest.stat().st_size
+    assert rec.seconds == 3.5
+    assert rec.ok is True
+
+
+def test_timing_reload(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    hist = tmp_path / "ck3" / "console_history.txt"
+    _write(hist, "observe\n")
+    mtime = [hist.stat().st_mtime_ns]
+    typed: list[str] = []
+    record_history = _ck3_like_history(hist, typed, mtime)
+
+    def _on_enter(cmd: str) -> None:
+        record_history(cmd)
+        if cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:05][D][effectimpl.cpp:973]: DATE: yes - 1066.9.15\n")
+
+    game._keys.on_enter = _on_enter
+    monkeypatch.setattr(game, "_probe_date", Game._probe_date.__get__(game, Game))
+    _patch_timing_clocks(monkeypatch, [10.0, 22.0])
+
+    game.reload()
+
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "reload"
+    assert rec.label == "reload pk_lab"
+    assert rec.save == "pk_lab"
+    assert rec.seconds == 12.0
+    assert rec.ok is True
+
+
+def test_timing_close_and_second_close_noop(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    backups = tmp_path / "backups"
+    _write(user_dir / "save games" / "autosave.ck3", "player")
+    guardian = Guardian(user_dir, backups)
+    guardian.protect()
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    _patch_timing_clocks(monkeypatch, [1.0, 3.0])
+
+    game = Game(
+        _FakeStoppedProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        None,
+    )
+    game.close()
+    game.close()
+
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "close"
+    assert rec.label == "close"
+    assert rec.seconds == 2.0
+    assert rec.ok is True
+
+
+def test_timing_launch_success_and_missing_mod(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+    from puppetking import timing as timing_mod
+
+    # Success with mods
+    user_dir = tmp_path / "ck3_ok"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "out_ok").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen_ok(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\nMod:\nX Mod|mod/x.mod|Enabled\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen_ok)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+    _patch_timing_clocks(monkeypatch, [0.0, 0.5, 4.0, 4.0, 15.5, 20.0, 22.0])
+
+    game = Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
+    expected_mods = timing_mod.mods_hash(("mod/x.mod",))
+    assert len(game.timings) == 2
+    launch_rec, load_rec = game.timings
+    assert launch_rec.id == 1
+    assert launch_rec.kind == "launch"
+    assert launch_rec.label == "launch my_save"
+    assert launch_rec.save == "my_save"
+    assert launch_rec.mods == expected_mods
+    assert launch_rec.seconds == 4.0
+    assert launch_rec.ok is True
+
+    assert load_rec.id == 2
+    assert load_rec.kind == "load"
+    assert load_rec.label == "load my_save"
+    assert load_rec.save == "my_save"
+    assert load_rec.mods == expected_mods
+    assert load_rec.seconds == 11.5
+    assert load_rec.ok is True
+    game.close()
+
+    # Missing mod: load fails with ok=False, followed by close record
+    user_dir_fail = tmp_path / "ck3_fail"
+    _write(user_dir_fail / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    debug_log_fail = user_dir_fail / "logs" / "debug.log"
+    output_fail = (tmp_path / "out_fail").resolve()
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir_fail))
+
+    sleep_calls_fail = {"n": 0}
+
+    def _fake_log_sleep_fail(_):
+        sleep_calls_fail["n"] += 1
+        if sleep_calls_fail["n"] == 1:
+            with debug_log_fail.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep_fail)
+
+    def _fake_popen_fail(*args, **kwargs):
+        _write(debug_log_fail, "[00:00:00] startup\nMod:\n")
+        return _FakeAliveProcessWithWait(pid=4243)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen_fail)
+    captured: list[Game] = []
+    orig_close = Game.close
+
+    def _spy_close(self):
+        captured.append(self)
+        return orig_close(self)
+
+    monkeypatch.setattr(Game, "close", _spy_close)
+    _patch_timing_clocks(monkeypatch, [0.0, 0.2, 3.0, 3.0, 9.0, 9.0, 11.0])
+
+    with pytest.raises(PilotError, match="mod/x.mod"):
+        Game.launch("my_save", output=output_fail, mods=("mod/x.mod",), background=False)
+
+    assert len(captured) == 1
+    assert [(r.id, r.kind, r.ok, r.save) for r in captured[0].timings] == [
+        (1, "launch", True, "my_save"),
+        (2, "load", False, "my_save"),
+        (3, "close", True, None),
+    ]
+    assert captured[0].timings[1].seconds == 6.0
+    assert captured[0].timings[2].seconds == 2.0
+
+
+def test_timing_step_parenting_nesting_and_exception(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [0.0, 1.0, 3.0, 4.0, 6.0, 10.0])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+
+    with game.step("A"):
+        game.run("x")
+        with pytest.raises(RuntimeError, match="boom"), game.step("B"):
+            raise RuntimeError("boom")
+
+    assert len(game.timings) == 3
+    run_rec, inner_rec, outer_rec = game.timings
+
+    assert outer_rec.id == 1
+    assert outer_rec.parent is None
+    assert outer_rec.kind == "step"
+    assert outer_rec.label == "A"
+    assert outer_rec.ok is True
+    assert outer_rec.seconds == 10.0
+
+    assert run_rec.id == 2
+    assert run_rec.parent == outer_rec.id
+    assert run_rec.kind == "run"
+    assert run_rec.label == "x"
+    assert run_rec.ok is True
+    assert run_rec.seconds == 2.0
+
+    assert inner_rec.id == 3
+    assert inner_rec.parent == outer_rec.id
+    assert inner_rec.kind == "step"
+    assert inner_rec.label == "B"
+    assert inner_rec.ok is False
+    assert inner_rec.seconds == 2.0
+
+
+def test_timing_listeners_and_error_isolation(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [0.0, 1.5])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+
+    events: list[tuple] = []
+    ended_only: list[object] = []
+
+    class _Recorder:
+        def on_step_start(self, kind: str, label: str) -> None:
+            events.append(("start", kind, label))
+
+        def on_step_end(self, record) -> None:
+            events.append(("end", record))
+
+    class _Broken:
+        def on_step_start(self, kind: str, label: str) -> None:
+            raise RuntimeError("secret start crash")
+
+        def on_step_end(self, record) -> None:
+            raise ValueError("secret end crash")
+
+    class _EndOnly:
+        def on_step_end(self, record) -> None:
+            ended_only.append(record)
+
+    game._listeners.extend([_Recorder(), _Broken(), _EndOnly()])
+
+    game.run("x")
+
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert events == [("start", "run", "x"), ("end", rec)]
+    assert ended_only == [rec]
+
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "timing listener error in on_step_start: RuntimeError" in log_text
+    assert "timing listener error in on_step_end: ValueError" in log_text
+    assert "secret start crash" not in log_text
+    assert "secret end crash" not in log_text
+
+
+def test_timing_privacy_sanitizes_output_and_home_paths(tmp_path, monkeypatch):
+    fake_home = tmp_path / "private_home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    _patch_timing_clocks(monkeypatch, [0.0, 1.0])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+    game.output = tmp_path / "session_output_dir"
+
+    cmd = f"run {game.output / 'a.txt'} {fake_home / 'docs' / 'secret.txt'}"
+    game.run(cmd)
+
+    rec = game.timings[0]
+    assert str(game.output) not in rec.label
+    assert str(fake_home) not in rec.label
+    serialized = json.dumps(rec.to_dict())
+    assert "session_output_dir" not in serialized
+    assert "private_home" not in serialized
+    assert "a.txt" in serialized
+
+
+def test_timing_property_returns_immutable_tuple(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [0.0, 1.0])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+
+    assert isinstance(game.timings, tuple)
+    assert not hasattr(game.timings, "append")
+
+    before = game.timings
+    game.run("observe")
+    assert before == ()
+    assert isinstance(game.timings, tuple)
+    assert len(game.timings) == 1
+
