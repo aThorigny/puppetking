@@ -35,6 +35,19 @@ def test_one_day_passes(game):
 
 A complete example with three tests (including one marked `fresh_save`) is in [`examples/pytest/test_my_mod.py`](../examples/pytest/test_my_mod.py).
 
+## Wait for an Event
+
+Mod events often fire "within N days" rather than on a known day. `game.expect_text` advances the game one day at a time and stops as soon as a text is read on screen; it needs the screen extra (`pip install "puppetking[screen]"`):
+
+```python
+def test_my_event_fires(game):
+    game.run("run start_my_event.txt")  # a run file that schedules your event
+    days = game.expect_text("My Event", within_days=10)
+    assert days <= 5
+```
+
+If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 12 to 14 s), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
+
 ## Run the Suite
 
 Game tests only run when you ask for them:

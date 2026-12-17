@@ -177,6 +177,30 @@ The whole wait is one timing record of kind `wait` (label `wait_until <message>`
 
 Cost: two console commands per step (`tick_day` and a probe), each about 6 to 7 s when measured, so about 12 to 14 s per step and 6 to 7 minutes for 30 steps of 1 day (to be confirmed by an in-game measurement). Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
 
+#### `Game.expect_text`
+
+```python
+def expect_text(
+    self,
+    text: str,
+    *,
+    within_days: int,
+    step_days: int = 1,
+    zone: tuple[int, int, int, int] | None = None,
+    threshold: float = 0.8,
+) -> int
+```
+
+Advance the game step by step until `text` is read on screen, and return the number of days advanced. It is `wait_until` with a screen check: each check captures the game window and matches the OCR lines of `zone` (whole client area by default) with the rules of [`Screen.contains`](#screencontains).
+
+```python
+game.expect_text("My Event", within_days=30)
+```
+
+Before anything is sent to the game, it raises `PilotError` if `game.screen` is `None` or if the `screen` extra is not installed (`pip install "puppetking[screen]"`). On timeout, it raises `WaitTimeout` whose message also gives the last lines read on screen, and saves the last capture as `failure_<timestamp>.png` in the output folder (recorded in `screen.captures`, so `report.md` links it under the test). The cost is the same as `wait_until`, plus one capture and OCR per check.
+
+Whether an event window opened during `tick_day` is drawn and readable right after the next console command, and whether `tick_day` still works while it is open, has not been measured yet `[?]`.
+
 #### `Game.save`
 
 ```python
@@ -682,7 +706,7 @@ class WaitTimeout(PilotError, AssertionError):
     """Raised when a wait in game days ends without its condition becoming true."""
 ```
 
-Raised by `Game.wait_until` when its budget in game days is used up. Being an `AssertionError`, it is reported by pytest as a failed check rather than an error; `except PilotError` catches it too.
+Raised by `Game.wait_until` and `Game.expect_text` when its budget in game days is used up. Being an `AssertionError`, it is reported by pytest as a failed check rather than an error; `except PilotError` catches it too.
 
 ---
 
