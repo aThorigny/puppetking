@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Self
 
 SCHEMA_VERSION = 1
+OUTCOMES: tuple[str, ...] = ("passed", "failed", "interrupted")
 
 _clock = time.monotonic
 
@@ -82,6 +83,8 @@ class StepRecord:
         "reload",
         "close",
         "step",
+        "scenario",
+        "series",
     )
 
     id: int
@@ -101,6 +104,7 @@ class StepRecord:
     seconds_per_day: float | None = None
     save: str | None = None
     size_bytes: int | None = None
+    outcome: str | None = None
     v: int = SCHEMA_VERSION
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,6 +133,8 @@ class StepRecord:
             data["save"] = self.save
         if self.size_bytes is not None:
             data["size_bytes"] = self.size_bytes
+        if self.outcome is not None:
+            data["outcome"] = self.outcome
         return data
 
     @classmethod
@@ -169,6 +175,7 @@ class StepRecord:
             seconds_per_day=_check_optional_float(data.get("seconds_per_day"), "seconds_per_day"),
             save=_check_optional_str(data.get("save"), "save"),
             size_bytes=_check_optional_int(data.get("size_bytes"), "size_bytes"),
+            outcome=_check_optional_str(data.get("outcome"), "outcome"),
             v=v_val,
         )
 
@@ -263,6 +270,7 @@ class Journal:
 
 
 __all__ = [
+    "OUTCOMES",
     "SCHEMA_VERSION",
     "Journal",
     "StepRecord",

@@ -29,6 +29,7 @@ _EXPORTS = {
     "CaptureEntry": "screen",
     "Screen": "screen",
     "text_matches": "screen",
+    "Series": "series",
 }
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "PilotError",
     "Report",
     "Screen",
+    "Series",
     "__version__",
     "check_load",
     "find_exe",
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
     from .load_check import LoadCheckResult, check_load
     from .mouse import Mouse
     from .screen import CaptureEntry, Screen, text_matches
+    from .series import Series
 
 
 def __getattr__(name: str) -> object:
