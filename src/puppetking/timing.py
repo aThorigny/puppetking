@@ -79,6 +79,7 @@ class StepRecord:
         "run",
         "response",
         "advance",
+        "wait",
         "save",
         "reload",
         "close",

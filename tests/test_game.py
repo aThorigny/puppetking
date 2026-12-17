@@ -14,7 +14,14 @@ import pytest
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
 from puppetking.debug_log import DebugLog, LogTimeout
-from puppetking.game import Game, HistoryEntry, PilotError, find_exe, find_user_dir
+from puppetking.game import (
+    Game,
+    HistoryEntry,
+    PilotError,
+    WaitTimeout,
+    find_exe,
+    find_user_dir,
+)
 from puppetking.guardian import Guardian
 
 
@@ -3194,3 +3201,179 @@ def test_timing_launch_closes_game_if_timing_setup_raises(tmp_path, monkeypatch)
     assert len(closed) == 1
     assert [(r.kind, r.ok) for r in closed[0].timings] == [("close", True)]
 
+
+
+# --- Waiting in game days (issue #136) ----------------------------------------
+
+
+def _game_for_wait(
+    tmp_path: Path, monkeypatch, *, date: str | None = "1066.9.15"
+) -> tuple[Game, list[str], list[str]]:
+    """A Game on a fake CK3 that advances its date on ``tick_day`` and answers date probes.
+
+    Returns the game, the commands typed, and a one-item list holding the fake game date.
+    """
+    from puppetking import dates
+
+    user_dir = tmp_path / "ck3"
+    hist = user_dir / "console_history.txt"
+    _write(hist, "observe\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = tmp_path / "debug.log"
+    _write(debug_log_path, "")
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(_FakeRunningProcess(), DebugLog(debug_log_path), guardian, tmp_path / "out", date)
+    typed: list[str] = []
+    game_date = ["1066.9.15"]
+    record_history = _ck3_like_history(hist, typed, mtime)
+
+    def _on_enter(cmd: str) -> None:
+        record_history(cmd)
+        if cmd.startswith("tick_day "):
+            game_date[0] = dates.add_days(game_date[0], int(cmd.split()[1]))
+        elif cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:00][D][effectimpl.cpp:973]: DATE: yes - {game_date[0]}\n")
+
+    game._keys = _FakeConsoleInput(_on_enter)
+    return game, typed, game_date
+
+
+def test_wait_until_already_true_sends_nothing(tmp_path, monkeypatch):
+    game, typed, _ = _game_for_wait(tmp_path, monkeypatch)
+    assert game.wait_until(lambda: True, max_days=30) == 0
+    assert typed == []
+    assert game.history == []
+    assert game.date == "1066.9.15"
+
+
+def test_wait_until_true_after_three_steps_alternates_tick_and_probe(tmp_path, monkeypatch):
+    game, typed, game_date = _game_for_wait(tmp_path, monkeypatch)
+    calls: list[str] = []
+
+    def _fired() -> bool:
+        calls.append(game_date[0])
+        return game_date[0] == "1066.9.18"
+
+    assert game.wait_until(_fired, max_days=30) == 3
+    assert calls == ["1066.9.15", "1066.9.16", "1066.9.17", "1066.9.18"]
+    assert game.date == "1066.9.18"
+    probes = game_mod._DATE_PROBES
+    expected = ["tick_day 1", probes[0], "tick_day 1", probes[1], "tick_day 1", probes[0]]
+    assert typed == expected
+    assert [e.command for e in game.history] == expected
+    assert [e.probe for e in game.history] == [False, True] * 3
+
+
+def test_wait_until_unknown_start_date_reads_date_from_probe(tmp_path, monkeypatch):
+    game, _, game_date = _game_for_wait(tmp_path, monkeypatch, date=None)
+    assert game.wait_until(lambda: game_date[0] == "1066.9.17", max_days=5) == 2
+    assert game.date == "1066.9.17"
+
+
+def test_wait_until_timeout_shortens_last_step(tmp_path, monkeypatch):
+    game, typed, game_date = _game_for_wait(tmp_path, monkeypatch)
+
+    def never() -> str:
+        return ""
+
+    with pytest.raises(WaitTimeout) as info:
+        game.wait_until(never, max_days=7, step_days=3)
+    assert [c for c in typed if c.startswith("tick_day")] == ["tick_day 3", "tick_day 3", "tick_day 1"]
+    assert game_date[0] == "1066.9.22"
+    assert game.date == "1066.9.22"
+    text = str(info.value)
+    assert "'never'" in text
+    assert "after 7 days" in text
+    assert "start date: 1066.9.15" in text
+    assert "last date read: 1066.9.22" in text
+    assert "last value: ''" in text
+
+
+def test_wait_until_timeout_message_and_long_value(tmp_path, monkeypatch):
+    game, _, _ = _game_for_wait(tmp_path, monkeypatch)
+    with pytest.raises(WaitTimeout) as info:
+        game.wait_until(lambda: None, max_days=1, message="my event")
+    assert "'my event'" in str(info.value)
+
+    game, _, _ = _game_for_wait(tmp_path / "b", monkeypatch)
+    with pytest.raises(WaitTimeout) as info:
+        game.wait_until(lambda: "", max_days=1)
+    assert "'<lambda>'" in str(info.value)
+
+    class _Falsy:
+        def __bool__(self) -> bool:
+            return False
+
+        def __repr__(self) -> str:
+            return "y" * 500
+
+    game, _, _ = _game_for_wait(tmp_path / "c", monkeypatch)
+    with pytest.raises(WaitTimeout) as info:
+        game.wait_until(_Falsy, max_days=1)
+    value = str(info.value).split("last value: ", 1)[1][:-1]
+    assert len(value) == game_mod._WAIT_REPR_LIMIT
+    assert value.endswith("...")
+
+
+def test_wait_until_long_steps_use_advance_probes(tmp_path, monkeypatch):
+    game, typed, game_date = _game_for_wait(tmp_path, monkeypatch)
+    assert game.wait_until(lambda: game_date[0] == "1066.10.15", max_days=60, step_days=15) == 30
+    probes = game_mod._DATE_PROBES
+    assert typed == ["tick_day 15", probes[0], "tick_day 15", probes[1]]
+    assert game.date == "1066.10.15"
+
+
+@pytest.mark.parametrize(
+    ("max_days", "step_days"),
+    [(0, 1), (-3, 1), (5, 0), (5, -1), (2.5, 1), (5, 1.5), (True, 1)],
+)
+def test_wait_until_rejects_invalid_arguments(tmp_path, monkeypatch, max_days, step_days):
+    game, typed, _ = _game_for_wait(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        game.wait_until(lambda: False, max_days=max_days, step_days=step_days)
+    assert typed == []
+    assert game.timings == ()
+
+
+def test_wait_until_condition_exception_propagates(tmp_path, monkeypatch):
+    game, typed, _ = _game_for_wait(tmp_path, monkeypatch)
+    calls = [0]
+
+    def _broken() -> bool:
+        calls[0] += 1
+        if calls[0] == 2:
+            raise KeyError("boom")
+        return False
+
+    with pytest.raises(KeyError, match="boom"):
+        game.wait_until(_broken, max_days=10)
+    assert [c for c in typed if c.startswith("tick_day")] == ["tick_day 1"]
+    assert [(r.kind, r.ok) for r in game.timings] == [("wait", False)]
+
+
+def test_wait_timeout_is_assertion_and_pilot_error(tmp_path, monkeypatch):
+    import puppetking
+
+    assert puppetking.WaitTimeout is WaitTimeout
+    game, _, _ = _game_for_wait(tmp_path, monkeypatch)
+    with pytest.raises(AssertionError):
+        game.wait_until(lambda: False, max_days=1)
+    with pytest.raises(PilotError):
+        game.wait_until(lambda: False, max_days=1)
+
+
+def test_wait_until_records_one_wait_timing(tmp_path, monkeypatch):
+    game, _, game_date = _game_for_wait(tmp_path, monkeypatch)
+    _patch_timing_clocks(monkeypatch, [0.0, 26.0])
+    assert game.wait_until(lambda: game_date[0] == "1066.9.17", max_days=5, message="My Event") == 2
+    assert len(game.timings) == 1
+    rec = game.timings[0]
+    assert rec.kind == "wait"
+    assert rec.label == "wait_until My Event"
+    assert rec.days == 2
+    assert rec.seconds == 26.0
+    assert rec.seconds_per_day == pytest.approx(13.0)
+    assert rec.ok is True

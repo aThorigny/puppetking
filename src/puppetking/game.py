@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 import winreg
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
@@ -46,6 +46,7 @@ _CONSOLE_SUCCESS = "console_success: "
 _RESPONSE_PROBE_AFTER = 2.0
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # alternated: never a repeated command
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
+_WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
 _SHORT_ADVANCE_DAYS = 10  # measured [T]: 10 days end before the next console command is confirmed (6-7 s)
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
@@ -80,6 +81,14 @@ _PDX_LANGUAGE_RE = re.compile(r'"language"\s*=\s*\{[^{}]*?\bvalue\s*=\s*"([^"]+)
 
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
+
+
+class WaitTimeout(PilotError, AssertionError):
+    """Raised when a wait in game days ends without its condition becoming true.
+
+    It is both a ``PilotError`` and an ``AssertionError``, so pytest reports it as a
+    failed check.
+    """
 
 
 class HistoryEntry(tuple):
@@ -985,6 +994,60 @@ class Game:
         with self._timed("advance", f"advance_to {date}", days=delta):
             if delta:
                 self.advance(delta, timeout=timeout)
+
+    def wait_until(
+        self,
+        condition: Callable[[], object],
+        *,
+        max_days: int,
+        step_days: int = 1,
+        message: str | None = None,
+    ) -> int:
+        """Advance step by step until ``condition()`` is truthy; return the days advanced.
+
+        ``condition`` is called once before any advance (returning ``0`` if it is
+        already true), then after each step of ``step_days`` days. The total never
+        exceeds ``max_days`` (the last step is shortened). Each step of 10 days or
+        fewer sends ``tick_day`` then one date probe, so the days have passed and
+        ``self.date`` is the real date before ``condition`` is called; longer steps
+        rely on the probes sent by ``advance()``. Raises ``WaitTimeout`` when the
+        budget is used up. An exception raised by ``condition`` propagates at once.
+        """
+        if isinstance(max_days, bool) or int(max_days) != max_days or max_days < 1:
+            raise ValueError("max_days must be an integer of at least 1")
+        if isinstance(step_days, bool) or int(step_days) != step_days or step_days < 1:
+            raise ValueError("step_days must be an integer of at least 1")
+        max_days = int(max_days)
+        step_days = int(step_days)
+        description = message or getattr(condition, "__name__", None) or repr(condition)
+        with self._timed("wait", f"wait_until {description}", days=0) as extra:
+            start = self.date
+            last = condition()
+            if last:
+                return 0
+            days = 0
+            while days < max_days:
+                step = min(step_days, max_days - days)
+                self.advance(step)
+                if step <= _SHORT_ADVANCE_DAYS:
+                    try:
+                        self.date = self._probe_date()
+                    except BaseException:
+                        self.date = None
+                        raise
+                days += step
+                extra["days"] = days
+                last = condition()
+                if last:
+                    return days
+            value = repr(last)
+            if len(value) > _WAIT_REPR_LIMIT:
+                value = value[: _WAIT_REPR_LIMIT - 3] + "..."
+            raise WaitTimeout(
+                f"condition {description!r} still false after {days} days "
+                f"(start date: {start or 'unknown'}, last date read: {self.date or 'unknown'}, "
+                f"last value: {value})"
+            )
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""

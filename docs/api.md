@@ -145,6 +145,35 @@ def advance_to(self, date: str, timeout: float | None = None) -> None
 
 Advance to the target CK3 `date` string (`YYYY.M.D`), passing `timeout` through to `advance`. Raises `PilotError` if `self.date` is unknown, `date` is before `self.date`, or the target date is not reached within `timeout`.
 
+#### `Game.wait_until`
+
+```python
+def wait_until(
+    self,
+    condition: Callable[[], object],
+    *,
+    max_days: int,
+    step_days: int = 1,
+    message: str | None = None,
+) -> int
+```
+
+Advance the game step by step until `condition()` returns a truthy value, and return the number of days advanced. Use it for mod events that fire "within N days" rather than on a known day:
+
+```python
+days = game.wait_until(lambda: game.screen.contains("My Event"), max_days=30)
+```
+
+`condition` takes no argument. It is called once before any advance (the method returns `0` without sending anything if it is already true), then after each step of `step_days` days. The total never goes past `max_days`: the last step is shortened. `max_days` and `step_days` must be integers of at least 1 (`ValueError` otherwise).
+
+Each step of 10 days or fewer sends `tick_day <step>` then one date probe (`effect debug_log_date = yes`, alternating with `effect debug_log_date=yes`) before `condition` is called. The probe makes sure the days have passed, sets `self.date` to the real date, and, because the last command is no longer `tick_day`, keeps `run()` from adding a separator before the next identical `tick_day`. Steps longer than 10 days rely on the probes already sent by `advance()`.
+
+When the budget is used up, it raises `WaitTimeout`, a subclass of both `PilotError` and `AssertionError` (pytest shows it as a failed check). Its message gives the condition description (`message`, or the callable's name), the start date, the last date read, the days advanced, and the `repr` of the last value returned by `condition` (cut to 200 characters). An exception raised by `condition` is not caught: it propagates at once.
+
+The whole wait is one timing record of kind `wait` (label `wait_until <message>`, `days` = days advanced); the advances inside it are not recorded separately. The commands it sends, probes included, are recorded in `self.history` and therefore appear in `report.md`.
+
+Cost: two console commands per step (`tick_day` and a probe), each about 6 to 7 s when measured, so about 12 to 14 s per step and 6 to 7 minutes for 30 steps of 1 day (to be confirmed by an in-game measurement). Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
+
 #### `Game.save`
 
 ```python
@@ -578,6 +607,17 @@ from puppetking import PilotError
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
 ```
+
+### `WaitTimeout`
+
+```python
+from puppetking import WaitTimeout
+
+class WaitTimeout(PilotError, AssertionError):
+    """Raised when a wait in game days ends without its condition becoming true."""
+```
+
+Raised by `Game.wait_until` when its budget in game days is used up. Being an `AssertionError`, it is reported by pytest as a failed check rather than an error; `except PilotError` catches it too.
 
 ---
 
