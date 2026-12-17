@@ -242,16 +242,60 @@ def test_journal_ignores_truncated_last_line_and_rejects_middle_corruption(tmp_p
         f.write('{"v":1,"id":3,"at')
     assert journal.read() == [r1, r2]
 
+    trailing_non_record = tmp_path / "nested" / "trailing_non_record.jsonl"
+    journal_trailing = Journal(trailing_non_record)
+    journal_trailing.append(r1)
+    with trailing_non_record.open("a", encoding="utf-8", newline="\n") as f:
+        f.write('{"foo": 1}\n')
+    assert journal_trailing.read() == [r1]
+
     corrupted = tmp_path / "nested" / "corrupted.jsonl"
     journal_bad = Journal(corrupted)
     journal_bad.append(r1)
     with corrupted.open("a", encoding="utf-8", newline="\n") as f:
-        f.write('{"v":1,"id":2,"broken\n')
+        f.write('{"foo": 1}\n')
     journal_bad.append(r2)
 
     with pytest.raises(ValueError, match=r"^invalid journal line 2$") as exc_info:
         journal_bad.read()
     assert str(corrupted) not in str(exc_info.value)
+
+
+def test_journal_append_after_truncated_line_keeps_it_isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    path = tmp_path / "timings.jsonl"
+    journal = Journal(path)
+
+    r1 = _sample_record(id=1, label="first")
+    r3 = _sample_record(id=3, label="third")
+    journal.append(r1)
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write('{"v":1,"id":2,"at')
+    journal.append(r3)
+
+    assert journal.read() == [r1, r3]
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    assert json.loads(lines[0]) == r1.to_dict()
+    assert lines[1] == '{"v":1,"id":2,"at'
+    assert json.loads(lines[2]) == r3.to_dict()
+
+
+def test_journal_append_to_empty_file_adds_no_leading_blank_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    path = tmp_path / "empty.jsonl"
+    path.write_bytes(b"")
+    journal = Journal(path)
+
+    r1 = _sample_record(id=1, label="only")
+    journal.append(r1)
+
+    raw = path.read_bytes()
+    assert not raw.startswith(b"\n")
+    lines = raw.decode("utf-8").splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == r1.to_dict()
+    assert journal.read() == [r1]
 
 
 def test_clean_label_sanitizes_home_output_and_newlines(tmp_path, monkeypatch):

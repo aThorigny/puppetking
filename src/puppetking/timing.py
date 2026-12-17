@@ -3,7 +3,7 @@
 Every timed ``Game`` action produces an immutable :class:`StepRecord` using a
 versioned schema (``v: 1``) designed to stay compatible with future trace and
 benchmark tooling. :class:`Journal` appends records as UTF-8 JSON Lines and
-reads them back while tolerating a truncated trailing line after a crash.
+reads them back while tolerating truncated lines after a crash.
 """
 
 from __future__ import annotations
@@ -216,7 +216,14 @@ class Journal:
     def append(self, record: StepRecord) -> None:
         """Append ``record`` as a single UTF-8 JSON line, creating parent folders."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(record.to_dict(), ensure_ascii=False, separators=(",", ":")) + "\n"
+        prefix = ""
+        if self.path.exists() and self.path.stat().st_size > 0:
+            with self.path.open("rb") as rb:
+                rb.seek(-1, os.SEEK_END)
+                if rb.read(1) != b"\n":
+                    prefix = "\n"
+        payload = json.dumps(record.to_dict(), ensure_ascii=False, separators=(",", ":"))
+        line = f"{prefix}{payload}\n"
         with self.path.open("a", encoding="utf-8", newline="\n") as f:
             f.write(line)
             f.flush()
@@ -224,10 +231,11 @@ class Journal:
     def read(self) -> list[StepRecord]:
         """Read all valid records from the journal.
 
-        Returns an empty list if the file does not exist. Blank lines are
-        ignored. If the last non-empty line is truncated or invalid (e.g. after
-        a crash mid-write), it is ignored; an invalid line anywhere else raises
-        :class:`ValueError` with the 1-based line number.
+        Returns an empty list if the file does not exist. Blank lines and
+        incomplete JSON lines (truncated mid-write after a crash) are ignored
+        wherever they appear. A complete JSON line that is not a valid record
+        is ignored if it is the last non-empty line, and raises
+        :class:`ValueError` with the 1-based line number anywhere else.
         """
         if not self.path.exists():
             return []
@@ -242,8 +250,11 @@ class Journal:
         for idx, (line_no, raw) in enumerate(non_empty):
             try:
                 data = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            try:
                 record = StepRecord.from_dict(data)
-            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            except (ValueError, TypeError) as exc:
                 if idx == last_idx:
                     break
                 raise ValueError(f"invalid journal line {line_no}") from exc

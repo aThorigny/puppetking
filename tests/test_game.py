@@ -3066,3 +3066,131 @@ def test_timing_property_returns_immutable_tuple(tmp_path, monkeypatch):
     assert isinstance(game.timings, tuple)
     assert len(game.timings) == 1
 
+
+def test_timing_save_field_strips_subfolders_for_launch_and_reload(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+
+    fake_home = tmp_path / "user_home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    user_dir = fake_home / "ck3_dir"
+    _write(user_dir / "save games" / "old" / "MySave.ck3", "meta_date=1066.9.15\n")
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "out_sub").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+
+    sleep_calls = {"n": 0}
+
+    def _fake_log_sleep(_):
+        sleep_calls["n"] += 1
+        if sleep_calls["n"] == 1:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01] Setting idler 'In Game'\n")
+
+    monkeypatch.setattr(debug_log_mod.time, "sleep", _fake_log_sleep)
+
+    def _fake_popen(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\n")
+        return _FakeAliveProcessWithWait(pid=4244)
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+    _patch_timing_clocks(monkeypatch, [0.0, 0.5, 3.0, 3.0, 10.0, 11.0, 12.0])
+
+    game = Game.launch("old/MySave", output=output, background=False)
+    assert game.save_name == "old/MySave"
+    assert len(game.timings) == 2
+    launch_rec, load_rec = game.timings
+    assert launch_rec.kind == "launch"
+    assert launch_rec.save == "MySave"
+    assert launch_rec.label == "launch MySave"
+    assert load_rec.kind == "load"
+    assert load_rec.save == "MySave"
+    assert load_rec.label == "load MySave"
+    for rec in (launch_rec, load_rec):
+        serialized = json.dumps(rec.to_dict())
+        assert "old" not in serialized
+        assert "user_home" not in serialized
+        assert "ck3_dir" not in serialized
+    game.close()
+
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with reload_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    reload_game, reload_log_path = _game_for_reload(
+        tmp_path / "reload_sub",
+        monkeypatch,
+        save_name="old/MySave",
+        list_pages=[[("old/MySave", (360, 290, 80, 20))]],
+        panel_lines=["Filename: old/MySave", "Load"],
+        on_click=_on_click,
+    )
+    _patch_timing_clocks(monkeypatch, [1.0, 5.0])
+
+    reload_game.reload()
+
+    assert len(reload_game.timings) == 1
+    reload_rec = reload_game.timings[0]
+    assert reload_rec.kind == "reload"
+    assert reload_rec.save == "MySave"
+    assert reload_rec.label == "reload MySave"
+    serialized_reload = json.dumps(reload_rec.to_dict())
+    assert "old" not in serialized_reload
+    assert "user_home" not in serialized_reload
+    assert "reload_sub" not in serialized_reload
+
+
+def test_timing_launch_closes_game_if_timing_setup_raises(tmp_path, monkeypatch):
+    from puppetking import timing as timing_mod
+
+    user_dir = tmp_path / "ck3_setup_err"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    output = (tmp_path / "out_setup_err").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "Popen",
+        lambda *a, **kw: _FakeAliveProcessWithWait(pid=4245),
+    )
+    monkeypatch.setattr(
+        game_mod.subprocess,
+        "run",
+        lambda *a, **kw: type("R", (), {"stdout": "", "returncode": 0})(),
+    )
+
+    def _boom(_mods):
+        raise RuntimeError("mods_hash failure")
+
+    monkeypatch.setattr(timing_mod, "mods_hash", _boom)
+    _patch_timing_clocks(monkeypatch, [0.0, 1.0, 2.0])
+
+    closed: list[Game] = []
+    orig_close = Game.close
+
+    def _spy_close(self):
+        closed.append(self)
+        return orig_close(self)
+
+    monkeypatch.setattr(Game, "close", _spy_close)
+
+    with pytest.raises(RuntimeError, match="mods_hash failure"):
+        Game.launch("my_save", output=output, background=False)
+
+    assert len(closed) == 1
+    assert [(r.kind, r.ok) for r in closed[0].timings] == [("close", True)]
+

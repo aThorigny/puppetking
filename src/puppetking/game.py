@@ -531,21 +531,21 @@ class Game:
         game._background = background
         game._previous_window = previous_window
         game._dlc_load_created = dlc_load if (mods and dlc_created) else None
-        game._mods_hash = timing.mods_hash(mods)
-        launch_id, launch_parent, launch_label, _ = game._begin("launch", f"launch {save}")
-        active_token: tuple[int, int | None, str, float] | None = (
-            launch_id,
-            launch_parent,
-            launch_label,
-            t_launch,
-        )
-        active_kind: str | None = "launch"
+        save_label = Path(save).name
+        active_token: tuple[int, int | None, str, float] | None = None
+        active_kind: str | None = None
         try:
+            game._mods_hash = timing.mods_hash(mods)
+            launch_id, launch_parent, launch_label, _ = game._begin(
+                "launch", f"launch {save_label}"
+            )
+            active_token = (launch_id, launch_parent, launch_label, t_launch)
+            active_kind = "launch"
             game._wait_for_new_log(started)
-            game._end(active_token, "launch", True, save=save)
+            game._end(active_token, "launch", True, save=save_label)
             active_token = None
             active_kind = None
-            active_token = game._begin("load", f"load {save}")
+            active_token = game._begin("load", f"load {save_label}")
             active_kind = "load"
             debug_log.wait_for(
                 r"Setting idler 'In Game'",
@@ -565,7 +565,7 @@ class Game:
             for _ in range(16):  # allow the UI to finish rendering (~8 s)
                 game._monitor_loading()
                 time.sleep(0.5)
-            game._end(active_token, "load", True, save=save)
+            game._end(active_token, "load", True, save=save_label)
             active_token = None
             active_kind = None
             game.hwnd = keys.process_window(proc.pid)
@@ -584,7 +584,7 @@ class Game:
             game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
         except BaseException:
             if active_token is not None and active_kind is not None:
-                game._end(active_token, active_kind, False, save=save)
+                game._end(active_token, active_kind, False, save=save_label)
             game.close()
             raise
         return game
@@ -1129,7 +1129,8 @@ class Game:
                 "mouse loan refused (keyboard_only): reload clicks through the pause menu"
             )
 
-        with self._timed("reload", f"reload {self.save_name}", save=self.save_name):
+        save_label = Path(self.save_name).name
+        with self._timed("reload", f"reload {save_label}", save=save_label):
             self._reload(timeout, menu_timeout)
 
     def _reload(self, timeout: float, menu_timeout: float) -> None:
