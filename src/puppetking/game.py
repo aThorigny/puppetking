@@ -29,11 +29,14 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from . import dates, keys, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
+
+if TYPE_CHECKING:
+    from .series import Series
 
 DEFAULT_STEAM_EXE = Path(
     r"C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe"
@@ -328,6 +331,7 @@ class Game:
         self._step_ids: list[int] = []
         self._listeners: list[object] = []
         self._mods_hash: str | None = None
+        self._series: Series | None = None
 
     # --- timings -------------------------------------------------------------
     @property
@@ -377,6 +381,7 @@ class Game:
                 and days > 0
             ):
                 seconds_per_day = seconds / days
+            series = self._series
             record = timing.StepRecord(
                 id=record_id,
                 parent=parent,
@@ -387,6 +392,9 @@ class Game:
                 ok=ok,
                 pk=timing.pk_version(),
                 mods=self._mods_hash,
+                series=series.name if series is not None else None,
+                run=series.run if series is not None else None,
+                scenario=series.current_scenario if series is not None else None,
                 days=days,
                 seconds_per_day=seconds_per_day,
                 save=extra.get("save"),
@@ -397,6 +405,12 @@ class Game:
                 self._log(f"timing record error in {kind}: {type(exc).__name__}")
             return None
         self._timings.append(record)
+        if series is not None:
+            try:
+                series._write(record, self._log)
+            except Exception as exc:  # noqa: BLE001
+                with suppress(Exception):
+                    self._log(f"timing journal write error: {type(exc).__name__}")
         self._notify("on_step_end", record)
         return record
 
@@ -434,8 +448,13 @@ class Game:
         background: bool = True,
         console_scancode: int = keys.SC_CONSOLE,
         ocr_language: str = "auto",
+        series: Series | None = None,
     ) -> Game:
-        """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait."""
+        """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
+
+        When ``series`` is given, every completed timing record for this session
+        is tagged with the series metadata and appended to ``series.journal``.
+        """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
                 f"unknown mouse policy: {mouse_policy!r} (expected: {', '.join(mouse.POLICIES)})"
@@ -531,6 +550,9 @@ class Game:
         game._background = background
         game._previous_window = previous_window
         game._dlc_load_created = dlc_load if (mods and dlc_created) else None
+        if series is not None:
+            game._series = series
+            series._log = game._log
         save_label = Path(save).name
         active_token: tuple[int, int | None, str, float] | None = None
         active_kind: str | None = None

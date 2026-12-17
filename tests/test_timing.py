@@ -317,3 +317,28 @@ def test_clean_label_sanitizes_home_output_and_newlines(tmp_path, monkeypatch):
     assert "\r" not in cleaned_out
     assert "scripts" in cleaned_out
     assert "line2 line3" in cleaned_out
+
+
+def test_outcome_and_series_kinds_round_trip():
+    assert "scenario" in StepRecord.KINDS
+    assert "series" in StepRecord.KINDS
+    assert timing.OUTCOMES == ("passed", "failed", "interrupted")
+    assert "OUTCOMES" in timing.__all__
+
+    without_outcome = _sample_record()
+    assert "outcome" not in without_outcome.to_dict()
+
+    record = _sample_record(
+        id=0,
+        kind="scenario",
+        label="c1-1066",
+        series="bench-c1",
+        run="20261217-100005",
+        scenario="c1-1066",
+        ok=False,
+        outcome="failed",
+    )
+    data = record.to_dict()
+    assert list(data.keys())[-1] == "outcome"
+    assert data["outcome"] == "failed"
+    assert StepRecord.from_dict(data) == record
