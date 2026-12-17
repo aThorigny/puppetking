@@ -44,6 +44,7 @@ CSV_COLUMNS: tuple[str, ...] = (
     "save",
     "size_bytes",
     "outcome",
+    "slow",
 )
 
 

@@ -106,6 +106,10 @@ class Series:
         self._scenario_t0: float | None = None
         self._steps: list[dict[str, Any]] = []
         self._pid_started: float | None = None
+        from .stall import StallWatchdog
+
+        self._watchdog = StallWatchdog(self._on_stall)
+        self._signals: list[Callable[[str, dict[str, Any]], None]] = []
 
     def __enter__(self) -> Self:
         if self._closed:
@@ -132,7 +136,7 @@ class Series:
         self._finish("series", self.name, t0, outcome)
         with self._lock:
             self._state = _FINAL_STATES[outcome]
-            self._steps.clear()
+            self._clear_steps()
             self._scenario_t0 = None
             self._write_status()
         return False
@@ -163,7 +167,7 @@ class Series:
             self.current_scenario = checked
             self._index += 1
             self._scenario_t0 = t0
-            self._steps.clear()
+            self._clear_steps()
             self._write_status()
         outcome = "passed"
         try:
@@ -175,7 +179,7 @@ class Series:
             with self._lock:
                 self.current_scenario = None
                 self._scenario_t0 = None
-                self._steps.clear()
+                self._clear_steps()
                 if outcome == "passed":
                     self._done += 1
                 elif outcome == "failed":
@@ -303,14 +307,7 @@ class Series:
             self._report_progress_error(exc)
 
     def _report_progress_error(self, exc: Exception) -> None:
-        msg = f"series progress error: {type(exc).__name__}"
-        with suppress(Exception):
-            if self._log is not None:
-                self._log(msg)
-            elif self.output is not None:
-                from .status import _append_log
-
-                _append_log(self.output, msg)
+        self._log_line(f"series progress error: {type(exc).__name__}")
 
     def on_step_start(self, kind: str, label: str) -> None:
         """``Game`` listener: a step started (prints a progress line, updates the status)."""
@@ -329,15 +326,16 @@ class Series:
                 label=label,
                 days=days,
             )
+            step: dict[str, Any] = {
+                "kind": kind,
+                "label": label,
+                "started": timing._now().isoformat(timespec="seconds"),
+                "expected_s": None if expected is None else round(expected, 1),
+                "scenario": self.current_scenario,
+            }
             with self._lock:
-                self._steps.append(
-                    {
-                        "kind": kind,
-                        "label": label,
-                        "started": timing._now().isoformat(timespec="seconds"),
-                        "expected_s": None if expected is None else round(expected, 1),
-                    }
-                )
+                self._steps.append(step)
+                self._watchdog.arm(step)
                 eta, _ = self._eta()
                 self._write_status()
             if self.current_scenario is not None:
@@ -360,10 +358,75 @@ class Series:
         try:
             with self._lock:
                 if self._steps:
-                    self._steps.pop()
+                    step = self._steps.pop()
+                    self._watchdog.disarm(step)
+                if self._state == "stalled" and not any(s.get("slow") for s in self._steps):
+                    self._state = "running"
                 self._write_status()
         except Exception as exc:  # noqa: BLE001
             self._report_progress_error(exc)
+
+    # --- stall warning -------------------------------------------------------
+    def _clear_steps(self) -> None:
+        for step in self._steps:
+            self._watchdog.disarm(step)
+        self._steps.clear()
+        if self._state == "stalled":
+            self._state = "running"
+
+    def _step_is_slow(self) -> bool:
+        """True when the innermost running step was flagged as abnormally long."""
+        with self._lock:
+            return bool(self._steps and self._steps[-1].get("slow"))
+
+    def _on_stall(self, step: dict[str, Any]) -> None:
+        """Watchdog callback (timer thread): warn once, never raise."""
+        try:
+            from .estimate import format_duration
+
+            with self._lock:
+                if step not in self._steps or self._closed:
+                    return
+                self._state = "stalled"
+                self._write_status()
+            scenario = step.get("scenario")
+            where = f"[{scenario}] " if scenario else f"[{self.name}] "
+            message = (
+                f"{where}{step['label']} is taking much longer than usual: "
+                f"{format_duration(step['threshold_s'])} so far, "
+                f"usually {format_duration(step['expected_s'])}"
+            )
+            self._print(f"WARNING: {message}")
+            self._log_line(f"stall warning: {message}")
+            self._emit(
+                "stalled",
+                {
+                    "scenario": scenario,
+                    "kind": step["kind"],
+                    "label": step["label"],
+                    "expected_s": step["expected_s"],
+                    "threshold_s": round(step["threshold_s"], 1),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+
+    def _emit(self, kind: str, data: dict[str, Any]) -> None:
+        """Internal signal for later notifiers; handler errors are logged and ignored."""
+        for handler in list(self._signals):
+            try:
+                handler(kind, data)
+            except Exception as exc:  # noqa: BLE001
+                self._report_progress_error(exc)
+
+    def _log_line(self, msg: str) -> None:
+        with suppress(Exception):
+            if self._log is not None:
+                self._log(msg)
+            elif self.output is not None:
+                from .status import _append_log
+
+                _append_log(self.output, msg)
 
     def _finish(self, kind: str, label: str, t0: float, outcome: str) -> None:
         try:
