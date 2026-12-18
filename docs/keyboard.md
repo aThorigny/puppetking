@@ -12,7 +12,7 @@ Commands passed to `game.run(...)` are sent character by character with `WM_CHAR
 
 `game.shortcut(name)` reads `game/gui/shortcuts.shortcuts` and posts the key combination to the game window:
 
-- **Letter and digit keys** use their Win32 virtual key code (`ord('A')`..`ord('Z')`, `ord('0')`..`ord('9')`), which addresses the letter rather than the physical key position. Measured in-game on AZERTY (`X`, `Z`, `q`) `[T]`; QWERTY follows the same Win32 virtual-key rule `[?]`.
+- **Letter and digit keys** use their Win32 virtual key code (`ord('A')`..`ord('Z')`, `ord('0')`..`ord('9')`), which addresses the letter rather than the physical key position. Measured in-game on AZERTY (`X`, `Z`, `q`) and on US QWERTY (`C`, `V`) `[T]`; letters that change place between layouts (`A`/`Q`, `Z`/`W`, `M`) were not measured on QWERTY `[?]`.
 - **Alt combinations** use `WM_SYSKEYDOWN` / `WM_SYSKEYUP` with bit 29 set `[T]`.
 - **Ctrl combinations** use `WM_KEYDOWN` / `WM_KEYUP` `[T]`.
 - **Extended keys** (`PAGE_UP`, `PAGE_DOWN`, arrow keys) set bit 24 in `lParam` `[T]`.
@@ -22,7 +22,7 @@ Because letter shortcuts resolve by virtual key code and console text uses Unico
 
 ## 3. Console Toggle Key (`console_scancode`) `[T]`
 
-Unlike command text and letter shortcuts, CK3 opens the debug console using a **physical scancode** (key position). By default Puppet King uses `console_scancode=0x29`, the key to the left of `1` (`~`/`` ` `` on US QWERTY, `²` on French AZERTY) `[T]`.
+Unlike command text and letter shortcuts, CK3 opens the debug console using a **physical scancode** (key position). By default Puppet King uses `console_scancode=0x29`, the key to the left of `1` (`~`/`` ` `` on US QWERTY, `²` on French AZERTY); it opened the console on both layouts `[T]`.
 
 If your keyboard layout binds the CK3 console to a different physical key, pass its hardware scancode (in the range `0x01`..`0x7F`) to `Game.launch()`:
 

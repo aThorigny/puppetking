@@ -35,7 +35,8 @@ The `[T]` measurements below were first made with the tool Puppet King was extra
 - **Alt combinations**: `alt+t` and `alt+r` work via `WM_SYSKEYDOWN` (bit 29 set) on Alt then the key, `WM_SYSKEYUP` on the key, and `WM_KEYUP` on Alt.
 - **Ctrl combinations**: `ctrl+G` works via `WM_KEYDOWN` / `WM_KEYUP`.
 - **Shift combinations**: `Shift` is ignored by the game when posted to a background window, so combinations containing `shift` are rejected.
-- **Letter keys**: posting the letter's virtual key code works on AZERTY (`X`, `Z`, `q`).
+- **Letter keys**: posting the letter's virtual key code works on AZERTY (`X`, `Z`, `q`). On US QWERTY (18 December 2026, CK3 1.21.1.1, Windows 11, English UI; layout `00000409` set on the game's thread and on the pilot's thread only, checked with `GetKeyboardLayout`, and reported by the doctor's layout check): `character_finder` (`C`) opened **Character Finder** and `find_title_shortcut` (`V`) opened **Find Title**, alternating French and US layouts twice. `C` toggles its window: a second press closes it, and it did nothing while the pause menu was open. Limits: this emulates the layout per thread rather than running a whole Windows session in QWERTY, and `C` and `V` sit at the same place on AZERTY and QWERTY; a letter that moves between them (`A`/`Q`, `Z`/`W`, `M`) has not been measured on QWERTY `[?]`.
+- **Console key on QWERTY**: the default `console_scancode=0x29` opened the console and the command was confirmed in 6.6 s on both the French and the US layout (same conditions as above).
 - **Extended keys**: `PAGE_UP` and `PAGE_DOWN` require bit 24 set in `lParam`.
 
 ## Screen Capture, OCR, and Mouse Loans `[T]`
@@ -73,7 +74,7 @@ The `[T]` measurements below were first made with the tool Puppet King was extra
 
 The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:
 
-- `[?]` **QWERTY letter shortcuts**: virtual key codes for letter shortcuts were measured on AZERTY; QWERTY follows the same Win32 rule but has not yet been measured in-game.
+- `[?]` **QWERTY letters that move**: letter shortcuts were measured on US QWERTY only with `C` and `V`, which sit at the same place on AZERTY; letters that move between layouts (`A`/`Q`, `Z`/`W`, `M`), and a whole Windows session in QWERTY, remain to be measured.
 - `[?]` **`run` with a missing file**: the console reply when the file named by `run <file>` does not exist in `<CK3 user directory>\run\` remains to be measured.
 - `[?]` **Keyboard path in the load menu**: reloading a save from the pause menu was only measured with mouse clicks; whether the load menu can be driven from the keyboard has not yet been tried.
 - `[?]` **Save list in the load menu**: the list grouped saves by playthrough and showed a single entry for the test game (the save it was launched from); saves written with `save <name>` in the same game were not listed separately. Which save an entry loads when a playthrough has several saves remains to be measured.
