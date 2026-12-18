@@ -29,6 +29,7 @@ def launch(
     background: bool = True,
     console_scancode: int = 0x29,
     ocr_language: str = "auto",
+    series: Series | None = None,
 ) -> Game
 ```
 
@@ -46,6 +47,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `background` | `True` | Captures the current foreground window before launch and attempts to restore it once CK3 takes focus. |
 | `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
+| `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 
 Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails, a requested mod is not loaded, or CK3 fails to load.
 
@@ -68,6 +70,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `history` | `list[HistoryEntry]` | Commands confirmed by `run()`, including automatic probes and separators sent by `run()` (repeated-command separator), `advance()`, and `response()`. Each `HistoryEntry` unpacks as `(timestamp, command)` and also exposes `.time`, `.command`, `.step`, `.step_path` (full active step path, outermost first), and `.probe` (`True` for automatic probes and separators, `False` for commands sent through `run()`). The step and probe attributes are not part of the tuple: comparing, slicing or serialising an entry as a tuple drops them, so read `.step`, `.step_path`, or `.probe` explicitly. |
 | `current_step` | `str \| None` | Name of the active `step(...)` block, or `None` outside any step. |
 | `current_step_path` | `tuple[str, ...]` | Path of active `step(...)` blocks, outermost first, or `()` outside any step. |
+| `timings` | `tuple[StepRecord, ...]` | Timing records of this session, in completion order (`id` follows start order, so a `step` record appears after the actions inside it). Fields are described in [Timing a Series](timing.md#the-timing-journal). |
 
 ### `Game` Methods
 
@@ -225,6 +228,68 @@ def close(self) -> Report
 Terminate CK3 and restore all player files through the guardian. Called automatically when exiting a `with` block (`__enter__` / `__exit__`). Idempotent: subsequent calls return the existing `self.report`.
 
 ---
+
+## `Series`
+
+```python
+from puppetking import Series
+```
+
+A named run of scenarios, one after another, used as a context manager. See [Timing a Series](timing.md) for the full guide.
+
+```python
+Series(
+    name: str,
+    *,
+    scenarios: Iterable[str] | None = None,
+    output: str | Path | None = None,
+    journal: str | Path | Journal | None = None,
+    printer: Callable[[str], None] | None = None,
+    on_event: Callable[[SeriesEvent], None] | None = None,
+    milestones: Iterable[int] = (),
+    discord_webhook: str | None = None,
+)
+```
+
+| Parameter | Default | Description |
+|---|---|---|
+| `name` | *(required)* | Short series name (one line, not a path). |
+| `scenarios` | `None` | Planned scenario names, used for the estimate, the `[2/5 ...]` counter and the time left. Without it, the scenarios of the last recorded run of the series are used. |
+| `output` | `None` | Folder for `status.json` and `pilot_log.txt`. Without it, no file is written but progress lines are still printed. |
+| `journal` | `None` | Timing journal path or `Journal`; default `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
+| `printer` | `None` | Function that receives each progress line; default: standard output. |
+| `on_event` | `None` | Function called with each `SeriesEvent` (`kind`, `series`, `run`, `scenario`, `data`). Its errors are logged and ignored. |
+| `milestones` | `()` | Percentages (integers from 1 to 99) that emit a `milestone` event; off by default. Other values raise `ValueError` or `TypeError`. |
+| `discord_webhook` | `None` | Discord webhook address; default: the `PUPPETKING_DISCORD_WEBHOOK` environment variable. An address that does not start with `https://discord.com/api/webhooks/` or `https://discordapp.com/api/webhooks/` raises `ValueError` (the message never shows it). |
+
+Attributes: `name`, `scenarios`, `output`, `journal`, `run` (run id set on entry, `YYYYMMDD-HHMMSS`), `current_scenario`, `milestones`.
+
+#### `Series.scenario`
+
+```python
+@contextmanager
+def scenario(self, name: str) -> Iterator[None]
+```
+
+Run one named scenario inside `with Series(...)`. Nested scenarios raise `RuntimeError`. On exit, a summary record is written with the outcome (`passed`, `failed` or `interrupted`); the exception, if any, is not swallowed.
+
+#### `Series.estimate`
+
+```python
+def estimate(self) -> SeriesEstimate
+```
+
+Estimate the duration of this series from past runs in its journal, without launching the game. The result has `seconds` (total), `lower_bound` (true when a scenario was never measured), `overhead` (median time outside scenarios, or `None`), `scenarios` (one `ScenarioEstimate` each: `name`, `seconds`, `measurements`, `message`), `message` (for example `about 42 min` or `at least 12 min`) and `lines()`. Rules: [Estimating a Series](timing.md#estimating-a-series).
+
+### `read_status`
+
+```python
+from puppetking import read_status
+
+def read_status(folder: str | Path) -> dict[str, Any] | None
+```
+
+Return the content of `status.json` in `folder` plus a `stale` flag (true when the file says `running` or `stalled` but the process that wrote it is gone, or its process id now belongs to another program), or `None` when there is no readable `status.json`. Fields: [Following a Running Series](timing.md#following-a-running-series).
 
 ## `check_load` and `LoadCheckResult`
 
@@ -731,3 +796,21 @@ python -m puppetking doctor
 ```
 
 Print environment diagnostics without launching CK3. Returns `0` when `ck3.exe` and the user directory exist (even if optional screen/OCR dependencies are absent), or `1` otherwise.
+
+```bash
+python -m puppetking estimate --series NAME [--scenario NAME ...] [--journal PATH]
+```
+
+Print the estimated duration of a series, one line per scenario and the total. Never launches the game. Returns `1` when the journal cannot be read.
+
+```bash
+python -m puppetking timings --csv [--journal PATH] [--output FILE]
+```
+
+Write the timing journal as CSV, to `FILE` (UTF-8 with BOM) or to standard output (no BOM). Never launches the game.
+
+```bash
+python -m puppetking status FOLDER
+```
+
+Print the progress of a series from `FOLDER/status.json`, with a `stale` line when the run is no longer alive. Returns `1` when there is no readable `status.json`.
