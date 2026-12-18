@@ -38,7 +38,7 @@ pytest = [
 ]
 dev = [
     "pytest",
-    "pytest-cov",
+    "coverage",
     "ruff",
 ]
 
@@ -64,7 +64,7 @@ branch = false
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
-fail_under = 75
+fail_under = 81
 
 [tool.ruff]
 target-version = "py311"

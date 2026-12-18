@@ -32,4 +32,7 @@ jobs:
         run: ruff check
 
       - name: Run unit tests
-        run: python -m pytest -q --cov --cov-report=term-missing
+        run: python -m coverage run -m pytest -q
+
+      - name: Coverage report
+        run: python -m coverage report
