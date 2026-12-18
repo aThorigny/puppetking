@@ -403,7 +403,11 @@ def test_render_loading_errors_and_truncation(tmp_path: Path):
     assert "2 new line(s) in error.log while the save was loading." in md
     assert "load error 1\nload error 2" in md
     assert "more line(s)" not in md
-    assert md.index("## Guardian") < md.index("## Game errors during loading") < md.index("## Tests")
+    assert (
+        md.index("## Guardian")
+        < md.index("## Game errors during loading")
+        < md.index("## Tests")
+    )
 
     many = RunInfo(
         puppetking_version="0.1.1",
@@ -623,7 +627,8 @@ def test_render_escapes_markdown_in_step_names(tmp_path):
         commands=["observe"],
         command_steps=[("[click](https://example.com) <b>x</b> *bold*",)],
     )
-    md = render(RunInfo(puppetking_version="0", save="s", start_date=None, end_date=None), [record], tmp_path)
+    run = RunInfo(puppetking_version="0", save="s", start_date=None, end_date=None)
+    md = render(run, [record], tmp_path)
     assert (
         r"- `observe` (step: \[click\]\(https://example.com\) \<b\>x\</b\> \*bold\*)"
         in md.splitlines()
@@ -725,7 +730,9 @@ def test_format_duration():
 
 def test_render_isolation_line(tmp_path: Path):
     def header(**kwargs) -> list[str]:
-        run = RunInfo(puppetking_version="0.3.0", save="s", start_date=None, end_date=None, **kwargs)
+        run = RunInfo(
+            puppetking_version="0.3.0", save="s", start_date=None, end_date=None, **kwargs
+        )
         return [line for line in render(run, [], tmp_path).splitlines() if "Isolation" in line]
 
     assert header() == []

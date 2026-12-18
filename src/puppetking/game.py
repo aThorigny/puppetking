@@ -44,10 +44,12 @@ DEFAULT_STEAM_EXE = Path(
 # Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
 _CONSOLE_SUCCESS = "console_success: "
 _RESPONSE_PROBE_AFTER = 2.0
-_DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")  # alternated: never a repeated command
+# Alternated: never a repeated command.
+_DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
 _WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
-_SHORT_ADVANCE_DAYS = 10  # measured [T]: 10 days end before the next console command is confirmed (6-7 s)
+# Measured [T]: 10 days end before the next console command is confirmed (6-7 s).
+_SHORT_ADVANCE_DAYS = 10
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
@@ -56,7 +58,8 @@ _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
 _RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
 _RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
 _RELOAD_MAX_SCROLLS = 15
-_RELOAD_LIST_OFFSET = 300  # [T] list centre ~300 px above the checkbox (1920x1080 fullscreen and 1280x720 window)
+# [T] list centre ~300 px above the checkbox (1920x1080 fullscreen and 1280x720 window)
+_RELOAD_LIST_OFFSET = 300
 _RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (1920x1080, 15 Dec 2026)
 _RELOAD_CLOSE_PRESSES = 3  # [T] 2 presses were needed (load screen, then pause menu), 16 Dec 2026
 _RELOAD_CLOSE_WAIT = 0.7  # seconds after each cleanup Escape [T] menus closed within 0.25 s
@@ -142,7 +145,7 @@ class HistoryEntry(tuple):
         )
 
 
-from . import mouse, screen, shortcuts
+from . import mouse, screen, shortcuts  # noqa: E402  mouse and screen import PilotError
 
 
 class _GUID(ctypes.Structure):
@@ -260,7 +263,7 @@ def _validate_console_scancode(scancode: int) -> int:
 def is_game_running() -> bool:
     """Return True if a ``ck3.exe`` process is currently running."""
     result = subprocess.run(
-        ["tasklist", "/FI", "IMAGENAME eq ck3.exe", "/NH"],
+        ["tasklist", "/FI", "IMAGENAME eq ck3.exe", "/NH"],  # noqa: S607  Windows tool on PATH
         check=False,
         capture_output=True,
         text=True,
@@ -537,7 +540,9 @@ class Game:
         started = time.time()
         t_launch = timing._clock()
         try:
-            proc = subprocess.Popen(args, cwd=str(exe.parent))
+            proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
+                args, cwd=str(exe.parent)
+            )
         except Exception as exc:
             if dlc_modified:
                 if dlc_copy.is_file():
@@ -721,7 +726,7 @@ class Game:
     # --- commands ------------------------------------------------------------
     def _type_command(self, command: str) -> None:
         km = self._keys
-        assert km is not None
+        assert km is not None  # noqa: S101  type narrowing, set in Game.launch
         km.key(self._console_scancode)  # open console...
         time.sleep(0.5)
         for _ in range(80):  # ...and clear the character typed by the console key
@@ -1112,7 +1117,9 @@ class Game:
         The first wait polls with ``find`` so that a menu that opens on the
         second Escape leaves no failure capture behind.
         """
-        assert self._keys is not None and self.screen is not None
+        assert (  # noqa: S101  type narrowing, checked in reload()
+            self._keys is not None and self.screen is not None
+        )
         self._keys.key(keys.SC_ESCAPE)
         polls = int(_RELOAD_MENU_RETRY / 0.4) + 1
         for i in range(polls):
@@ -1126,7 +1133,11 @@ class Game:
         return self.screen.wait_for_position(_RELOAD_LOAD_GAME, timeout=menu_timeout)
 
     def _find_save_entry(self, menu_timeout: float) -> tuple[int, int]:
-        assert self.screen is not None and self.mouse is not None and self.save_name is not None
+        assert (  # noqa: S101  type narrowing, checked in reload()
+            self.screen is not None
+            and self.mouse is not None
+            and self.save_name is not None
+        )
         anchor_x, anchor_y = self.screen.wait_for_position(
             _RELOAD_LIST_ANCHOR,
             timeout=menu_timeout,
@@ -1233,8 +1244,12 @@ class Game:
             self._reload(timeout, menu_timeout)
 
     def _reload(self, timeout: float, menu_timeout: float) -> None:
-        assert self.save_name is not None and self.save_date is not None
-        assert self.screen is not None and self.mouse is not None
+        assert (  # noqa: S101  type narrowing, checked in reload()
+            self.save_name is not None and self.save_date is not None
+        )
+        assert (  # noqa: S101  type narrowing, checked in reload()
+            self.screen is not None and self.mouse is not None
+        )
         self._log(f"reload: {self.save_name}")
         self.debug_log.read()
         start = len(self.debug_log.lines)
@@ -1350,18 +1365,18 @@ class Game:
         if self.process.poll() is None:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.
-            subprocess.run(
-                ["taskkill", "/PID", str(self.process.pid), "/F"],
+            subprocess.run(  # noqa: S603  fixed argument list, no shell
+                ["taskkill", "/PID", str(self.process.pid), "/F"],  # noqa: S607  Windows tool on PATH
                 check=False,
                 capture_output=True,
             )
             try:
                 self.process.wait(60)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as exc:
                 raise PilotError(
                     "game did not exit: restore skipped, "
                     f"backups kept in {self.guardian.backup_dir}"
-                )
+                ) from exc
         time.sleep(2)
         if is_game_running():
             raise PilotError(

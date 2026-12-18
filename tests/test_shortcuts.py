@@ -62,7 +62,9 @@ def test_read_shortcuts(tmp_path):
 def test_game_shortcut_unknown_name(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     guardian = Guardian(user_dir, tmp_path / "backups")
-    game = Game(_FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
     fake_file = tmp_path / "shortcuts.shortcuts"
     monkeypatch.setattr(shortcuts_mod, "shortcuts_file", lambda: fake_file)
     monkeypatch.setattr(
@@ -95,7 +97,9 @@ def test_game_shortcut_shift_raises_pilot_error(tmp_path, monkeypatch):
 
     user_dir = tmp_path / "ck3"
     guardian = Guardian(user_dir, tmp_path / "backups")
-    game = Game(_FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
     game._keys = WindowMessages(hwnd=999, pause=0.0)
     fake_file = tmp_path / "shortcuts.shortcuts"
     monkeypatch.setattr(shortcuts_mod, "shortcuts_file", lambda: fake_file)

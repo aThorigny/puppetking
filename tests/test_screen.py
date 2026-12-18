@@ -78,7 +78,7 @@ def test_import_puppetking_without_pillow():
         "import puppetking; "
         "assert hasattr(puppetking, 'Game')"
     )
-    res = subprocess.run(
+    res = subprocess.run(  # noqa: S603  fixed argument list, no shell
         [sys.executable, "-c", code],
         check=False,
         capture_output=True,

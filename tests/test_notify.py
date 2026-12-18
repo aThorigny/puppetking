@@ -29,7 +29,7 @@ from puppetking.timing import Journal, StepRecord
 
 _NOW = datetime(2026, 12, 17, 10, 0, 5, tzinfo=timezone(timedelta(hours=1)))
 _HOOK = "https://discord.com/api/webhooks/123456789012345678/SeCrEtToKeN_abcdefghijklmnop"
-_TOKEN = "SeCrEtToKeN_abcdefghijklmnop"
+_TOKEN = "SeCrEtToKeN_abcdefghijklmnop"  # noqa: S105  fake token for tests
 
 
 class _Clock:

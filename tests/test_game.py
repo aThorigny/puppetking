@@ -78,7 +78,9 @@ def test_close_does_not_restore_if_ck3_running(tmp_path, monkeypatch):
     _write(user_dir / "save games" / "autosave.ck3", "run")
     monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
-    game = Game(_FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
     with pytest.raises(PilotError):
         game.close()
     assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "run"
@@ -102,7 +104,9 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
 
     monkeypatch.setattr(game_mod, "is_game_running", _fake_running)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
-    game = Game(_FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
     report = game.close()
     assert checks == [True]
     assert report.anomalies == []
@@ -218,7 +222,9 @@ def test_launch_mods_writes_dlc_load_after_backup(tmp_path, monkeypatch):
     def _fake_popen(*args, **kwargs):
         dlc_backup = output / "_guardian_backup" / "root" / "dlc_load.json"
         seen_in_popen["backup"] = json.loads(dlc_backup.read_text(encoding="utf-8"))
-        seen_in_popen["active"] = json.loads((user_dir / "dlc_load.json").read_text(encoding="utf-8"))
+        seen_in_popen["active"] = json.loads(
+            (user_dir / "dlc_load.json").read_text(encoding="utf-8")
+        )
         seen_in_popen["bom"] = (user_dir / "dlc_load.json").read_bytes().startswith(b"\xef\xbb\xbf")
         raise OSError("controlled stop (test)")
 
@@ -1037,7 +1043,10 @@ def test_user_dir_env_wins(tmp_path, monkeypatch):
     custom = tmp_path / "custom_ck3"
     monkeypatch.setenv("CK3_USER_DIR", str(custom))
     monkeypatch.setattr(
-        game_mod, "_known_documents_dir", lambda: tmp_path / "CloudDocs" / "Documents", raising=False
+        game_mod,
+        "_known_documents_dir",
+        lambda: tmp_path / "CloudDocs" / "Documents",
+        raising=False,
     )
     assert find_user_dir() == custom
 
@@ -1426,7 +1435,11 @@ def test_history_entry_survives_copy_and_pickle():
 
     for is_probe in (False, True):
         entry = HistoryEntry(1.5, "tick_day 1", "s2", ("s1", "s2"), probe=is_probe)
-        for clone in (copy.copy(entry), copy.deepcopy(entry), pickle.loads(pickle.dumps(entry))):
+        for clone in (
+            copy.copy(entry),
+            copy.deepcopy(entry),
+            pickle.loads(pickle.dumps(entry)),  # noqa: S301  round-trip of our own object
+        ):
             assert isinstance(clone, HistoryEntry)
             assert tuple(clone) == (1.5, "tick_day 1")
             assert clone.step == "s2"
@@ -1711,7 +1724,11 @@ def test_advance_two_long_advances_never_hit_duplicate_path(tmp_path, monkeypatc
     remaining = ["1066.10.1", "1066.10.15", "1066.11.1", "1066.11.14"]
 
     def _simulate_game(cmd: str) -> None:
-        lines = [line.strip() for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
+        lines = [
+            line.strip()
+            for line in hist.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         assert not lines or lines[-1] != cmd.strip(), f"repeated command sent: {cmd!r}"
         with hist.open("a", encoding="utf-8") as f:
             f.write(f"{cmd}\n")
@@ -3281,7 +3298,11 @@ def test_wait_until_timeout_shortens_last_step(tmp_path, monkeypatch):
 
     with pytest.raises(WaitTimeout) as info:
         game.wait_until(never, max_days=7, step_days=3)
-    assert [c for c in typed if c.startswith("tick_day")] == ["tick_day 3", "tick_day 3", "tick_day 1"]
+    assert [c for c in typed if c.startswith("tick_day")] == [
+        "tick_day 3",
+        "tick_day 3",
+        "tick_day 1",
+    ]
     assert game_date[0] == "1066.9.22"
     assert game.date == "1066.9.22"
     text = str(info.value)
