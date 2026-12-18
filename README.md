@@ -28,7 +28,9 @@
 
 Puppet King drives **Crusader Kings III** from Python scripts: launch a save in `-debug_mode`, run console commands in the background, advance in-game days, collect clean saves, and restore your player files when the run finishes.
 
-<!-- ![Puppet King running a scripted test](docs/assets/demo.gif) -->
+https://github.com/user-attachments/assets/b481e351-c1f0-46f6-983b-2d168845b46e
+
+*Python commands on the left, their effect in the game on the right. Game loading is sped up 10×. Crusader Kings III © Paradox Interactive. Unofficial tool.*
 
 ## Why Puppet King?
 
