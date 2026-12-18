@@ -21,6 +21,12 @@ python -m pytest -q
 ruff check
 ```
 
+Coverage is measured in CI and fails below the floor set in `pyproject.toml` (`fail_under`); raise the floor when coverage goes up, never lower it. Run it locally with:
+
+```bash
+python -m pytest -q --cov --cov-report=term-missing
+```
+
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
 ### In-game tests

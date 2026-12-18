@@ -38,6 +38,7 @@ pytest = [
 ]
 dev = [
     "pytest",
+    "pytest-cov",
     "ruff",
 ]
 
@@ -55,6 +56,15 @@ packages = ["src/puppetking"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["puppetking"]
+branch = false
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+fail_under = 75
 
 [tool.ruff]
 target-version = "py311"
