@@ -47,6 +47,7 @@ _RESPONSE_PROBE_AFTER = 2.0
 # Alternated: never a repeated command.
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
+_WAIT_LINES_LIMIT = 500  # characters of the last screen lines kept in WaitTimeout
 _WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
 # Measured [T]: 10 days end before the next console command is confirmed (6-7 s).
 _SHORT_ADVANCE_DAYS = 10
@@ -145,7 +146,7 @@ class HistoryEntry(tuple):
         )
 
 
-from . import mouse, screen, shortcuts  # noqa: E402  mouse and screen import PilotError
+from . import extras, mouse, screen, shortcuts  # noqa: E402  mouse and screen import PilotError
 
 
 class _GUID(ctypes.Structure):
@@ -289,6 +290,10 @@ def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
         if not any(line.endswith(needle) for line in normalized):
             missing.append(mod)
     return missing
+
+
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _reload_menu_visible(lines: list[str]) -> bool:
@@ -1059,14 +1064,59 @@ class Game:
                 last = condition()
                 if last:
                     return days
-            value = repr(last)
-            if len(value) > _WAIT_REPR_LIMIT:
-                value = value[: _WAIT_REPR_LIMIT - 3] + "..."
+            value = _shorten(repr(last), _WAIT_REPR_LIMIT)
             raise WaitTimeout(
                 f"condition {description!r} still false after {days} days "
                 f"(start date: {start or 'unknown'}, last date read: {self.date or 'unknown'}, "
                 f"last value: {value})"
             )
+
+    def expect_text(
+        self,
+        text: str,
+        *,
+        within_days: int,
+        step_days: int = 1,
+        zone: tuple[int, int, int, int] | None = None,
+        threshold: float = 0.8,
+    ) -> int:
+        """Advance step by step until ``text`` is read on screen; return the days advanced.
+
+        Built on ``wait_until`` with the matching rules of ``Screen.contains``. On
+        timeout, raises ``WaitTimeout`` with the last lines read and saves the last
+        capture as ``failure_<timestamp>.png`` (recorded in ``screen.captures``).
+        Raises ``PilotError`` before sending anything if there is no screen or if the
+        ``screen`` extra is not installed.
+        """
+        scr = self.screen
+        if scr is None:
+            raise PilotError("expect_text needs the game screen, but game.screen is None")
+        missing = extras.missing_screen_modules()
+        if missing:
+            raise PilotError(
+                f"expect_text needs the screen extra: missing {', '.join(missing)} "
+                f"({extras.SCREEN_INSTALL})"
+            )
+        state: dict[str, Any] = {"image": None, "lines": []}
+
+        def _text_on_screen() -> bool:
+            image = scr.capture()
+            lines = scr.read(zone=zone, image=image)
+            state["image"], state["lines"] = image, lines
+            return screen._lines_contain(lines, text, threshold)
+
+        try:
+            return self.wait_until(
+                _text_on_screen,
+                max_days=within_days,
+                step_days=step_days,
+                message=f"text {text!r} on screen",
+            )
+        except WaitTimeout as exc:
+            failure_path = scr._save_failure(state["image"])
+            image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+            lines = _shorten(repr(state["lines"]), _WAIT_LINES_LIMIT)
+            raise WaitTimeout(f"{exc}; read lines: {lines}{image_detail}") from None
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""

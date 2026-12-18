@@ -3398,3 +3398,88 @@ def test_wait_until_records_one_wait_timing(tmp_path, monkeypatch):
     assert rec.seconds == 26.0
     assert rec.seconds_per_day == pytest.approx(13.0)
     assert rec.ok is True
+
+
+# --- Waiting for a text in game days (issue #137) -----------------------------
+
+
+class _FakeScreen:
+    """Screen double: ``read`` returns the lines given for the current fake game date."""
+
+    def __init__(self, game_date: list[str], lines_by_date: dict[str, list[str]], tmp_path: Path):
+        self.game_date = game_date
+        self.lines_by_date = lines_by_date
+        self.output_dir = tmp_path / "out"
+        self.captures: list[tuple[float, Path]] = []
+        self.reads: list[str] = []
+
+    def capture(self) -> str:
+        return f"image@{self.game_date[0]}"
+
+    def read(self, zone=None, image=None) -> list[str]:
+        self.reads.append(image)
+        return self.lines_by_date.get(self.game_date[0], ["Paused"])
+
+    def _save_failure(self, image) -> Path:
+        path = self.output_dir / f"failure_{image}.png"
+        self.captures.append((time.time(), path))
+        return path
+
+
+def _game_for_expect(tmp_path, monkeypatch, lines_by_date):
+    from puppetking import extras
+
+    monkeypatch.setattr(extras, "missing_screen_modules", list)
+    game, typed, game_date = _game_for_wait(tmp_path, monkeypatch)
+    game.screen = _FakeScreen(game_date, lines_by_date, tmp_path)
+    return game, typed, game.screen
+
+
+def test_expect_text_read_on_first_check(tmp_path, monkeypatch):
+    game, typed, scr = _game_for_expect(tmp_path, monkeypatch, {"1066.9.15": ["My Event"]})
+    assert game.expect_text("My Event", within_days=10) == 0
+    assert typed == []
+    assert scr.captures == []
+
+
+def test_expect_text_read_after_some_steps(tmp_path, monkeypatch):
+    game, typed, scr = _game_for_expect(
+        tmp_path, monkeypatch, {"1066.9.18": ["Some title", "My Evemt"]}
+    )
+    assert game.expect_text("My Event", within_days=10) == 3
+    assert scr.reads == ["image@1066.9.15", "image@1066.9.16", "image@1066.9.17", "image@1066.9.18"]
+    assert [c for c in typed if c.startswith("tick_day")] == ["tick_day 1"] * 3
+    assert game.timings[-1].label == "wait_until text 'My Event' on screen"
+    assert scr.captures == []
+
+
+def test_expect_text_never_read_saves_capture(tmp_path, monkeypatch):
+    game, _, scr = _game_for_expect(tmp_path, monkeypatch, {"1066.9.20": ["Too late"]})
+    with pytest.raises(WaitTimeout) as info:
+        game.expect_text("My Event", within_days=4, step_days=2)
+    text = str(info.value)
+    assert "after 4 days" in text
+    assert "read lines: ['Paused']" in text
+    assert "failure_image@1066.9.19.png" in text
+    assert [p.name for _, p in scr.captures] == ["failure_image@1066.9.19.png"]
+    assert isinstance(info.value, AssertionError)
+
+
+def test_expect_text_without_screen_extra_sends_nothing(tmp_path, monkeypatch):
+    from puppetking import extras
+
+    game, typed, _ = _game_for_expect(tmp_path, monkeypatch, {})
+    monkeypatch.setattr(extras, "missing_screen_modules", lambda: ["windows-capture"])
+    with pytest.raises(PilotError, match=r"windows-capture.*puppetking\[screen\]") as info:
+        game.expect_text("My Event", within_days=5)
+    assert not isinstance(info.value, WaitTimeout)
+    assert typed == []
+    assert game.timings == ()
+
+
+def test_expect_text_without_screen_sends_nothing(tmp_path, monkeypatch):
+    game, typed, _ = _game_for_wait(tmp_path, monkeypatch)
+    assert game.screen is None
+    with pytest.raises(PilotError, match="game.screen is None"):
+        game.expect_text("My Event", within_days=5)
+    assert typed == []
