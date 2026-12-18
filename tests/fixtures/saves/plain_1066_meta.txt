@@ -1,0 +1,26 @@
+meta_data={
+	save_game_version=21
+	version="1.21.1.1"
+	portraits_version=14
+	meta_date=1066.9.15
+	meta_player_name="Duke Aldric"
+	meta_title_name="Duchy of Valmont"
+	meta_coat_of_arms={
+		pattern="pattern_solid.dds"
+		color1=rgb { 180 32 32 }
+		color2=rgb { 230 190 60 }
+	}
+	meta_main_portrait={
+		id=90001
+		type=male
+		age=32
+	}
+	mods={
+		"mod/valmont_test.mod"
+	}
+	dlc_enabled={
+		"Sample Pack"
+	}
+	number_of_players=1
+	ironman=no
+}
