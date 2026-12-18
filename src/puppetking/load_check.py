@@ -89,8 +89,8 @@ def _wait_exit(proc: subprocess.Popen, timeout: float) -> int:
 
 def _terminate(proc: subprocess.Popen, guardian: Guardian) -> None:
     """Force-terminate CK3 and wait up to 60 s for it to exit."""
-    subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/F"],
+    subprocess.run(  # noqa: S603  fixed argument list, no shell
+        ["taskkill", "/PID", str(proc.pid), "/F"],  # noqa: S607  Windows tool on PATH
         check=False,
         capture_output=True,
     )
@@ -159,7 +159,9 @@ def check_load(
         started = time.monotonic()
         started_wall = time.time()
         try:
-            proc = subprocess.Popen(args, cwd=str(exe.parent))
+            proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
+                args, cwd=str(exe.parent)
+            )
         except Exception as exc:
             raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
     except BaseException:
@@ -217,7 +219,7 @@ def check_load(
             if not report.anomalies:
                 shutil.rmtree(guardian.backup_dir, ignore_errors=True)
 
-    assert report is not None
+    assert report is not None  # noqa: S101  type narrowing, set in finally block
     if timed_out:
         if report.anomalies:
             details = "; ".join(report.anomalies)
@@ -228,7 +230,7 @@ def check_load(
         raise PilotError(
             f"the game did not exit after {timeout:.0f} s: terminated, player files restored"
         )
-    assert exit_code is not None
+    assert exit_code is not None  # noqa: S101  type narrowing, set when not timed_out
     return LoadCheckResult(
         exit_code=exit_code,
         duration=duration,

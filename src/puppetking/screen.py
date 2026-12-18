@@ -150,7 +150,7 @@ class OcrService:
 
     def _start(self) -> None:
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
             self._command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -435,7 +435,7 @@ class Screen:
         exact: bool = True,
         threshold: float = 0.8,
     ) -> tuple[int, int] | None:
-        """Return the client-coordinate center ``(x, y)`` of the first line matching ``expected``."""
+        """Return client-coordinate center ``(x, y)`` of the first line matching ``expected``."""
         items = self.positions(zone=zone, image=image)
         return _find_in_positions(items, expected, exact=exact, threshold=threshold)
 

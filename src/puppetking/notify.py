@@ -162,7 +162,7 @@ class DiscordNotifier:
         body = json.dumps(
             {"content": text[:DISCORD_MAX_CHARS], "allowed_mentions": {"parse": []}}
         ).encode("utf-8")
-        return urllib.request.Request(
+        return urllib.request.Request(  # noqa: S310  address checked for Discord https prefix
             self.__address,
             data=body,
             method="POST",

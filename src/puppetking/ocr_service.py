@@ -118,7 +118,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--language", default="en", help="Windows OCR language tag (default: en)")
     args = parser.parse_args(argv)
     try:
-        serve(sys.stdin.buffer, sys.stdout.buffer, lambda img: recognize(img, language=args.language))
+        serve(
+            sys.stdin.buffer,
+            sys.stdout.buffer,
+            lambda img: recognize(img, language=args.language),
+        )
     finally:
         if _event_loop is not None and not _event_loop.is_closed():
             _event_loop.close()

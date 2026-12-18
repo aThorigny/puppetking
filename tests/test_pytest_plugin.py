@@ -403,7 +403,7 @@ def test_loading_the_plugin_imports_no_windows_module():
         "'puppetking.screen') if m in sys.modules]; "
         "print(loaded); sys.exit(1 if loaded else 0)"
     )
-    done = subprocess.run(
+    done = subprocess.run(  # noqa: S603  fixed argument list, no shell
         [sys.executable, "-c", code, str(SRC)], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stdout + done.stderr

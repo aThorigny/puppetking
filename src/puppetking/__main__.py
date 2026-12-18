@@ -183,7 +183,10 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser(
         "doctor",
-        help="Check CK3 paths, keyboard layout, and optional dependencies without launching the game",
+        help=(
+            "Check CK3 paths, keyboard layout, and optional dependencies "
+            "without launching the game"
+        ),
     )
     est = subparsers.add_parser(
         "estimate",

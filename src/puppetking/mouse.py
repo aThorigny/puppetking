@@ -156,7 +156,10 @@ class MouseHooks:
             return user32.CallNextHookEx(None, n, w, lp)
 
         def keyboard_cb(n, w, lp):
-            if n == 0 and ctypes.cast(lp, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents.vkCode == VK_PAUSE:
+            if (
+                n == 0
+                and ctypes.cast(lp, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents.vkCode == VK_PAUSE
+            ):
                 self.aborted = True
                 self.active = False
             return user32.CallNextHookEx(None, n, w, lp)
@@ -377,7 +380,7 @@ class Mouse:
                 hooks.active = False
             if parked_at is not None:
                 self.log(f"loan: pointer parked at ({parked_at[0]}, {parked_at[1]})")
-                assert client_bounds is not None
+                assert client_bounds is not None  # noqa: S101  set when parked_at is set
                 left, top, right, bottom = client_bounds
                 if not (left <= parked_at[0] < right and top <= parked_at[1] < bottom):
                     try:
