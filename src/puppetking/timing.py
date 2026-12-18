@@ -69,6 +69,14 @@ def _check_optional_str(value: Any, name: str) -> str | None:
     return _check_str(value, name)
 
 
+def _check_optional_bool(value: Any, name: str) -> bool | None:
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise TypeError(f"field {name!r} must be a boolean")
+    return value
+
+
 @dataclass(frozen=True)
 class StepRecord:
     """Duration and metadata for a single completed ``Game`` action or step."""
@@ -106,6 +114,7 @@ class StepRecord:
     save: str | None = None
     size_bytes: int | None = None
     outcome: str | None = None
+    slow: bool | None = None
     v: int = SCHEMA_VERSION
 
     def to_dict(self) -> dict[str, Any]:
@@ -136,6 +145,8 @@ class StepRecord:
             data["size_bytes"] = self.size_bytes
         if self.outcome is not None:
             data["outcome"] = self.outcome
+        if self.slow:
+            data["slow"] = True
         return data
 
     @classmethod
@@ -177,6 +188,7 @@ class StepRecord:
             save=_check_optional_str(data.get("save"), "save"),
             size_bytes=_check_optional_int(data.get("size_bytes"), "size_bytes"),
             outcome=_check_optional_str(data.get("outcome"), "outcome"),
+            slow=_check_optional_bool(data.get("slow"), "slow"),
             v=v_val,
         )
 

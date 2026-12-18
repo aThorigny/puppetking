@@ -408,6 +408,7 @@ class Game:
                 seconds_per_day=seconds_per_day,
                 save=extra.get("save"),
                 size_bytes=extra.get("size_bytes"),
+                slow=True if series is not None and series._step_is_slow() else None,
             )
         except Exception as exc:  # noqa: BLE001
             with suppress(Exception):
