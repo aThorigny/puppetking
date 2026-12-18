@@ -38,6 +38,8 @@ class FakeGame:
     user_dir: ClassVar[Path | None] = None
     error_lines: ClassVar[list[str]] = []
     close_error_lines: ClassVar[list[str]] = []
+    reload_error: ClassVar[Exception | None] = None
+    reload_error_lines: ClassVar[list[str]] = []
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -87,6 +89,13 @@ class FakeGame:
     def errors(self) -> list[str]:
         return list(FakeGame.error_lines)
 
+    def reload(self) -> None:
+        FakeGame.calls.append(("reload", self.current_step_path))
+        self.run("reload_probe")
+        FakeGame.error_lines.extend(FakeGame.reload_error_lines)
+        if FakeGame.reload_error is not None:
+            raise FakeGame.reload_error
+
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         FakeGame.calls.append(("save", name, timeout, check_date))
         self.run(f"save {name}")
@@ -118,6 +127,9 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.user_dir = None
     FakeGame.error_lines = []
     FakeGame.close_error_lines = []
+    FakeGame.reload_error = None
+    FakeGame.reload_error_lines = []
+    monkeypatch.setattr(plugin, "missing_screen_modules", list)
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
@@ -1130,3 +1142,245 @@ def test_with_probes(game):
     assert "- `effect debug_log_date = yes` (probe)" in lines
     assert "- `tick_day 30` (step: wait)" in lines
     assert "- `effect debug_log_date=yes` (probe) (step: wait)" in lines
+
+
+# --- fresh_save marker -------------------------------------------------------------
+
+
+def _report(pytester: pytest.Pytester) -> str:
+    return (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+
+
+def _section(content: str, name: str) -> str:
+    return next(s for s in content.split("\n### ") if s.splitlines()[0].endswith(f"::{name}`"))
+
+
+def _commands(game_calls: list[tuple]) -> list[tuple]:
+    return [call for call in game_calls if call[0] == "reload"]
+
+
+FRESH_TESTS = """
+import pytest
+
+def test_first(game):
+    game.run("add_gold 100")
+
+@pytest.mark.fresh_save
+def test_fresh(game):
+    game.run("observe")
+
+def test_last(game):
+    game.run("tick_day 1")
+"""
+
+
+def test_fresh_save_reloads_before_a_marked_test(pytester, run, fake_game):
+    pytester.makepyfile(FRESH_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--strict-markers")
+    result.assert_outcomes(passed=3)
+    assert fake_game == [
+        ("launch", "s", pytester.path / "puppetking-results", (), ()),
+        ("reload", ("test_fresh_save_reloads_before_a_marked_test.py::test_fresh", "reload")),
+        ("close",),
+    ]
+    content = _report(pytester)
+    fresh = _section(content, "test_fresh")
+    assert "Fresh save: reloaded in 0.0 s" in fresh
+    lines = fresh.splitlines()
+    assert lines.index("- `reload_probe` (step: reload)") < lines.index("- `observe`")
+    assert "Fresh save" not in _section(content, "test_first")
+    assert "Fresh save" not in _section(content, "test_last")
+    assert "reload_probe" not in _section(content, "test_first")
+
+
+def test_fresh_save_on_a_class_and_a_module(pytester, run, fake_game):
+    pytester.makepyfile(
+        test_cls="""
+import pytest
+
+def test_before(game):
+    game.run("a")
+
+@pytest.mark.fresh_save
+class TestFresh:
+    def test_one(self, game):
+        pass
+
+    def test_two(self, game):
+        pass
+""",
+        test_mod="""
+import pytest
+
+pytestmark = pytest.mark.fresh_save
+
+def test_three(game):
+    pass
+""",
+    )
+    run("--run-game", "--ck3-save", "s", "test_cls.py", "test_mod.py").assert_outcomes(passed=4)
+    reloaded = [call[1][0] for call in _commands(fake_game)]
+    assert reloaded == [
+        "test_cls.py::TestFresh::test_one",
+        "test_cls.py::TestFresh::test_two",
+        "test_mod.py::test_three",
+    ]
+
+
+def test_fresh_save_not_needed_for_the_test_that_launched_the_game(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.mark.fresh_save
+def test_first(game):
+    game.run("a")
+
+@pytest.mark.fresh_save
+def test_second(game):
+    pass
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert [call[1][0] for call in _commands(fake_game)] == [
+        "test_fresh_save_not_needed_for_the_test_that_launched_the_game.py::test_second"
+    ]
+    content = _report(pytester)
+    assert "Fresh save: not needed" in _section(content, "test_first")
+    assert "Fresh save: reloaded" in _section(content, "test_second")
+
+
+def test_fresh_save_reloads_after_wider_fixtures(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture(scope="module")
+def prepared(game):
+    game.run("module_setup")
+
+@pytest.fixture
+def per_test(game):
+    game.run("function_setup")
+
+def test_launch(game):
+    pass
+
+@pytest.mark.fresh_save
+def test_first(prepared, per_test, game):
+    game.run("body")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert len(_commands(fake_game)) == 1
+    content = _report(pytester)
+    section = _section(content, "test_first")
+    lines = section.splitlines()
+    order = [
+        line
+        for line in lines
+        if line.startswith("- `") and any(w in line for w in ("setup", "reload", "body"))
+    ]
+    assert order == [
+        "- `module_setup`",
+        "- `reload_probe` (step: reload)",
+        "- `function_setup`",
+        "- `body`",
+    ]
+
+
+def test_fresh_save_without_the_game_fixture_does_nothing(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.mark.fresh_save
+def test_offline():
+    pass
+"""
+    )
+    run("--run-game", "--ck3-save", "s", "--strict-markers").assert_outcomes(passed=1)
+    assert fake_game == []
+
+
+def test_fresh_save_tests_are_still_skipped_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(FRESH_TESTS)
+    run("--strict-markers").assert_outcomes(skipped=3)
+    assert fake_game == []
+
+
+def test_fresh_save_reload_errors_do_not_fail_the_test(pytester, run, fake_game):
+    FakeGame.reload_error_lines = ["[reload] missing texture"]
+    pytester.makepyfile(FRESH_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-fail-on-errors").assert_outcomes(passed=3)
+    fresh = _section(_report(pytester), "test_fresh")
+    assert "#### Game errors during reload" in fresh
+    assert "[reload] missing texture" in fresh
+    assert "#### Game errors\n" not in fresh
+
+
+def test_failed_reload_fails_the_remaining_game_tests(pytester, run, fake_game):
+    FakeGame.reload_error = RuntimeError("Load button not found")
+    pytester.makepyfile(
+        FRESH_TESTS
+        + """
+def test_offline():
+    pass
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(passed=2, errors=2)
+    result.stdout.fnmatch_lines(
+        [
+            "*fresh_save: reload failed: RuntimeError: Load button not found*",
+            "*game not trusted after a failed reload in *::test_fresh*",
+        ]
+    )
+    assert fake_game[-1] == ("close",)
+    assert not any(call[0] == "save" for call in fake_game)
+    content = _report(pytester)
+    fresh = _section(content, "test_fresh")
+    assert "Status: error" in fresh
+    assert "Fresh save: reload failed after 0.0 s: RuntimeError: Load button not found" in fresh
+    last = _section(content, "test_last")
+    assert "Status: error" in last
+    assert "`tick_day 1`" not in content
+
+
+def test_no_fresh_save_marker_sends_nothing_more(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture(scope="session")
+def history(game):
+    return game.history
+
+def test_one(game):
+    game.run("a")
+
+def test_two(game, history):
+    game.run("b")
+    assert [entry.command for entry in history] == ["a", "b"]
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert _commands(fake_game) == []
+
+
+def test_fresh_save_needs_the_screen_extra(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow", "winocr"])
+    pytester.makepyfile(FRESH_TESTS)
+    result = run("--run-game", "--ck3-save", "s")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(
+        ["*test_fresh needs a fresh save*missing pillow, winocr*puppetking?screen?*"]
+    )
+    assert fake_game == []
+    assert not (pytester.path / "puppetking-results" / "report.md").exists()
+
+
+def test_screen_extra_not_checked_without_fresh_save(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow"])
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)

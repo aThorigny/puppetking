@@ -4,7 +4,7 @@ Registered by any install of ``puppetking`` through the ``pytest11`` entry point
 ``[pytest]`` extra only adds pytest), so pytest loads it in every project of that
 environment. Turn it off with ``-p no:puppetking``, for one run or in ``addopts``.
 
-It adds the ``game`` marker, a ``game`` fixture and these options:
+It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these options:
 
 ``--run-game``
     Run the tests that use the game. Without it they are skipped.
@@ -30,7 +30,10 @@ It adds the ``game`` marker, a ``game`` fixture and these options:
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
 commands, characters) is still there for the next one. Write tests that do not depend
-on their order, or launch your own ``Game`` when a test needs a fresh save.
+on their order, or mark a test ``@pytest.mark.fresh_save`` (on a test, a class or a
+module) so that the plugin calls ``game.reload()`` before it runs. The first game test
+is not reloaded when nothing was sent to the game before it. If a reload fails, the
+remaining game tests fail at setup without sending anything to the game.
 
 Loading this plugin imports no Windows-only module: ``puppetking.game`` is imported
 only when the ``game`` fixture is first used.
@@ -41,6 +44,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 from collections.abc import Collection, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -50,8 +54,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from puppetking import __version__
+from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
-from puppetking.report import RunInfo, TestRecord, write_report
+from puppetking.report import FreshSave, RunInfo, TestRecord, write_report
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -62,6 +67,8 @@ SKIP_REASON = "launches the real game: pass --run-game to run"
 FAILURE_SAVE_TIMEOUT = 120
 _ERROR_MAX_LINES = 20
 _FAILURE_SAVE_MAX_NODEID = 60
+RELOAD_STEP = "reload"
+FRESH_SAVE_MARKER = "fresh_save"
 
 
 @dataclass
@@ -83,6 +90,8 @@ class _SessionState:
     pending_errors: list[str] = field(default_factory=list)
     game_closed: bool = False
     shutdown_errors: list[str] = field(default_factory=list)
+    just_launched: bool = False
+    reload_failed_in: str | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -127,6 +136,22 @@ def _steps_inside(
         if name in nodeids:
             return path[index + 1 :] if name == nodeid else None
     return None
+
+
+def _new_errors(state: _SessionState, game: object) -> list[str]:
+    """Return the ``error.log`` lines written since the last read and remember the count."""
+    errors = _game_errors(game)
+    new = list(errors) if len(errors) < state.errors_seen else errors[state.errors_seen :]
+    state.errors_seen = len(errors)
+    return new
+
+
+def _record_for(state: _SessionState, nodeid: str) -> TestRecord:
+    record = state.records.get(nodeid)
+    if record is None:
+        record = TestRecord(nodeid=nodeid, outcome="passed", duration=0.0)
+        state.records[nodeid] = record
+    return record
 
 
 def _failure_save_name(nodeid: str, index: int) -> str:
@@ -339,12 +364,12 @@ class _RunCollector:
 
     @pytest.hookimpl(hookwrapper=True, trylast=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> Iterator[None]:
-        del exitstatus
         self._check_mod_loading_errors(session)
         try:
             yield
         finally:
-            self._write_report(session)
+            if exitstatus != pytest.ExitCode.USAGE_ERROR:
+                self._write_report(session)
 
     def _write_report(self, session: pytest.Session) -> None:
         if hasattr(session.config, "workerinput") or getattr(
@@ -489,6 +514,11 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "game: launches the real Crusader Kings III; skipped unless --run-game is passed",
     )
+    config.addinivalue_line(
+        "markers",
+        f"{FRESH_SAVE_MARKER}: reload the starting save with game.reload() before the test "
+        "(tests that use the 'game' fixture)",
+    )
     if config.getoption("--run-game"):
         save = config.getoption("--ck3-save")
         if not save:
@@ -529,6 +559,89 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.game)
         if not run_game and item.get_closest_marker("game") is not None:
             item.add_marker(pytest.mark.skip(reason=SKIP_REASON))
+
+
+def _wants_fresh_save(item: pytest.Item) -> bool:
+    """Whether a test that uses the plugin's ``game`` asks for a fresh save."""
+    return item.get_closest_marker(FRESH_SAVE_MARKER) is not None
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Refuse the run before launching the game if a fresh save cannot work."""
+    config = session.config
+    if not config.getoption("--run-game") or getattr(config.option, "collectonly", False):
+        return
+    marked = [i for i in session.items if _uses_plugin_game(i) and _wants_fresh_save(i)]
+    if not marked:
+        return
+    missing = missing_screen_modules()
+    if missing:
+        raise pytest.UsageError(
+            f"{marked[0].nodeid} needs a fresh save, and Game.reload() needs the screen "
+            f"extra: missing {', '.join(missing)} ({SCREEN_INSTALL})"
+        )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """After a failed reload, fail every remaining game test before its fixtures run."""
+    state = item.config.stash.get(_STATE_KEY, None)
+    if state is None or state.reload_failed_in is None or not _uses_plugin_game(item):
+        return
+    pytest.fail(
+        f"game not trusted after a failed reload in {state.reload_failed_in}", pytrace=False
+    )
+
+
+@pytest.fixture(autouse=True)
+def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
+    """Reload the starting save before a test marked ``fresh_save``.
+
+    Function-scoped and autouse, so it runs after the session ``game`` fixture and
+    the class, module and session fixtures (sorted first by pytest), and before the
+    test's own function-scoped fixtures. Tests that do not use the plugin's ``game``
+    are left alone and never launch the game.
+    """
+    item = request.node
+    state = request.config.stash.get(_STATE_KEY, None)
+    if state is None or not isinstance(item, pytest.Item) or not _uses_plugin_game(item):
+        return
+    just_launched = state.just_launched
+    state.just_launched = False
+    if not _wants_fresh_save(item):
+        return
+    request.getfixturevalue("game")
+    running = state.game
+    if running is None:
+        return
+    record = _record_for(state, item.nodeid)
+    if just_launched and not getattr(running, "history", None):
+        record.fresh_save = FreshSave(status="not needed")
+        return
+
+    state.pending_errors.extend(_new_errors(state, running))
+    fresh = FreshSave(status="reloaded")
+    record.fresh_save = fresh
+    outer = (
+        nullcontext()
+        if item.nodeid in getattr(running, "current_step_path", ())
+        else running.step(item.nodeid)
+    )
+    start = time.monotonic()
+    try:
+        with outer, running.step(RELOAD_STEP):
+            running.reload()
+    except BaseException as exc:
+        fresh.status = "failed"
+        fresh.error = f"{type(exc).__name__}: {exc}"
+        state.reload_failed_in = item.nodeid
+        if not isinstance(exc, Exception):
+            raise
+    finally:
+        fresh.duration = time.monotonic() - start
+        fresh.game_errors = _new_errors(state, running)
+    if fresh.status == "failed":
+        pytest.fail(f"fresh_save: reload failed: {fresh.error}", pytrace=False)
 
 
 @pytest.fixture(scope="session")
@@ -586,6 +699,7 @@ def game(
         state.guardian_unavailable = "the game did not start"
         raise
     state.game = running
+    state.just_launched = True
     state.start_date = getattr(running, "date", None)
     errors = _game_errors(running)
     state.loading_errors = list(errors)
