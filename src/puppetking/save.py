@@ -1,4 +1,4 @@
-"""Open Crusader Kings III save files and inspect their ``meta_data`` header.
+"""Open Crusader Kings III save files and read their metadata or raw values.
 
 This module uses only the Python standard library and :mod:`puppetking.paradox_text`,
 so it can be imported on any platform without loading Windows-only modules.
@@ -8,22 +8,25 @@ Example::
     from puppetking import Save
 
     with Save.open("pk_test.ck3") as save:
-        save.meta.date     # "1066.9.15"
-        save.meta.version  # "1.21.1.1"
+        save.meta.date                          # "1066.9.15"
+        save.meta.version                       # "1.21.1.1"
+        save.raw("living", "36884", "gold")     # value at path
 """
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import zipfile
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from . import save_index
-from .paradox_text import Block, parse
+from .paradox_text import Block, parse, parse_value
 from .save_errors import SaveFormatError, SavePathError
 
 __all__ = [
@@ -264,6 +267,141 @@ def _open_zip_info(stream: BinaryIO, *, read_meta: bool) -> tuple[int, SaveMeta 
         raise _format_error(f"corrupted or truncated compressed save: {exc}") from exc
 
 
+def _validate_path(path: tuple[str | int, ...]) -> None:
+    if not path:
+        raise TypeError("path must contain at least one segment")
+    for part in path:
+        if isinstance(part, bool) or not isinstance(part, (str, int)):
+            raise TypeError(
+                f"path segments must be str or int, got {type(part).__name__}"
+            )
+
+
+def _format_path(path: tuple[str | int, ...]) -> str:
+    return " > ".join(str(part) for part in path)
+
+
+def _suggest_keys(
+    key: str, available_keys: Iterable[str], limit: int = 10
+) -> list[str]:
+    unique_keys = list(dict.fromkeys(available_keys))
+    if not unique_keys:
+        return []
+    matches = difflib.get_close_matches(key, unique_keys, n=limit, cutoff=0)
+    if len(matches) < limit:
+        seen = set(matches)
+        for candidate in unique_keys:
+            if candidate not in seen:
+                matches.append(candidate)
+                seen.add(candidate)
+                if len(matches) == limit:
+                    break
+    return matches
+
+
+def _missing_key_error(
+    path: tuple[str | int, ...],
+    idx: int,
+    available_keys: Iterable[str],
+) -> SavePathError:
+    key = str(path[idx])
+    location = "top level" if idx == 0 else str(path[idx - 1])
+    full_path = _format_path(path)
+    suggestions = _suggest_keys(key, available_keys)
+    if suggestions:
+        joined = ", ".join(suggestions)
+        return SavePathError(
+            f"no key {key!r} at {location} (path: {full_path}); closest keys: {joined}"
+        )
+    return SavePathError(
+        f"no key {key!r} at {location} (path: {full_path}); no keys at this level"
+    )
+
+
+def _repeated_key_error(
+    path: tuple[str | int, ...], idx: int, count: int
+) -> SavePathError:
+    key = str(path[idx])
+    location = "top level" if idx == 0 else str(path[idx - 1])
+    full_path = _format_path(path)
+    return SavePathError(
+        f"repeated key {key!r} at {location} ({count} occurrences; "
+        f"path: {full_path}); use raw_all() instead"
+    )
+
+
+def _not_descendable_error(path: tuple[str | int, ...], idx: int) -> SavePathError:
+    key = str(path[idx])
+    full_path = _format_path(path)
+    return SavePathError(
+        f"cannot descend into {key!r} (path: {full_path}): value is not a block"
+    )
+
+
+def _list_key_error(path: tuple[str | int, ...], idx: int) -> SavePathError:
+    key = str(path[idx])
+    location = "top level" if idx == 0 else str(path[idx - 1])
+    full_path = _format_path(path)
+    return SavePathError(
+        f"cannot look up key {key!r} in list at {location} (path: {full_path}); "
+        "use an integer index"
+    )
+
+
+def _index_out_of_range_error(
+    path: tuple[str | int, ...], idx: int, length: int
+) -> SavePathError:
+    index = path[idx]
+    location = "top level" if idx == 0 else str(path[idx - 1])
+    full_path = _format_path(path)
+    return SavePathError(
+        f"index {index} out of range for list of length {length} at {location} "
+        f"(path: {full_path})"
+    )
+
+
+def _is_brace_block(data: bytes, entry: save_index.Entry) -> bool:
+    return (
+        entry.end - entry.start >= 2
+        and data[entry.start] == 123
+        and data[entry.end - 1] == 125
+    )
+
+
+def _walk_parsed(
+    current: Any,
+    path: tuple[str | int, ...],
+    start_idx: int,
+) -> list[Any]:
+    """Continue walking ``path[start_idx:]`` inside parsed Python values."""
+    last_idx = len(path) - 1
+    for idx in range(start_idx, len(path)):
+        part = path[idx]
+        if isinstance(current, list):
+            if not isinstance(part, int):
+                raise _list_key_error(path, idx)
+            try:
+                value = current[part]
+            except IndexError as exc:
+                raise _index_out_of_range_error(path, idx, len(current)) from exc
+            if idx == last_idx:
+                return [value]
+            current = value
+        elif isinstance(current, Block):
+            key = str(part)
+            matches = current.get_all(key)
+            if not matches:
+                raise _missing_key_error(path, idx, current.keys())
+            if idx == last_idx:
+                return matches
+            if len(matches) > 1:
+                raise _repeated_key_error(path, idx, len(matches))
+            current = matches[0]
+        else:
+            raise _not_descendable_error(path, idx - 1)
+    raise SavePathError(f"lookup failed for path {_format_path(path)!r}")  # pragma: no cover
+
+
 class Save:
     """Opened Crusader Kings III save file.
 
@@ -408,48 +546,128 @@ class Save:
             self._index_cache[cache_key] = entries
         return entries
 
+    def _walk_index(
+        self,
+        data: bytes,
+        path: tuple[str | int, ...],
+        *,
+        allow_list_fallback: bool,
+    ) -> tuple[list[save_index.Entry] | None, save_index.Entry | None, int]:
+        block_start = 0
+        block_end = len(data)
+        parent_entry: save_index.Entry | None = None
+        last_idx = len(path) - 1
+
+        for idx, part in enumerate(path):
+            entries = self._get_block_index(data, block_start, block_end)
+            if (
+                allow_list_fallback
+                and not entries
+                and isinstance(part, int)
+                and parent_entry is not None
+            ):
+                return None, parent_entry, idx
+
+            key = str(part)
+            matches = [entry for entry in entries if entry.key == key]
+            if not matches:
+                raise _missing_key_error(path, idx, (entry.key for entry in entries))
+            if idx == last_idx:
+                return matches, None, len(path)
+            if len(matches) > 1:
+                raise _repeated_key_error(path, idx, len(matches))
+
+            entry = matches[0]
+            if not _is_brace_block(data, entry):
+                raise _not_descendable_error(path, idx)
+            parent_entry = entry
+            block_start = entry.start + 1
+            block_end = entry.end - 1
+
+        raise SavePathError(f"lookup failed for path {_format_path(path)!r}")  # pragma: no cover
+
     def _lookup(self, path: tuple[str, ...]) -> list[save_index.Entry]:
         """Locate entries for ``path`` inside the game state, caching each scanned block."""
         if not path:
             raise SavePathError("lookup path must not be empty")
-
         data = self._gamestate()
-        block_start = 0
-        block_end = len(data)
-
-        for idx, segment in enumerate(path[:-1]):
-            entries = self._get_block_index(data, block_start, block_end)
-            matches = [entry for entry in entries if entry.key == segment]
-            if not matches:
-                traversed = ".".join(path[: idx + 1])
-                raise SavePathError(f"key {segment!r} not found at path {traversed!r}")
-            if len(matches) > 1:
-                traversed = ".".join(path[: idx + 1])
-                raise SavePathError(
-                    f"repeated key {segment!r} at path {traversed!r} "
-                    f"({len(matches)} occurrences)"
-                )
-            entry = matches[0]
-            if (
-                entry.end - entry.start < 2
-                or data[entry.start] != 123
-                or data[entry.end - 1] != 125
-            ):
-                traversed = ".".join(path[: idx + 1])
-                raise SavePathError(
-                    f"cannot descend into {segment!r} at path {traversed!r}: "
-                    "value is not a block"
-                )
-            block_start = entry.start + 1
-            block_end = entry.end - 1
-
-        last_segment = path[-1]
-        entries = self._get_block_index(data, block_start, block_end)
-        matches = [entry for entry in entries if entry.key == last_segment]
-        if not matches:
-            traversed = ".".join(path)
-            raise SavePathError(f"key {last_segment!r} not found at path {traversed!r}")
+        matches, _, _ = self._walk_index(data, path, allow_list_fallback=False)
+        if matches is None:  # pragma: no cover
+            raise SavePathError(f"lookup failed for path {_format_path(path)!r}")
         return matches
+
+    def _walk(self, path: tuple[str | int, ...]) -> list[Any]:
+        """Walk ``path`` and return all parsed values for the final segment."""
+        _validate_path(path)
+        data = self._gamestate()
+        matches, fallback_entry, fallback_idx = self._walk_index(
+            data, path, allow_list_fallback=True
+        )
+        if matches is not None:
+            return [parse_value(data, entry.start, entry.end) for entry in matches]
+        if fallback_entry is None:  # pragma: no cover
+            raise SavePathError(f"lookup failed for path {_format_path(path)!r}")
+        parsed = parse_value(data, fallback_entry.start, fallback_entry.end)
+        return _walk_parsed(parsed, path, fallback_idx)
+
+    def raw(self, *path: str | int) -> Any:
+        """Read the single value at ``path`` using the lazy block index.
+
+        Each segment is a ``str`` key or an ``int`` index into a list; an ``int``
+        given where a block is found is looked up as ``str(n)``. Only the target
+        value (or the first list encountered on the path) is parsed with
+        :func:`puppetking.paradox_text.parse_value`, and parsed objects are not
+        cached beyond the block index.
+
+        Raises :class:`TypeError` if ``path`` is empty or contains an unsupported
+        segment type, :class:`SavePathError` if any segment is missing, ambiguous
+        (repeated key — use :meth:`raw_all`), out of range, or non-descendable,
+        or :class:`SaveFormatError` if the save content is malformed.
+        """
+        values = self._walk(path)
+        if len(values) > 1:
+            raise _repeated_key_error(path, len(path) - 1, len(values))
+        return values[0]
+
+    def raw_all(self, *path: str | int) -> list[Any]:
+        """Read all values matching the final segment of ``path`` in order.
+
+        Returns a one-element list when the final key appears once or when the
+        final segment indexes a list. Raises :class:`SavePathError` if an
+        intermediate key is repeated or if any segment cannot be resolved,
+        :class:`TypeError` for an empty or invalid path, and
+        :class:`SaveFormatError` on malformed save content.
+        """
+        return self._walk(path)
+
+    def has(self, *path: str | int) -> bool:
+        """Return ``True`` if ``path`` resolves in the save, ``False`` otherwise.
+
+        Only catches :class:`SavePathError`; :class:`SaveFormatError` and
+        :class:`TypeError` propagate so corrupted saves and bad calls are not
+        hidden.
+        """
+        try:
+            self._walk(path)
+        except SavePathError:
+            return False
+        return True
+
+    def get(self, *path: str | int, default: Any = None) -> Any:
+        """Return the single value at ``path``, or ``default`` if not found.
+
+        Only catches :class:`SavePathError` while locating ``path``; raises
+        :class:`SavePathError` if the final key appears more than once (matching
+        :meth:`puppetking.paradox_text.Block.get`), and propagates
+        :class:`SaveFormatError` and :class:`TypeError`.
+        """
+        try:
+            values = self._walk(path)
+        except SavePathError:
+            return default
+        if len(values) > 1:
+            raise _repeated_key_error(path, len(path) - 1, len(values))
+        return values[0]
 
     def __enter__(self) -> Save:
         return self
