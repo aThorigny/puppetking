@@ -28,7 +28,9 @@
 
 Puppet King pilote **Crusader Kings III** depuis des scripts Python : lancer une partie en `-debug_mode`, exécuter des commandes console en arrière-plan, faire avancer les jours en jeu, récupérer des sauvegardes propres et remettre en place les fichiers du joueur à la fin de la session.
 
-<!-- ![Puppet King exécutant un test scripté](docs/assets/demo.gif) -->
+https://github.com/user-attachments/assets/b481e351-c1f0-46f6-983b-2d168845b46e
+
+*Les commandes Python à gauche, leur effet dans le jeu à droite. Le chargement du jeu est accéléré 10×. Crusader Kings III © Paradox Interactive. Outil non officiel.*
 
 ## Pourquoi Puppet King ?
 
