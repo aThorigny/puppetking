@@ -39,7 +39,7 @@ pytest = [
 dev = [
     "pytest",
     "coverage",
-    "ruff",
+    "ruff==0.17.6",
 ]
 
 [project.entry-points.pytest11]
