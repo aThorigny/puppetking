@@ -31,6 +31,9 @@ _EXPORTS = {
     "Screen": "screen",
     "text_matches": "screen",
     "Series": "series",
+    "SoftCheck": "soft_check",
+    "SoftCheckError": "soft_check",
+    "soft_checks": "soft_check",
     "read_status": "status",
 }
 
@@ -45,6 +48,8 @@ __all__ = [
     "Report",
     "Screen",
     "Series",
+    "SoftCheck",
+    "SoftCheckError",
     "WaitTimeout",
     "__version__",
     "check_load",
@@ -53,6 +58,7 @@ __all__ = [
     "is_game_running",
     "read_status",
     "save_date",
+    "soft_checks",
     "text_matches",
 ]
 
@@ -72,6 +78,7 @@ if TYPE_CHECKING:
     from .mouse import Mouse
     from .screen import CaptureEntry, Screen, text_matches
     from .series import Series
+    from .soft_check import SoftCheck, SoftCheckError, soft_checks
     from .status import read_status
 
 
