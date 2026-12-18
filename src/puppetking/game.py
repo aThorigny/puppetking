@@ -562,6 +562,7 @@ class Game:
         if series is not None:
             game._series = series
             series._log = game._log
+            game._listeners.append(series)
         save_label = Path(save).name
         active_token: tuple[int, int | None, str, float] | None = None
         active_kind: str | None = None

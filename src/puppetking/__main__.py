@@ -178,6 +178,25 @@ def run_timings_csv(
     return 0
 
 
+def run_status(folder: str, out: TextIO | None = None, err: TextIO | None = None) -> int:
+    """Print the progress of a series from ``status.json`` in ``folder``.
+
+    Returns ``0`` when the file was read, or ``1`` when there is no readable
+    ``status.json``.
+    """
+    from .status import format_status, read_status
+
+    stream = sys.stdout if out is None else out
+    err_stream = sys.stderr if err is None else err
+    data = read_status(folder)
+    if data is None:
+        err_stream.write("error: no readable status.json in this folder\n")
+        return 1
+    for line in format_status(data):
+        stream.write(line + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m puppetking")
     subparsers = parser.add_subparsers(dest="command")
@@ -206,6 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     tim.add_argument(
         "--output", default=None, help="CSV file to write (UTF-8 with BOM); default: stdout"
     )
+    sta = subparsers.add_parser(
+        "status",
+        help="Show the progress of a running series from its output folder",
+    )
+    sta.add_argument("folder", help="series output folder (holds status.json)")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -214,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_doctor()
     if args.command == "estimate":
         return run_estimate(args.series, args.scenario, args.journal)
+    if args.command == "status":
+        return run_status(args.folder)
     if args.command == "timings":
         return run_timings_csv(args.journal, args.output)
     parser.print_help()
