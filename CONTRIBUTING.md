@@ -21,6 +21,13 @@ python -m pytest -q
 ruff check
 ```
 
+Coverage is measured in CI and fails below the floor set in `pyproject.toml` (`fail_under`); raise the floor when coverage goes up, never lower it. Run it locally with `coverage run` rather than `pytest --cov`, so the Puppet King pytest plugin, which pytest loads early, is measured too:
+
+```bash
+python -m coverage run -m pytest -q
+python -m coverage report
+```
+
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
 ### In-game tests
