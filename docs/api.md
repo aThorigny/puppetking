@@ -175,7 +175,7 @@ When the budget is used up, it raises `WaitTimeout`, a subclass of both `PilotEr
 
 The whole wait is one timing record of kind `wait` (label `wait_until <message>`, `days` = days advanced); the advances inside it are not recorded separately. The commands it sends, probes included, are recorded in `self.history` and therefore appear in `report.md`.
 
-Cost: two console commands per step (`tick_day` and a probe), each about 6 to 7 s when measured, so about 12 to 14 s per step and 6 to 7 minutes for 30 steps of 1 day (to be confirmed by an in-game measurement). Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
+Cost: two console commands per step (`tick_day` and a probe), each about 6 to 7 s when measured, so about 12 to 14 s per step and 6 to 7 minutes for 30 steps of 1 day; measured on 18 December 2026 with `expect_text`: about 14 s per one-day step, capture and OCR included `[T]`. Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
 
 #### `Game.expect_text`
 
