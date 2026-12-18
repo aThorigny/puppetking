@@ -33,7 +33,7 @@ def test_one_day_passes(game):
     assert game.response("tick_day 1") == "Game ticked 1 days."
 ```
 
-A complete example with two tests is in [`examples/pytest/test_my_mod.py`](../examples/pytest/test_my_mod.py).
+A complete example with three tests (including one marked `fresh_save`) is in [`examples/pytest/test_my_mod.py`](../examples/pytest/test_my_mod.py).
 
 ## Run the Suite
 
@@ -53,7 +53,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
-| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
+| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
 | `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
 | `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
 | `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
@@ -70,11 +70,66 @@ Loading the save takes one to two minutes. The game is launched once, when the f
 
 ## One Game for the Whole Run
 
-The `game` fixture is session-scoped: **every test shares the same running game**. Whatever a test changes, such as the date, effects run from the console or characters, is still there in the next test. pytest does not reset the game between tests.
+The `game` fixture is session-scoped: by default, **every test shares the same running game**. Whatever a test changes — the date, console effects, characters — is still there in the next test. pytest does not reset the game between tests unless you ask for it.
 
-- Write each test so it passes whatever ran before it. For example, compare against values read at the start of the test, not against the date of the save.
-- Do not rely on the order of the tests.
-- When a test really needs a fresh save, launch your own game in it with `Game.launch` (see [Run Your First Script](getting-started.md#3-run-your-first-script)). It costs another launch, and the session game must not be running at that moment: put such tests in a separate run.
+- Write each test so it passes whatever ran before it whenever you can. For example, compare against values read at the start of the test, not against the date of the starting save, and do not rely on the order of the tests.
+
+### Isolating One Test (`@pytest.mark.fresh_save`)
+
+When a test needs the untouched starting save, mark it with `@pytest.mark.fresh_save` (the marker also works on a class or on a whole module with `pytestmark = pytest.mark.fresh_save`, and works with `--strict-markers`):
+
+```python
+import pytest
+
+
+@pytest.mark.fresh_save
+def test_starts_from_starting_date(game):
+    assert game.date == game.save_date
+    game.advance(1)
+```
+
+Before the test runs, the plugin calls [`game.reload()`](api.md#gamereload), which reloads the starting save through the pause menu without restarting CK3. The very first game test of the run (whose setup just launched the game) is not reloaded when `game.history` is still empty, because the game is already on the starting save. The marker does nothing on tests that do not use the plugin's `game` fixture, and marked tests are still skipped without `--run-game`.
+
+### Isolating the Whole Run (`--ck3-isolation=reload`)
+
+To reload the starting save before every game test without marking each one, pass `--ck3-isolation=reload`:
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-isolation=reload
+```
+
+This follows the exact same rules as `@pytest.mark.fresh_save` (including skipping the reload on the first game test when nothing was sent to the game yet). With the default `--ck3-isolation=none`, only tests marked `fresh_save` are reloaded.
+
+### Cost and Rule of Thumb
+
+Reloading is not free: expect **about 40 s to over a minute per reload depending on the machine** (measured: 36 to 46 s `[T]` in [Measured Game Facts](measured-facts.md), and 72 s on a slower setup), so **20 isolated tests add roughly 12 to 25 minutes**.
+
+Rule of thumb: keep most tests on the shared game, and isolate only where one test changes something that other tests read. The reload runs **before** the marked test, not after it, so mark the tests that read that state and need it unmodified. Save `--ck3-isolation=reload` for thorough runs (such as nightly runs) where total duration matters less.
+
+### What Reloading Needs
+
+- **The `[screen]` extra** (`pip install "puppetking[screen]"`): `game.reload()` uses screen capture and OCR. With `--run-game`, if any collected game test needs a fresh save (via `fresh_save` or `--ck3-isolation=reload`) and the screen packages are missing, pytest stops with a usage error before launching CK3.
+- **The English UI**: OCR matches the English pause and load menu labels (`Load Game`, `Show Invalid Savegames`, `Filename:`, `Load`).
+- **The mouse borrowed three times per reload**: once each to click `Load Game`, the starting save entry, and `Load` (plus brief scroll loans if the starting save is further down the list). Under the default `shared` mouse policy (see [Mouse policies](api.md#policies-mouse_policy)), each loan waits for the mouse to be idle, emits a beep with a short warning, and can be refused or cut short with the `Pause` key.
+- **A throwaway save that is not an Ironman save**: `Game.launch()` rejects Ironman saves upfront, and `reload()` checks `Filename: <save>` before clicking `Load`.
+
+### When a Reload Fails
+
+If `game.reload()` fails during a test's setup:
+
+- That test is reported as an **error** in setup (its body does not run and no failure save is written).
+- Every remaining test that uses `game` fails fast at setup (`game not trusted after a failed reload in <test>`) before its fixtures run, and **nothing more is sent to the game**.
+- Tests that do not use `game` still run, and the game is still closed and player files restored by the guardian at the end of the session.
+
+In `report.md`, the header records the isolation mode, the number of reloads and their total time; each reloaded test lists its reload commands with `(step: reload)` and a `Fresh save:` status line. Lines written to `error.log` during a reload appear under **Game errors during reload** and do not trigger `--ck3-fail-on-errors`.
+
+### What the Reload Does Not Reset (Fixture Scope)
+
+The reload runs during setup **after** the `game` fixture and any session-, module-, or class-scoped fixtures, and **before** the test's own function-scoped fixtures:
+
+- Whatever a class-, module-, or session-scoped fixture changed in the game is **undone** by the reload (and any Python state held in those fixtures is not reset).
+- Put in-game setup needed by isolated tests in **function-scoped fixtures**, or do not mark tests that rely on wider-scoped in-game setup with `fresh_save` (and do not run them with `--ck3-isolation=reload`).
+- Keyboard shortcuts and mouse actions are not recorded in `game.history`, so on the first game test a wider-scoped fixture that only used them will not trigger a reload.
 
 ## Timing and Progress
 

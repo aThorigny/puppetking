@@ -46,9 +46,11 @@ Warning: the ``game`` fixture is session-scoped. The game is launched once and e
 test that uses it shares the same running game: whatever a test changes (date, console
 commands, characters) is still there for the next one. Write tests that do not depend
 on their order, or mark a test ``@pytest.mark.fresh_save`` (on a test, a class or a
-module) so that the plugin calls ``game.reload()`` before it runs. The first game test
-is not reloaded when nothing was sent to the game before it. If a reload fails, the
-remaining game tests fail at setup without sending anything to the game.
+module) or pass ``--ck3-isolation=reload`` so that the plugin calls ``game.reload()``
+before it runs. The first game test is not reloaded when nothing was sent to the game
+before it. Reloading runs after class-, module- and session-scoped fixtures (undoing
+what they changed in the game) and before function-scoped fixtures. If a reload fails,
+the remaining game tests fail at setup without sending anything to the game.
 
 Loading this plugin imports no Windows-only module: ``puppetking.game`` is imported
 only when the ``game`` fixture is first used.
@@ -913,12 +915,14 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 @pytest.fixture(autouse=True)
 def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
-    """Reload the starting save before a test marked ``fresh_save``.
+    """Reload the starting save before a test needing a fresh save.
 
-    Function-scoped and autouse, so it runs after the session ``game`` fixture and
-    the class, module and session fixtures (sorted first by pytest), and before the
-    test's own function-scoped fixtures. Tests that do not use the plugin's ``game``
-    are left alone and never launch the game.
+    Applies to tests marked ``fresh_save`` and to every game test when
+    ``--ck3-isolation=reload`` is passed. Function-scoped and autouse, so it runs
+    after the session ``game`` fixture and the class, module and session fixtures
+    (sorted first by pytest), and before the test's own function-scoped fixtures.
+    Tests that do not use the plugin's ``game`` are left alone and never launch the
+    game.
     """
     item = request.node
     state = request.config.stash.get(_STATE_KEY, None)
