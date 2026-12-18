@@ -1384,3 +1384,67 @@ def test_screen_extra_not_checked_without_fresh_save(pytester, run, fake_game, m
     monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow"])
     pytester.makepyfile(TWO_GAME_TESTS)
     run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+
+
+# --- --ck3-isolation ---------------------------------------------------------------
+
+
+def test_isolation_none_sends_no_reload(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-isolation=none").assert_outcomes(passed=2)
+    assert _commands(fake_game) == []
+    assert "- Isolation: none\n" in _report(pytester)
+
+
+def test_isolation_reload_reloads_every_game_test_but_the_first(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_one(game):
+    pass
+
+def test_two(game):
+    game.run("a")
+
+def test_three(game):
+    pass
+
+def test_offline():
+    pass
+"""
+    )
+    name = "test_isolation_reload_reloads_every_game_test_but_the_first.py"
+    result = run("--run-game", "--ck3-save", "s", "--ck3-isolation", "reload")
+    result.assert_outcomes(passed=4)
+    assert [call[1][0] for call in _commands(fake_game)] == [
+        f"{name}::test_two",
+        f"{name}::test_three",
+    ]
+    content = _report(pytester)
+    assert "- Isolation: reload (2 tests reloaded, 0.0 s)" in content
+    assert "Fresh save: not needed" in _section(content, "test_one")
+    assert "Fresh save: reloaded" in _section(content, "test_three")
+    assert "Fresh save" not in _section(content, "test_offline")
+
+
+def test_isolation_none_still_honours_the_marker(pytester, run, fake_game):
+    pytester.makepyfile(FRESH_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-isolation=none").assert_outcomes(passed=3)
+    assert len(_commands(fake_game)) == 1
+    assert "- Isolation: none (1 test reloaded, 0.0 s)" in _report(pytester)
+
+
+def test_isolation_refuses_an_unknown_mode(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--ck3-isolation=restart")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-isolation*invalid choice*'restart'*none*reload*"])
+    assert fake_game == []
+
+
+def test_isolation_reload_needs_the_screen_extra(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["winocr"])
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--ck3-isolation=reload")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-isolation=reload*missing winocr*"])
+    assert fake_game == []

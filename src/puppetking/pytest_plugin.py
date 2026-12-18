@@ -26,6 +26,9 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
 ``--ck3-fail-on-mod-loading-errors``
     Fail the run when ``error.log`` lines written while loading name a file of a
     mod given with ``--ck3-mods``.
+``--ck3-isolation {none,reload}``
+    ``reload`` reloads the starting save before every game test, as if each one
+    were marked ``fresh_save``. ``none`` (default) reloads only marked tests.
 
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
@@ -69,6 +72,7 @@ _ERROR_MAX_LINES = 20
 _FAILURE_SAVE_MAX_NODEID = 60
 RELOAD_STEP = "reload"
 FRESH_SAVE_MARKER = "fresh_save"
+ISOLATION_MODES = ("none", "reload")
 
 
 @dataclass
@@ -425,6 +429,14 @@ class _RunCollector:
                 mod_problems=list(state.mod_problems),
                 shutdown_errors=list(state.shutdown_errors),
             )
+            reloads = [
+                r.fresh_save
+                for r in tests
+                if r.fresh_save is not None and r.fresh_save.status != "not needed"
+            ]
+            run_info.isolation = session.config.getoption("--ck3-isolation")
+            run_info.reload_count = len(reloads)
+            run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
             report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
         except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
             msg = f"Puppet King report failed: {type(exc).__name__}: {exc}"
@@ -507,6 +519,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "name a file of a mod given with --ck3-mods"
         ),
     )
+    group.addoption(
+        "--ck3-isolation",
+        choices=ISOLATION_MODES,
+        default="none",
+        help=(
+            "'reload' reloads the starting save before every game test, as if each were "
+            "marked fresh_save; 'none' (default) reloads only marked tests"
+        ),
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -562,7 +583,13 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def _wants_fresh_save(item: pytest.Item) -> bool:
-    """Whether a test that uses the plugin's ``game`` asks for a fresh save."""
+    """Whether a test that uses the plugin's ``game`` asks for a fresh save.
+
+    True for a test marked ``fresh_save`` and for every game test with
+    ``--ck3-isolation=reload``: both go through the same reload path.
+    """
+    if item.config.getoption("--ck3-isolation") == "reload":
+        return True
     return item.get_closest_marker(FRESH_SAVE_MARKER) is not None
 
 
@@ -576,8 +603,13 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         return
     missing = missing_screen_modules()
     if missing:
+        reason = (
+            "--ck3-isolation=reload"
+            if config.getoption("--ck3-isolation") == "reload"
+            else f"{marked[0].nodeid} needs a fresh save"
+        )
         raise pytest.UsageError(
-            f"{marked[0].nodeid} needs a fresh save, and Game.reload() needs the screen "
+            f"{reason}, and Game.reload() needs the screen "
             f"extra: missing {', '.join(missing)} ({SCREEN_INSTALL})"
         )
 

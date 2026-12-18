@@ -721,3 +721,18 @@ def test_format_duration():
     assert format_duration(38.4) == "38 s"
     assert format_duration(59.6) == "1 min 0 s"
     assert format_duration(460) == "7 min 40 s"
+
+
+def test_render_isolation_line(tmp_path: Path):
+    def header(**kwargs) -> list[str]:
+        run = RunInfo(puppetking_version="0.3.0", save="s", start_date=None, end_date=None, **kwargs)
+        return [line for line in render(run, [], tmp_path).splitlines() if "Isolation" in line]
+
+    assert header() == []
+    assert header(isolation="none") == ["- Isolation: none"]
+    assert header(isolation="reload", reload_count=12, reload_seconds=460.2) == [
+        "- Isolation: reload (12 tests reloaded, 7 min 40 s)"
+    ]
+    assert header(isolation="none", reload_count=1, reload_seconds=38) == [
+        "- Isolation: none (1 test reloaded, 38 s)"
+    ]
