@@ -102,7 +102,7 @@ This follows the exact same rules as `@pytest.mark.fresh_save` (including skippi
 
 ### Cost and Rule of Thumb
 
-Reloading is not free: expect **about 40 s to over a minute per reload depending on the machine** (measured: 36 to 46 s `[T]` in [Measured Game Facts](measured-facts.md), and 72 s on a slower setup), so **20 isolated tests add roughly 12 to 25 minutes**.
+Reloading is not free: expect **about 40 s to over a minute per reload depending on the machine and on how far down the list the save is** (measured: 36 to 46 s `[T]` in [Measured Game Facts](measured-facts.md), and 72 s when the save had to be scrolled to with 4 scroll loans — the gap comes mostly from the scrolling and the 3 s notice before each mouse loan, not from a slower machine), so **20 isolated tests add roughly 12 to 25 minutes**.
 
 Rule of thumb: keep most tests on the shared game, and isolate only where one test changes something that other tests read. The reload runs **before** the marked test, not after it, so mark the tests that read that state and need it unmodified. Save `--ck3-isolation=reload` for thorough runs (such as nightly runs) where total duration matters less.
 
