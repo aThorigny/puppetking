@@ -11,8 +11,16 @@ from __future__ import annotations
 
 from importlib.metadata import entry_points
 
+import pytest
+
 PLUGIN = "puppetking.pytest_plugin"
 
 pytest_plugins = ["pytester"]
 if not any(ep.value == PLUGIN for ep in entry_points(group="pytest11")):
     pytest_plugins.append(PLUGIN)
+
+
+@pytest.fixture(autouse=True)
+def _no_discord_webhook(monkeypatch):
+    """Never let a real Discord webhook from the environment reach a test run."""
+    monkeypatch.delenv("PUPPETKING_DISCORD_WEBHOOK", raising=False)

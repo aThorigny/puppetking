@@ -164,7 +164,9 @@ def test_stall_warns_once_sets_stalled_then_back_to_running(tmp_path, timers):
     lines: list[str] = []
     signals = []
     series = _series(tmp_path, [_rec("save", "save a", 10.0)], lines)
-    series._signals.append(lambda kind, data: signals.append((kind, data)))
+    series._signals.append(
+        lambda kind, data: signals.append((kind, data)) if kind == "stalled" else None
+    )
     with series, series.scenario("c1"):
         series.on_step_start("save", "save a")
         assert series._step_is_slow() is False
