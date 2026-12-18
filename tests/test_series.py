@@ -439,3 +439,18 @@ def test_series_exported_from_package():
 
     assert ExportedSeries is Series
     assert "Series" in puppetking.__all__
+
+
+def test_untimed_step_labels_commands_but_writes_no_record(tmp_path, monkeypatch):
+    _patch_clocks(monkeypatch, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    game = _make_game(tmp_path, monkeypatch)
+    with game._step("tests/test_a.py::test_x", timed=False), game.step("author step"):
+        game.run("x")
+    assert [entry.step_path for entry in game.history][-1] == (
+        "tests/test_a.py::test_x",
+        "author step",
+    )
+    assert [(r.kind, r.label, r.parent) for r in game.timings] == [
+        ("run", "x", 1),
+        ("step", "author step", None),
+    ]

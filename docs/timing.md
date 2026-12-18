@@ -4,6 +4,8 @@ Long benchmark or test series can run for hours. Puppet King records how long ea
 
 Nothing here needs the game for reading: `estimate`, `timings` and `status` only read files.
 
+Using the pytest plugin? You get all of this without writing any `Series` code: see [Timing and Progress](pytest.md#timing-and-progress).
+
 See also the [API Reference](api.md#series) and the [Documentation Index](README.md).
 
 ## A Series in Five Lines

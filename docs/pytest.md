@@ -54,6 +54,9 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
+| `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
+| `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
+| `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 
@@ -73,11 +76,38 @@ The `game` fixture is session-scoped: **every test shares the same running game*
 - Do not rely on the order of the tests.
 - When a test really needs a fresh save, launch your own game in it with `Game.launch` (see [Run Your First Script](getting-started.md#3-run-your-first-script)). It costs another launch, and the session game must not be running at that moment: put such tests in a separate run.
 
+## Timing and Progress
+
+With `--run-game`, the whole pytest run is a **series** and each test that uses the game is a **scenario**, named after its pytest node id (for example `tests/test_my_mod.py::test_event_fires`). The game launch, during the first test, and the close, after the last one, belong to the series but to no test, so a test's duration does not include them. Everything described in [Timing a Series, Progress and Notifications](timing.md) then works without writing any `Series` code:
+
+- After collection, pytest prints how long the run should take, from the timings of past runs of the same series:
+
+  ```text
+  [my-mod] estimated duration: about 12 min
+  ```
+
+- To see the estimate without launching the game, add `--collect-only` (`--ck3-save` is still required with `--run-game`):
+
+  ```bash
+  python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --collect-only
+  ```
+
+- A short progress line is printed at the start of each game step, such as `[2/5 tests/test_my_mod.py::test_event_fires] advance 30 days - about 6 min left`.
+- `status.json` in the output folder shows the progress at any time; read it from another terminal with `python -m puppetking status puppetking-results`.
+- A step that runs far longer than usual prints one warning; nothing is stopped.
+- Set `PUPPETKING_DISCORD_WEBHOOK` to be told on Discord when the run ends, a test fails or a step looks stuck. The webhook is read only from that environment variable, never from a command-line option: see [Discord Webhook](timing.md#discord-webhook) for how to keep it safe. Add `--ck3-milestones 25,50,75` to be told along the way.
+
+The plugin's own per-test steps are not written to the journal; the steps you open with `game.step(...)` are.
+
+Only finished runs feed later estimates: a run that selects no game test records nothing, a test cut short by Ctrl+C is recorded as interrupted, and a run whose game did not start is recorded as failed.
+
+Without `--run-game`, nothing is timed and no journal, status file or extra line is written.
+
 ## Report
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
-The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, and the guardian summary. For each test it records the status, duration, console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
@@ -86,6 +116,7 @@ The report lists the Puppet King version, the loaded save, the in-game dates at 
 - Save: MyMod_Test_1066_09_15
 - In-game dates: 1066.9.15 -> 1066.10.16
 - Results: 1 passed, 1 failed, 0 skipped, 0 error
+- Duration: 3 min 12 s, estimated about 3 min
 
 ## Guardian
 
@@ -97,6 +128,10 @@ The report lists the Puppet King version, the loaded save, the in-game dates at 
 
 Status: passed (0.84 s)
 
+#### Step timings
+
+- `tick_day 1` (run): 0.6 s
+
 #### Commands
 
 - `tick_day 1`
@@ -104,6 +139,13 @@ Status: passed (0.84 s)
 ### `tests/test_my_mod.py::test_event_fires`
 
 Status: failed (31.20 s)
+
+#### Step timings
+
+- `trigger_event my_mod.1` (run): 0.5 s
+- `tick_day 30` (run): 13 s **slow**
+- `one month` (step): 14 s
+- `wait` (step): 14 s
 
 Failure save: [failure_tests_test_my_mod_py_test_event_fires_001.ck3](<failure_tests_test_my_mod_py_test_event_fires_001.ck3>)
 

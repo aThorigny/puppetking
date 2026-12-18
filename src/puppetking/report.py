@@ -30,6 +30,16 @@ class FreshSave:
 
 
 @dataclass
+class StepTiming:
+    """Duration of one timed game step inside a test, for the report."""
+
+    kind: str
+    label: str
+    seconds: float
+    slow: bool = False
+
+
+@dataclass
 class TestRecord:
     """Outcome and artefacts collected for a single test.
 
@@ -57,6 +67,7 @@ class TestRecord:
     game_errors: list[str] = field(default_factory=list)
     command_probes: list[bool] = field(default_factory=list)
     fresh_save: FreshSave | None = None
+    timings: list[StepTiming] = field(default_factory=list)
 
 
 @dataclass
@@ -78,6 +89,8 @@ class RunInfo:
     isolation: str | None = None
     reload_count: int = 0
     reload_seconds: float = 0.0
+    total_seconds: float | None = None
+    estimate: str | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -281,6 +294,10 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             f"- Results: {', '.join(result_parts)}",
         ]
     )
+    if run.total_seconds is not None:
+        lines.append(
+            f"- Duration: {format_duration(run.total_seconds)}, {run.estimate or 'no estimate'}"
+        )
     if run.isolation is not None:
         isolation = f"- Isolation: {run.isolation}"
         if run.reload_count:
@@ -388,6 +405,15 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 note = " ".join(_sanitize(test.failure_save_note, output_dir).splitlines()).strip()
                 if note:
                     lines.extend(["", f"No failure save: {note}"])
+            if test.timings:
+                lines.extend(["", "#### Step timings", ""])
+                for timing in test.timings:
+                    label = " ".join(_sanitize(timing.label, output_dir).splitlines()).strip()
+                    slow = " **slow**" if timing.slow else ""
+                    lines.append(
+                        f"- {_inline_code(label or timing.kind)} ({timing.kind}): "
+                        f"{format_duration(timing.seconds)}{slow}"
+                    )
             if test.commands:
                 lines.extend(["", "#### Commands", ""])
                 for i, cmd in enumerate(test.commands):
