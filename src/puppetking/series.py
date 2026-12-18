@@ -15,10 +15,13 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from . import timing
 from .timing import Journal, StepRecord
+
+if TYPE_CHECKING:
+    from .estimate import SeriesEstimate
 
 _ABS_PATH_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
 
@@ -105,6 +108,17 @@ class Series:
         self.current_scenario = None
         self._finish("series", self.name, t0, _outcome(exc_type))
         return False
+
+    def estimate(self) -> SeriesEstimate:
+        """Estimate this series duration from past runs in :attr:`journal`.
+
+        Uses the scenarios given to the constructor or, when none were given,
+        those of the last recorded run of the same series. Never launches the
+        game.
+        """
+        from .estimate import estimate_series
+
+        return estimate_series(self.journal.read(), self.name, self.scenarios or None)
 
     @contextmanager
     def scenario(self, name: str) -> Iterator[None]:
