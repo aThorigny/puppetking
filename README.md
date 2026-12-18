@@ -131,6 +131,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | `Guardian` pre-launch backup, restore & crash recovery ([Safety](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#mouse), [Security](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md)) |
 | Layout-independent console text & named shortcuts ([Keyboard](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](https://github.com/aThorigny/puppetking/blob/main/examples/README.md)) |
 | Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
+| Series timing, duration estimates, progress file & optional Discord alerts ([Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md)) | — |
 
 Only screen capture and OCR require `pip install "puppetking[screen]"`; mouse loans and named shortcuts use only the Python standard library.
 
