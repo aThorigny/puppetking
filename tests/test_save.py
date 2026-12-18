@@ -71,7 +71,7 @@ def _assert_ironman_binary_error(exc: SaveFormatError) -> None:
 
 
 def test_open_plain_fixture_file():
-    fixture_path = FIXTURES / "plain_1066.ck3"
+    fixture_path = FIXTURES / "plain_1066_save.txt"
     save = Save.open(fixture_path)
 
     assert save.path == fixture_path
@@ -86,7 +86,7 @@ def test_open_plain_fixture_file():
     assert save.meta.title_name == "Duchy of Valmont"
     assert isinstance(save.meta.raw, Block)
     assert save.meta.raw["ironman"] is False
-    assert repr(save) == "Save('plain_1066.ck3', date='1066.9.15', version='1.21.1.1')"
+    assert repr(save) == "Save('plain_1066_save.txt', date='1066.9.15', version='1.21.1.1')"
 
     state = parse(save._gamestate())
     assert state["living"]["90001"]["first_name"] == "Aldric"
@@ -363,7 +363,7 @@ def test_missing_file_raises_file_not_found(tmp_path: Path):
 
 def test_missing_sav_header_fixture():
     with pytest.raises(SaveFormatError) as exc_info:
-        Save.open(FIXTURES / "no_header.ck3")
+        Save.open(FIXTURES / "no_header_save.txt")
     assert isinstance(exc_info.value, SaveError)
     _assert_ironman_binary_error(exc_info.value)
 
@@ -582,7 +582,7 @@ def test_missing_or_invalid_meta_data_block(tmp_path: Path):
 
 def test_lazy_exports_and_import_without_winreg():
     src_dir = Path(__file__).resolve().parents[1] / "src"
-    fixture = FIXTURES / "plain_1066.ck3"
+    fixture = FIXTURES / "plain_1066_save.txt"
     code = (
         "import sys\n"
         "class _BlockWinreg:\n"
