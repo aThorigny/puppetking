@@ -199,7 +199,7 @@ game.expect_text("My Event", within_days=30)
 
 Before anything is sent to the game, it raises `PilotError` if `game.screen` is `None` or if the `screen` extra is not installed (`pip install "puppetking[screen]"`). On timeout, it raises `WaitTimeout` whose message also gives the last lines read on screen, and saves the last capture as `failure_<timestamp>.png` in the output folder (recorded in `screen.captures`, so `report.md` links it under the test). The cost is the same as `wait_until`, plus one capture and OCR per check.
 
-Whether an event window opened during `tick_day` is drawn and readable right after the next console command, and whether `tick_day` still works while it is open, has not been measured yet `[?]`.
+An event window that opens during a step is read at the check that follows that step, and `tick_day` keeps working while the window stays open `[T]` (CK3 1.21.1.1, see [measured facts](measured-facts.md#screen-capture-ocr-and-mouse-loans-t)). Each step costs about 14 s (`tick_day` and the date probe, about 6-7 s each, plus the capture and OCR). `expect_text` does not close the event window: pressing `ESCAPE` opens the pause menu over it instead.
 
 #### `Game.save`
 
