@@ -631,6 +631,16 @@ class Game:
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
         """Label commands and failure captures recorded inside the ``with`` block."""
+        with self._step(name):
+            yield
+
+    @contextmanager
+    def _step(self, name: str, *, timed: bool = True) -> Iterator[None]:
+        """Open a step; with ``timed=False`` it labels commands but writes no timing record.
+
+        Used by the pytest plugin for its own per-test steps, so that only the steps
+        written by the test author appear in the timing journal.
+        """
         if not name or not name.strip():
             raise ValueError("step name must be a non-empty string")
         previous = self.current_step
@@ -638,15 +648,17 @@ class Game:
         self.current_step = name
         self.current_step_path = (*previous_path, name)
         self._log(f"step start: {name}")
-        token = self._begin("step", name)
-        self._step_ids.append(token[0])
+        token = self._begin("step", name) if timed else None
+        if token is not None:
+            self._step_ids.append(token[0])
         ok = False
         try:
             yield
             ok = True
         finally:
-            self._step_ids.pop()
-            self._end(token, "step", ok)
+            if token is not None:
+                self._step_ids.pop()
+                self._end(token, "step", ok)
             self.current_step = previous
             self.current_step_path = previous_path
             self._log(f"step end: {name}")

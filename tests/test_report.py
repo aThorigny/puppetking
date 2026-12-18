@@ -736,3 +736,31 @@ def test_render_isolation_line(tmp_path: Path):
     assert header(isolation="none", reload_count=1, reload_seconds=38) == [
         "- Isolation: none (1 test reloaded, 38 s)"
     ]
+
+
+def test_duration_estimate_and_step_timings(tmp_path):
+    from puppetking.report import StepTiming
+
+    run = RunInfo(puppetking_version="0.3.0", save="s", start_date=None, end_date=None)
+    run.total_seconds = 21 * 60 + 3
+    run.estimate = "estimated about 18 min"
+    test = TestRecord(nodeid="t.py::a", outcome="passed", duration=1.0)
+    test.timings = [
+        StepTiming("advance", "advance 30", 12.4),
+        StepTiming("save", "save x", 4.2, slow=True),
+        StepTiming("step", "", 75.0),
+    ]
+    md = render(run, [test], tmp_path)
+    assert "- Duration: 21 min 3 s, estimated about 18 min" in md
+    assert "#### Step timings" in md
+    assert "- `advance 30` (advance): 12 s" in md
+    assert "- `save x` (save): 4.2 s **slow**" in md
+    assert "- `step` (step): 1 min 15 s" in md
+
+
+def test_no_estimate_and_no_duration_line(tmp_path):
+    run = RunInfo(puppetking_version="0.3.0", save="s", start_date=None, end_date=None)
+    md = render(run, [], tmp_path)
+    assert "Duration" not in md
+    run.total_seconds = 5.0
+    assert "- Duration: 5.0 s, no estimate" in render(run, [], tmp_path)

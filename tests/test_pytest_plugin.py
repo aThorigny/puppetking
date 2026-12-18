@@ -40,6 +40,9 @@ class FakeGame:
     close_error_lines: ClassVar[list[str]] = []
     reload_error: ClassVar[Exception | None] = None
     reload_error_lines: ClassVar[list[str]] = []
+    series: ClassVar[object | None] = None
+    timing_records: ClassVar[list] = []
+    timing_events: ClassVar[list[tuple]] = []
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -56,11 +59,30 @@ class FakeGame:
         )
 
     @classmethod
-    def launch(cls, save, *, output, mods=(), options=()):
+    def launch(cls, save, *, output, mods=(), options=(), series=None):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
+        cls.series = series
+        cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
         return cls(Path(output))
+
+    @property
+    def timings(self) -> tuple:
+        return tuple(FakeGame.timing_records)
+
+    def timed(self, kind: str, label: str, seconds: float, slow: bool = False) -> None:
+        """Record a timed step the way Game does: tagged with the open scenario."""
+        series = FakeGame.series
+        FakeGame.timing_records.append(
+            types.SimpleNamespace(
+                kind=kind,
+                label=label,
+                seconds=seconds,
+                slow=slow,
+                scenario=getattr(series, "current_scenario", None),
+            )
+        )
 
     @contextmanager
     def step(self, name: str):
@@ -108,6 +130,8 @@ class FakeGame:
 
     def close(self):
         FakeGame.calls.append(("close",))
+        if FakeGame.series is not None:
+            FakeGame.timing_events.append(("close", FakeGame.series.current_scenario))
         if FakeGame.close_error_lines:
             FakeGame.error_lines.extend(FakeGame.close_error_lines)
         if FakeGame.close_error is not None:
@@ -129,6 +153,9 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.close_error_lines = []
     FakeGame.reload_error = None
     FakeGame.reload_error_lines = []
+    FakeGame.series = None
+    FakeGame.timing_records = []
+    FakeGame.timing_events = []
     monkeypatch.setattr(plugin, "missing_screen_modules", list)
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
@@ -141,6 +168,7 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
 def run(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch):
     """Run pytest in-process with only this plugin loaded, whatever is installed."""
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setenv("LOCALAPPDATA", str(pytester.path / "_localappdata"))
 
     def _run(*args: str, ctrl_c: bool = False):
         if ctrl_c:
@@ -1448,3 +1476,258 @@ def test_isolation_reload_needs_the_screen_extra(pytester, run, fake_game, monke
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*--ck3-isolation=reload*missing winocr*"])
     assert fake_game == []
+
+
+# --- series timing (#130) -------------------------------------------------------
+
+TIMED_TESTS = """
+def test_one(game):
+    game.timed("advance", "advance 30", 12.5)
+
+def test_two(game):
+    game.timed("save", "save x", 3.0, slow=True)
+
+def test_offline():
+    pass
+"""
+
+
+def _journal_records(path: Path) -> list:
+    from puppetking.timing import Journal
+
+    return Journal(path).read()
+
+
+def test_session_is_a_series_and_tests_are_scenarios(pytester, run, fake_game):
+    pytester.makepyfile(TIMED_TESTS)
+    journal = pytester.path / "timings.jsonl"
+    result = run(
+        "--run-game", "--ck3-save", "s", "--ck3-series", "my-mod", "--ck3-journal", str(journal)
+    )
+    result.assert_outcomes(passed=3)
+    records = _journal_records(journal)
+    summaries = [(r.kind, r.series, r.scenario, r.outcome) for r in records if r.id == 0]
+    assert summaries == [
+        (
+            "scenario",
+            "my-mod",
+            "test_session_is_a_series_and_tests_are_scenarios.py::test_one",
+            "passed",
+        ),
+        (
+            "scenario",
+            "my-mod",
+            "test_session_is_a_series_and_tests_are_scenarios.py::test_two",
+            "passed",
+        ),
+        ("series", "my-mod", None, "passed"),
+    ]
+    assert FakeGame.timing_events == [("launch", None), ("close", None)]
+    status = (pytester.path / "puppetking-results" / "status.json").read_text(encoding="utf-8")
+    assert '"state": "finished"' in status
+    assert '"done": 2' in status
+
+
+def test_failed_test_is_a_failed_scenario(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_bad(game):
+    assert False
+"""
+    )
+    journal = pytester.path / "timings.jsonl"
+    run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal)).assert_outcomes(failed=1)
+    outcomes = [(r.kind, r.outcome) for r in _journal_records(journal) if r.id == 0]
+    assert outcomes == [("scenario", "failed"), ("series", "passed")]
+
+
+def test_series_name_defaults_to_root_folder(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    journal = pytester.path / "timings.jsonl"
+    run("--run-game", "--ck3-save", "s", "--ck3-journal", "timings.jsonl")
+    series = {r.series for r in _journal_records(journal)}
+    assert series == {pytester.path.name}
+
+
+def test_default_journal_is_the_per_user_one(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    default = pytester.path / "_localappdata" / "puppetking" / "timings.jsonl"
+    assert len([r for r in _journal_records(default) if r.kind == "scenario"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("nodeid", "expected"),
+    [
+        ("tests/test_a.py::test_x", "tests/test_a.py::test_x"),
+        ("/home/x/tests/test_a.py::test_x", "home/x/tests/test_a.py::test_x"),
+        ("C:\\work\\test_a.py::test_x", "work\\test_a.py::test_x"),
+        ("test_a.py::test[a\nb]", "test_a.py::test[a b]"),
+        ("///", "test"),
+    ],
+)
+def test_plain_name_never_refused(nodeid, expected):
+    from puppetking.series import Series
+
+    name = plugin._plain_name(nodeid, "test")
+    assert name == expected
+    Series("x", scenarios=[name])
+
+
+def test_plugin_steps_are_untimed():
+    calls = []
+
+    class _Stub:
+        @contextmanager
+        def _step(self, name, *, timed=True):
+            calls.append((name, timed))
+            yield
+
+    with plugin._plugin_step(_Stub(), "tests/test_a.py::test_x"):
+        pass
+    assert calls == [("tests/test_a.py::test_x", False)]
+
+
+def test_bad_milestones_are_a_usage_error(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--ck3-milestones", "25,150")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-milestones takes whole percentages from 1 to 99*"])
+    assert fake_game == []
+
+
+def test_estimate_printed_after_collection_with_hint(pytester, run, fake_game):
+    from puppetking.timing import Journal, StepRecord
+
+    journal = Journal(pytester.path / "timings.jsonl")
+    for run_id in ("r1", "r2", "r3"):
+        journal.append(
+            StepRecord(
+                id=0,
+                parent=None,
+                at="2026-12-16T10:00:00+01:00",
+                kind="scenario",
+                label="x",
+                seconds=600.0,
+                ok=True,
+                pk="0.2.0",
+                series="bench",
+                run=run_id,
+                scenario="test_estimate_printed_after_collection_with_hint.py::test_one",
+                outcome="passed",
+            )
+        )
+    pytester.makepyfile(TWO_GAME_TESTS)
+    args = (
+        "--run-game",
+        "--ck3-save",
+        "s",
+        "--ck3-series",
+        "bench",
+        "--ck3-journal",
+        "timings.jsonl",
+    )
+    result = run(*args)
+    result.stdout.fnmatch_lines(
+        ["*[[]bench[]] estimated duration: at least 10 min. Progress milestones are off*"]
+    )
+
+
+def test_collect_only_prints_estimate_and_launches_nothing(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--ck3-series", "bench", "--collect-only")
+    result.stdout.fnmatch_lines(
+        ["*[[]bench[]] estimated duration: no estimate for bench (never measured)*"]
+    )
+    assert fake_game == []
+    assert not (pytester.path / "puppetking-results").exists()
+
+
+def test_collect_only_with_milestones_has_no_hint(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--collect-only", "--ck3-milestones", "50")
+    assert "milestones are off" not in result.stdout.str()
+
+
+def test_collect_only_still_needs_a_save(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--collect-only")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+
+
+def test_no_timing_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run()
+    result.assert_outcomes(skipped=2)
+    assert "estimated duration" not in result.stdout.str()
+    assert not (pytester.path / "_localappdata").exists()
+    assert not list(pytester.path.rglob("status.json"))
+
+
+def test_report_has_duration_and_step_timings(pytester, run, fake_game):
+    pytester.makepyfile(TIMED_TESTS)
+    run("--run-game", "--ck3-save", "s", "-q").assert_outcomes(passed=3)
+    md = (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+    assert re.search(r"^- Duration: [0-9.]+ s, no estimate$", md, re.MULTILINE)
+    assert "#### Step timings" in md
+    assert "- `advance 30` (advance): 12 s" in md
+    assert "- `save x` (save): 3.0 s **slow**" in md
+
+
+def test_progress_lines_go_through_the_terminal_reporter(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_one(game):
+    game.series_ref = __import__("sys").modules["puppetking.game"].Game.series
+    game.series_ref.on_step_start("advance", "advance 10")
+    game.series_ref.on_step_end(None)
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s", "-v")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*[[]1/1 *test_one[]] advance 10 days*", "*PASSED*"])
+
+
+def test_ctrl_c_marks_the_scenario_and_series_interrupted(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_interrupted(game):
+    raise KeyboardInterrupt
+
+def test_never_run(game):
+    pass
+"""
+    )
+    journal = pytester.path / "timings.jsonl"
+    run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal), ctrl_c=True)
+    outcomes = [(r.kind, r.outcome) for r in _journal_records(journal) if r.id == 0]
+    assert outcomes == [("scenario", "interrupted"), ("series", "interrupted")]
+    status = (pytester.path / "puppetking-results" / "status.json").read_text(encoding="utf-8")
+    assert '"state": "interrupted"' in status
+
+
+def test_no_series_when_no_game_test_is_selected(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS + "\ndef test_offline():\n    pass\n")
+    journal = pytester.path / "timings.jsonl"
+    result = run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal), "-k", "offline")
+    result.assert_outcomes(passed=1, deselected=2)
+    assert not journal.exists()
+    assert "estimated duration" not in result.stdout.str()
+    assert not (pytester.path / "puppetking-results" / "status.json").exists()
+
+
+def test_no_series_on_collection_errors(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS + "\nimport puppetking_no_such_module\n")
+    journal = pytester.path / "timings.jsonl"
+    run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal))
+    assert not journal.exists()
+    assert fake_game == []
+
+
+def test_series_failed_when_the_game_does_not_start(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("no game")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    journal = pytester.path / "timings.jsonl"
+    run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal)).assert_outcomes(errors=2)
+    outcomes = [(r.kind, r.outcome) for r in _journal_records(journal) if r.id == 0]
+    assert outcomes == [("series", "failed")]

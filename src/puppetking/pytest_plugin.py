@@ -29,6 +29,18 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
 ``--ck3-isolation {none,reload}``
     ``reload`` reloads the starting save before every game test, as if each one
     were marked ``fresh_save``. ``none`` (default) reloads only marked tests.
+``--ck3-series NAME``
+    Series name in the timing journal (default: name of the pytest root folder).
+``--ck3-journal PATH``
+    Timing journal to use (default: ``%LOCALAPPDATA%\\puppetking\\timings.jsonl``).
+``--ck3-milestones 25,50,75``
+    Progress percentages that send a milestone event (off by default).
+
+With ``--run-game``, the pytest session is a :class:`~puppetking.Series` and each
+test that uses the game is a scenario: the estimate is printed after collection,
+progress lines go through pytest's terminal reporter, ``status.json`` is written in
+the output folder, and ``report.md`` shows the step timings. The Discord webhook is
+read only from ``PUPPETKING_DISCORD_WEBHOOK``.
 
 Warning: the ``game`` fixture is session-scoped. The game is launched once and every
 test that uses it shares the same running game: whatever a test changes (date, console
@@ -49,7 +61,7 @@ import re
 import sys
 import time
 from collections.abc import Collection, Iterator
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -59,11 +71,12 @@ import pytest
 from puppetking import __version__
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
-from puppetking.report import FreshSave, RunInfo, TestRecord, write_report
+from puppetking.report import FreshSave, RunInfo, StepTiming, TestRecord, write_report
 
 if TYPE_CHECKING:
     from puppetking.game import Game
     from puppetking.guardian import Report
+    from puppetking.series import Series
 
 SAVE_ENV = "PUPPETKING_TEST_SAVE"
 SKIP_REASON = "launches the real game: pass --run-game to run"
@@ -96,6 +109,12 @@ class _SessionState:
     shutdown_errors: list[str] = field(default_factory=list)
     just_launched: bool = False
     reload_failed_in: str | None = None
+    series: Series | None = None
+    series_t0: float | None = None
+    estimate: str | None = None
+    scenario: AbstractContextManager[None] | None = None
+    scenario_nodeid: str | None = None
+    scenario_names: dict[str, str] = field(default_factory=dict)
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -167,6 +186,123 @@ def _failure_save_name(nodeid: str, index: int) -> str:
     return f"failure_{cleaned}_{index:03d}"
 
 
+_PATH_START_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])+")
+
+
+def _plain_name(text: str, fallback: str) -> str:
+    """One-line name that ``Series`` accepts: never refused, path-like starts removed."""
+    cleaned = " ".join(text.split())
+    cleaned = _PATH_START_RE.sub("", cleaned).strip()
+    return cleaned or fallback
+
+
+def _scenario_name(config: pytest.Config, nodeid: str) -> str:
+    from puppetking.timing import clean_label
+
+    try:
+        cleaned = clean_label(nodeid, _output_dir(config))
+    except Exception:  # noqa: BLE001 - a name must never break a test
+        cleaned = nodeid
+    return _plain_name(cleaned, "test")
+
+
+def _series_name(config: pytest.Config) -> str:
+    name = config.getoption("--ck3-series") or config.rootpath.name
+    return _plain_name(str(name), "pytest")
+
+
+def _journal_path(config: pytest.Config) -> Path | None:
+    value = config.getoption("--ck3-journal")
+    if not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else config.rootpath / path
+
+
+def _parse_milestones(value: str | None) -> tuple[int, ...]:
+    from puppetking.notify import check_milestones
+
+    if not value:
+        return ()
+    try:
+        numbers = [int(part) for part in value.split(",") if part.strip()]
+        return check_milestones(numbers)
+    except (TypeError, ValueError) as exc:
+        raise pytest.UsageError(
+            f"--ck3-milestones takes whole percentages from 1 to 99, e.g. 25,50,75 ({exc})"
+        ) from None
+
+
+def _write_line(config: pytest.Config, line: str) -> None:
+    tr = config.pluginmanager.get_plugin("terminalreporter")
+    if tr is not None:
+        tr.write_line(line)
+    else:
+        sys.stderr.write(line + "\n")
+
+
+def _plugin_step(game: object, name: str) -> AbstractContextManager[None]:
+    """A step that labels commands for ``report.md`` but writes no timing record."""
+    untimed = getattr(game, "_step", None)
+    if callable(untimed):
+        return untimed(name, timed=False)
+    return game.step(name)  # type: ignore[attr-defined]
+
+
+def _game_items(session: pytest.Session) -> list[pytest.Item]:
+    return [
+        item
+        for item in session.items
+        if _uses_plugin_game(item) and not item.get_closest_marker("skip")
+    ]
+
+
+def _start_scenario(state: _SessionState, item: pytest.Item) -> None:
+    """Open the scenario of ``item`` (after the game is launched, before its reload)."""
+    if state.series is None or state.scenario is not None:
+        return
+    name = state.scenario_names.get(item.nodeid) or _scenario_name(item.config, item.nodeid)
+    try:
+        scenario = state.series.scenario(name)
+        scenario.__enter__()
+    except Exception as exc:  # noqa: BLE001 - timing must never break a test
+        _write_line(item.config, f"Puppet King timing: {type(exc).__name__}: {exc}")
+        return
+    state.scenario = scenario
+    state.scenario_nodeid = item.nodeid
+
+
+class _TestFailed(Exception):
+    """Marks a scenario as failed when it is closed by the plugin."""
+
+
+class _GameDidNotStart(Exception):
+    """Marks the series as failed when the game never started (keeps estimates clean)."""
+
+
+def _end_scenario(state: _SessionState, *, interrupted: bool = False) -> None:
+    """Close the open scenario with the outcome of its test so far. Never raises.
+
+    ``interrupted`` (Ctrl+C or ``pytest.exit`` during the test) records it as
+    interrupted, so a cut-short test never counts as a passed run in the estimates.
+    """
+    scenario = state.scenario
+    if scenario is None:
+        return
+    nodeid = state.scenario_nodeid
+    state.scenario = None
+    state.scenario_nodeid = None
+    record = state.records.get(nodeid) if nodeid else None
+    failed = record is not None and record.outcome in ("failed", "error")
+    with suppress(Exception):
+        if interrupted:
+            scenario.__exit__(KeyboardInterrupt, KeyboardInterrupt(), None)
+        elif failed:
+            scenario.__exit__(_TestFailed, _TestFailed(), None)
+        else:
+            scenario.__exit__(None, None, None)
+
+
 class _RunCollector:
     """Collect per-test results and write ``report.md`` when ``--run-game`` is active."""
 
@@ -177,7 +313,76 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         if state is None or state.game is None or not _uses_plugin_game(item):
             return nullcontext()
-        return state.game.step(item.nodeid)
+        return _plugin_step(state.game, item.nodeid)
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtestloop(self, session: pytest.Session) -> Iterator[None]:
+        self._start_series(session)
+        yield
+
+    def _start_series(self, session: pytest.Session) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.series is not None:
+            return
+        if session.testsfailed and not self.config.option.continue_on_collection_errors:
+            return  # pytest stops on collection errors: no series to record
+        items = _game_items(session)
+        if not items:
+            return  # no game test selected: an empty series would skew the estimates
+        try:
+            from puppetking.series import Series
+
+            names: list[str] = []
+            for item in items:
+                name = _scenario_name(self.config, item.nodeid)
+                state.scenario_names[item.nodeid] = name
+                if name not in names:
+                    names.append(name)
+            series = Series(
+                _series_name(self.config),
+                scenarios=names,
+                output=_output_dir(self.config),
+                journal=_journal_path(self.config),
+                printer=lambda line: _write_line(self.config, line),
+                milestones=_parse_milestones(self.config.getoption("--ck3-milestones")),
+            )
+            state.series_t0 = time.monotonic()
+            series.__enter__()
+        except pytest.UsageError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - timing must never break the run
+            _write_line(self.config, f"Puppet King timing disabled: {type(exc).__name__}: {exc}")
+            return
+        state.series = series
+        estimate = getattr(series, "_estimate", None)
+        if estimate is not None and estimate.known:
+            state.estimate = f"estimated {estimate.message}"
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_protocol(self, item: pytest.Item, nextitem: object) -> Iterator[None]:
+        del nextitem
+        outcome = yield
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is not None and state.scenario_nodeid == item.nodeid:
+            _end_scenario(state, interrupted=outcome.exception is not None)
+
+    def _finish_series(self, session: pytest.Session) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.series is None:
+            return
+        series = state.series
+        interrupted = bool(
+            (session.shouldstop and "Interrupted" in str(session.shouldstop))
+            or getattr(session, "_puppetking_interrupted", False)
+        )
+        _end_scenario(state, interrupted=interrupted)
+        with suppress(Exception):
+            if interrupted:
+                series.__exit__(KeyboardInterrupt, KeyboardInterrupt(), None)
+            elif state.launch_error is not None:
+                series.__exit__(_GameDidNotStart, _GameDidNotStart(), None)
+            else:
+                series.__exit__(None, None, None)
 
     def _capture_game_errors(self, item: pytest.Item) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -306,7 +511,7 @@ class _RunCollector:
         state.failure_count = index
 
         try:
-            with state.game.step(item.nodeid):
+            with _plugin_step(state.game, item.nodeid):
                 saved_path = state.game.save(name, timeout=FAILURE_SAVE_TIMEOUT, check_date=False)
         except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
             state.failure_save_failed = True
@@ -368,6 +573,9 @@ class _RunCollector:
 
     @pytest.hookimpl(hookwrapper=True, trylast=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> Iterator[None]:
+        if exitstatus == pytest.ExitCode.INTERRUPTED:
+            session._puppetking_interrupted = True  # type: ignore[attr-defined]
+        self._finish_series(session)
         self._check_mod_loading_errors(session)
         try:
             yield
@@ -414,6 +622,7 @@ class _RunCollector:
                         capture_steps.append(steps)
                 record.captures = record_captures
                 record.capture_steps = capture_steps
+                record.timings = _step_timings(state, record.nodeid)
                 tests.append(record)
 
             run_info = RunInfo(
@@ -434,6 +643,9 @@ class _RunCollector:
                 for r in tests
                 if r.fresh_save is not None and r.fresh_save.status != "not needed"
             ]
+            if state.series_t0 is not None:
+                run_info.total_seconds = time.monotonic() - state.series_t0
+                run_info.estimate = state.estimate
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -454,6 +666,26 @@ class _RunCollector:
             except ValueError:
                 display = str(report_path)
             tr.write_line(f"Puppet King report: {display}")
+
+
+def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
+    """Timed steps of the game recorded inside the scenario of ``nodeid``."""
+    name = state.scenario_names.get(nodeid)
+    if name is None or state.game is None:
+        return []
+    timings: list[StepTiming] = []
+    for record in getattr(state.game, "timings", ()) or ():
+        if getattr(record, "scenario", None) != name:
+            continue
+        timings.append(
+            StepTiming(
+                kind=record.kind,
+                label=record.label,
+                seconds=float(record.seconds),
+                slow=bool(getattr(record, "slow", False)),
+            )
+        )
+    return timings
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -528,6 +760,24 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "marked fresh_save; 'none' (default) reloads only marked tests"
         ),
     )
+    group.addoption(
+        "--ck3-series",
+        default=None,
+        metavar="NAME",
+        help="series name in the timing journal (default: name of the pytest root folder)",
+    )
+    group.addoption(
+        "--ck3-journal",
+        default=None,
+        metavar="PATH",
+        help="timing journal file, relative to the rootdir (default: the per-user journal)",
+    )
+    group.addoption(
+        "--ck3-milestones",
+        default=None,
+        metavar="25,50,75",
+        help="progress percentages that send a milestone event (off by default)",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -546,6 +796,7 @@ def pytest_configure(config: pytest.Config) -> None:
             raise pytest.UsageError(
                 f"--run-game needs a throwaway save: pass --ck3-save NAME or set {SAVE_ENV}"
             )
+        _parse_milestones(config.getoption("--ck3-milestones"))
         config.stash[_STATE_KEY] = _SessionState(save=save)
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
             config.pluginmanager.register(_RunCollector(config), name="puppetking-report")
@@ -596,7 +847,11 @@ def _wants_fresh_save(item: pytest.Item) -> bool:
 def pytest_collection_finish(session: pytest.Session) -> None:
     """Refuse the run before launching the game if a fresh save cannot work."""
     config = session.config
-    if not config.getoption("--run-game") or getattr(config.option, "collectonly", False):
+    if not config.getoption("--run-game"):
+        return
+    if getattr(config.option, "collectonly", False):
+        if not hasattr(config, "workerinput"):
+            _print_estimate(session)
         return
     marked = [i for i in session.items if _uses_plugin_game(i) and _wants_fresh_save(i)]
     if not marked:
@@ -612,6 +867,37 @@ def pytest_collection_finish(session: pytest.Session) -> None:
             f"{reason}, and Game.reload() needs the screen "
             f"extra: missing {', '.join(missing)} ({SCREEN_INSTALL})"
         )
+
+
+def _print_estimate(session: pytest.Session) -> None:
+    """Print the estimate of the collected game tests without launching anything."""
+    config = session.config
+    try:
+        from puppetking.estimate import estimate_series
+        from puppetking.notify import MILESTONE_HINT
+        from puppetking.timing import Journal
+
+        names: list[str] = []
+        for item in _game_items(session):
+            name = _scenario_name(config, item.nodeid)
+            if name not in names:
+                names.append(name)
+        series = _series_name(config)
+        try:
+            records = Journal(_journal_path(config)).read()
+        except Exception:  # noqa: BLE001
+            records = []
+        estimate = estimate_series(records, series, names)
+        line = f"[{series}] estimated duration: {estimate.message}"
+        if not names:
+            line = f"[{series}] estimated duration: no game test collected"
+        if not _parse_milestones(config.getoption("--ck3-milestones")):
+            line += f". {MILESTONE_HINT}"
+        _write_line(config, line)
+    except pytest.UsageError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - collecting must never fail on timing
+        _write_line(config, f"Puppet King estimate failed: {type(exc).__name__}")
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -640,12 +926,15 @@ def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
         return
     just_launched = state.just_launched
     state.just_launched = False
+    if state.game is not None:
+        _start_scenario(state, item)
     if not _wants_fresh_save(item):
         return
     request.getfixturevalue("game")
     running = state.game
     if running is None:
         return
+    _start_scenario(state, item)
     record = _record_for(state, item.nodeid)
     if just_launched and not getattr(running, "history", None):
         record.fresh_save = FreshSave(status="not needed")
@@ -657,11 +946,11 @@ def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
     outer = (
         nullcontext()
         if item.nodeid in getattr(running, "current_step_path", ())
-        else running.step(item.nodeid)
+        else _plugin_step(running, item.nodeid)
     )
     start = time.monotonic()
     try:
-        with outer, running.step(RELOAD_STEP):
+        with outer, _plugin_step(running, RELOAD_STEP):
             running.reload()
     except BaseException as exc:
         fresh.status = "failed"
@@ -724,8 +1013,11 @@ def game(
 
     state = pytestconfig.stash[_STATE_KEY]
     state.save = ck3_save
+    extra = {"series": state.series} if state.series is not None else {}
     try:
-        running = Game.launch(ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options)
+        running = Game.launch(
+            ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra
+        )
     except BaseException as exc:
         state.launch_error = f"{type(exc).__name__}: {exc}"
         state.guardian_unavailable = "the game did not start"
@@ -760,6 +1052,7 @@ def game(
         else:
             state.pending_errors.extend(before[state.errors_seen :])
         state.errors_seen = len(before)
+        _end_scenario(state)
         state.game_closed = True
         close_error: BaseException | None = None
         try:
