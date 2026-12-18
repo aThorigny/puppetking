@@ -152,7 +152,12 @@ def test_status_at_each_stage(tmp_path, clock):
     journal = _journal(tmp_path, [_scenario_rec("c1", 100), _scenario_rec("c2", 200)])
     lines: list[str] = []
     series = Series(
-        "bench", scenarios=["c1", "c2"], output=out, journal=journal, printer=lines.append
+        "bench",
+        scenarios=["c1", "c2"],
+        output=out,
+        journal=journal,
+        printer=lines.append,
+        milestones=(50,),
     )
     with series:
         first = _status(out)
@@ -166,7 +171,7 @@ def test_status_at_each_stage(tmp_path, clock):
         assert first["remaining"] == 2
         assert first["eta_s"] == 300
         assert first["eta_basis"] == "median of 1 run, rough"
-        assert lines == ["[bench] estimated duration: about 5 min"]
+        assert lines == ["[bench] estimated duration: about 5 min"]  # milestones on
 
         with series.scenario("c1"):
             clock.t = 40.0
@@ -230,10 +235,11 @@ def test_eta_without_measurements_is_null(tmp_path, clock):
         data = _status(out)
         assert data["eta_s"] is None
         assert data["eta_basis"] is None
-    assert lines == [
-        "[bench] estimated duration: no estimate for bench (never measured)",
-        "[1/1 c1] observe",
-    ]
+    assert lines[0].startswith(
+        "[bench] estimated duration: no estimate for bench (never measured). "
+        "Progress milestones are off"
+    )
+    assert lines[1:] == ["[1/1 c1] observe"]
 
 
 def test_eta_lower_bound_and_expected_step(tmp_path, clock):

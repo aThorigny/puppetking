@@ -24,6 +24,7 @@ from .timing import Journal, StepRecord
 
 if TYPE_CHECKING:
     from .estimate import ScenarioEstimate, SeriesEstimate
+    from .notify import SeriesEvent
 
 _ABS_PATH_RE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
 _ADVANCE_DAYS_RE = re.compile(r"^advance (\d+)$")
@@ -69,6 +70,9 @@ class Series:
         output: str | Path | None = None,
         journal: str | Path | Journal | None = None,
         printer: Callable[[str], None] | None = None,
+        on_event: Callable[[SeriesEvent], None] | None = None,
+        milestones: Iterable[int] = (),
+        discord_webhook: str | None = None,
     ) -> None:
         self.name: str = _check_name(name, "series name")
         if scenarios is None:
@@ -110,6 +114,12 @@ class Series:
 
         self._watchdog = StallWatchdog(self._on_stall)
         self._signals: list[Callable[[str, dict[str, Any]], None]] = []
+        from .notify import DiscordNotifier, check_milestones
+
+        self.on_event = on_event
+        self.milestones: tuple[int, ...] = check_milestones(milestones)
+        self._milestones_fired: set[int] = set()
+        self._discord = DiscordNotifier.from_settings(discord_webhook, self._log_line)
 
     def __enter__(self) -> Self:
         if self._closed:
@@ -133,12 +143,21 @@ class Series:
         self._closed = True
         self.current_scenario = None
         outcome = _outcome(exc_type)
-        self._finish("series", self.name, t0, outcome)
+        seconds = self._finish("series", self.name, t0, outcome)
         with self._lock:
             self._state = _FINAL_STATES[outcome]
             self._clear_steps()
             self._scenario_t0 = None
             self._write_status()
+        if outcome == "failed":
+            self._emit("failure", {"outcome": outcome, "seconds": seconds})
+        self._emit(
+            "series_end",
+            {"outcome": outcome, "seconds": seconds, "done": self._done, "failed": self._failed},
+        )
+        if self._discord is not None:
+            with suppress(Exception):
+                self._discord.flush()
         return False
 
     def estimate(self) -> SeriesEstimate:
@@ -184,9 +203,14 @@ class Series:
                     self._done += 1
                 elif outcome == "failed":
                     self._failed += 1
-            self._finish("scenario", checked, t0, outcome)
+            seconds = self._finish("scenario", checked, t0, outcome)
             with self._lock:
                 self._write_status()
+            data = {"outcome": outcome, "seconds": seconds}
+            self._emit("scenario_end", dict(data), scenario=checked)
+            if outcome == "failed":
+                self._emit("failure", dict(data), scenario=checked)
+            self._check_milestones()
 
     # --- progress ------------------------------------------------------------
     def _start_progress(self) -> None:
@@ -202,11 +226,26 @@ class Series:
             self._estimate = estimate_series(self._records, self.name, self.scenarios or None)
             if not self._planned:
                 self._planned = tuple(s.name for s in self._estimate.scenarios)
-            self._print(f"[{self.name}] estimated duration: {self._estimate.message}")
+            line = f"[{self.name}] estimated duration: {self._estimate.message}"
+            if not self.milestones:
+                from .notify import MILESTONE_HINT
+
+                line += f". {MILESTONE_HINT}"
+            self._print(line)
         except Exception as exc:  # noqa: BLE001
             self._report_progress_error(exc)
         with self._lock:
             self._write_status()
+        estimate = self._estimate
+        self._emit(
+            "series_start",
+            {
+                "estimate_s": None if estimate is None or not estimate.known else estimate.seconds,
+                "lower_bound": None if estimate is None else estimate.lower_bound,
+                "estimate": None if estimate is None else estimate.message,
+                "scenarios": len(self._planned),
+            },
+        )
 
     def _scenario_estimate(self, name: str) -> ScenarioEstimate:
         if self._estimate is not None:
@@ -401,23 +440,83 @@ class Series:
             self._emit(
                 "stalled",
                 {
-                    "scenario": scenario,
                     "kind": step["kind"],
                     "label": step["label"],
                     "expected_s": step["expected_s"],
                     "threshold_s": round(step["threshold_s"], 1),
                 },
+                scenario=scenario,
             )
         except Exception as exc:  # noqa: BLE001
             self._report_progress_error(exc)
 
-    def _emit(self, kind: str, data: dict[str, Any]) -> None:
-        """Internal signal for later notifiers; handler errors are logged and ignored."""
+    def _emit(self, kind: str, data: dict[str, Any], scenario: str | None = None) -> None:
+        """Send an event to ``on_event``, Discord and internal handlers; never raises."""
+        try:
+            from .notify import SeriesEvent
+
+            event = SeriesEvent(
+                kind=kind, series=self.name, run=self.run, scenario=scenario, data=data
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+            return
         for handler in list(self._signals):
             try:
-                handler(kind, data)
+                handler(kind, {**data, "scenario": scenario})
             except Exception as exc:  # noqa: BLE001
                 self._report_progress_error(exc)
+        if self.on_event is not None:
+            try:
+                self.on_event(event)
+            except Exception as exc:  # noqa: BLE001
+                self._log_line(f"on_event callback error in {kind}: {type(exc).__name__}")
+        if self._discord is not None:
+            try:
+                self._discord.send(event)
+            except Exception as exc:  # noqa: BLE001
+                self._log_line(f"discord notification failed: {type(exc).__name__}")
+
+    def _progress_fraction(self) -> float | None:
+        """Share of the series done: on estimated time when fully measured, else on count."""
+        total = len(self._planned)
+        if total == 0:
+            return None
+        finished = self._done + self._failed
+        estimate = self._estimate
+        if estimate is not None and not estimate.lower_bound:
+            medians = [self._scenario_estimate(name).seconds for name in self._planned]
+            known = [m for m in medians if m is not None]
+            whole = sum(known)
+            if len(known) == total and whole > 0:
+                done_time = sum(known[: min(finished, total)])
+                return min(1.0, done_time / whole)
+        return min(1.0, finished / total)
+
+    def _check_milestones(self) -> None:
+        if not self.milestones:
+            return
+        try:
+            fraction = self._progress_fraction()
+            if fraction is None:
+                return
+            with self._lock:
+                eta, _ = self._eta()
+            for percent in self.milestones:
+                if percent in self._milestones_fired or fraction * 100 < percent:
+                    continue
+                self._milestones_fired.add(percent)
+                self._emit(
+                    "milestone",
+                    {
+                        "percent": percent,
+                        "done": self._done,
+                        "failed": self._failed,
+                        "eta_s": None if eta is None else round(eta, 1),
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
 
     def _log_line(self, msg: str) -> None:
         with suppress(Exception):
@@ -428,7 +527,7 @@ class Series:
 
                 _append_log(self.output, msg)
 
-    def _finish(self, kind: str, label: str, t0: float, outcome: str) -> None:
+    def _finish(self, kind: str, label: str, t0: float, outcome: str) -> float | None:
         try:
             cleaned = timing.clean_label(label, self.output or Path.cwd())
             record = timing.StepRecord(
@@ -447,8 +546,9 @@ class Series:
             )
         except Exception as exc:  # noqa: BLE001
             self._report_write_error(exc)
-            return
+            return None
         self._write(record)
+        return record.seconds
 
     def _report_write_error(
         self,
