@@ -750,6 +750,84 @@ Extract `meta_date` from the plaintext header of a non-Ironman save.
 
 ---
 
+## `soft_checks` and `SoftCheck`
+
+```python
+from puppetking import SoftCheck, SoftCheckError, soft_checks
+```
+
+Collect every failed check inside a block and report them together on exit instead of stopping at the first `assert`. No Windows-only module is imported.
+
+```python
+from puppetking import soft_checks
+
+with soft_checks() as check:
+    check.equal(culture, 162, "culture id")
+    check.at_least(gold, 100, "gold after the event")
+    check.true("brave" in traits, "brave trait")
+# raises SoftCheckError (a subclass of AssertionError) listing every failure
+```
+
+### `soft_checks`
+
+```python
+def soft_checks() -> SoftCheck
+```
+
+Return a new `SoftCheck` collector. Use it in a `with` block or call `check.raise_if_failed()` directly.
+
+### `SoftCheck`
+
+Context manager and check collector. On leaving a `with` block:
+
+- If no check failed, it exits cleanly.
+- If the block finished normally and any check failed, it raises `SoftCheckError`.
+- If the block raised another exception and checks had already failed, the formatted failure list is attached to that exception via `add_note(...)` and the original exception propagates.
+
+Each check method returns `True` when the check passes and `False` when it fails. `label` is optional and defaults to the method name. If a comparison raises an exception (for example `at_least(None, 100)`), the check records a failure with the error text and returns `False` instead of stopping the block.
+
+#### `SoftCheck` Attributes
+
+| Property | Type | Description |
+|---|---|---|
+| `failures` | `list[Failure]` | Copy of the recorded failures in run order. Each `Failure` is a frozen dataclass with `index`, `label`, `expected`, `actual`, `file`, and `line`. |
+| `passed` | `int` | Number of checks that passed so far. |
+| `total` | `int` | Total number of checks run so far. |
+
+#### `SoftCheck` Methods
+
+| Method | Check | Failure text (`expected`) |
+|---|---|---|
+| `true(value, label=None)` | `bool(value)` | `expected true` |
+| `false(value, label=None)` | `not bool(value)` | `expected false` |
+| `equal(actual, expected, label=None)` | `actual == expected` | `expected <expected>` |
+| `not_equal(actual, expected, label=None)` | `actual != expected` | `expected not <expected>` |
+| `at_least(actual, minimum, label=None)` | `actual >= minimum` | `expected at least <minimum>` |
+| `at_most(actual, maximum, label=None)` | `actual <= maximum` | `expected at most <maximum>` |
+| `between(actual, low, high, label=None)` | `low <= actual <= high` | `expected between <low> and <high>` |
+| `approx(actual, expected, label=None, rel=1e-6, abs=1e-9)` | `math.isclose(actual, expected, rel_tol=rel, abs_tol=abs)` | `expected about <expected>` |
+| `contains(container, item, label=None)` | `item in container` | `expected to contain <item>` |
+| `not_contains(container, item, label=None)` | `item not in container` | `expected not to contain <item>` |
+
+#### `SoftCheck.raise_if_failed`
+
+```python
+def raise_if_failed(self) -> None
+```
+
+Raise `SoftCheckError` if any recorded check failed (for use outside a `with` block).
+
+### `SoftCheckError`
+
+```python
+class SoftCheckError(AssertionError):
+    """Raised when one or more checks recorded by SoftCheck failed."""
+```
+
+Subclass of `AssertionError`, so `except AssertionError` catches it and pytest (and `report.md`) reports it as a failed assertion. Its message starts with `<N> of <M> checks failed:` followed by up to 15 failure lines (each showing the number, label, expected text, actual `repr` cut to 200 characters, file name, and line number) and `… and <K> more` when more than 15 checks failed.
+
+---
+
 ## pytest plugin
 
 ```bash
