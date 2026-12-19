@@ -1,0 +1,84 @@
+SAV01001a2b3c4d00000096
+meta_data={ save_game_version=21 version="1.21.1.1" meta_date=1066.9.15 meta_player_name="Duke Aldric" meta_title_name="Duchy of Valmont" ironman=no }
+playthrough_id="9b8a7c6d-1111-2222-3333-444455556666"
+playthrough_timer=120
+date=1066.9.15
+bookmark_date=1066.9.15
+current_date=1066.9.15
+living={
+	90001={
+		first_name="Aldric"
+		birth=1034.4.12
+		culture=101
+		faith=201
+		dynasty_house=7001
+		skill={ 9 14 11 7 10 12 }
+		traits={ 12 45 88 }
+		alive_data={
+			gold={ value=142.5 }
+			prestige={ currency=280.0 accumulated=410.0 }
+			piety={ currency=95.0 accumulated=120.0 }
+		}
+	}
+	90002={
+		first_name="Solene"
+		female=yes
+		birth=1039.8.22
+		culture=101
+		faith=201
+		dynasty_house=7002
+		skill={ 12 8 15 11 13 9 }
+		traits={ 18 33 }
+		alive_data={
+			gold={ value=64.0 }
+		}
+	}
+	90003={
+		first_name="Gautier"
+		birth=1058.2.3
+		culture=101
+		faith=201
+		dynasty_house=7001
+		skill={ 5 7 6 4 5 6 }
+		traits={ 5 }
+	}
+}
+landed_titles={
+	landed_titles={
+		5001={
+			key="d_valmont"
+			name="Duchy of Valmont"
+			holder=90001
+			capital=5002
+			date=1059.6.1
+		}
+		5002={
+			key="c_montclair"
+			name="County of Montclair"
+			holder=90001
+			de_jure_liege=5001
+			date=1059.6.1
+		}
+		5003={
+			key="c_rochefort"
+			name="County of Rochefort"
+			holder=90002
+			de_jure_liege=5001
+			date=1061.3.14
+		}
+	}
+}
+dynasties={
+	dynasty_house={
+		7001={
+			name="House Valmont"
+			dynasty=6001
+			head_of_house=90001
+		}
+		7002={
+			name="House Rochefort"
+			dynasty=6002
+			head_of_house=90002
+		}
+	}
+}

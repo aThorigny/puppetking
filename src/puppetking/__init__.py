@@ -27,6 +27,10 @@ _EXPORTS = {
     "LoadCheckResult": "load_check",
     "check_load": "load_check",
     "Mouse": "mouse",
+    "Save": "save",
+    "SaveError": "save_errors",
+    "SaveFormatError": "save_errors",
+    "SavePathError": "save_errors",
     "CaptureEntry": "screen",
     "Screen": "screen",
     "text_matches": "screen",
@@ -46,6 +50,10 @@ __all__ = [
     "Mouse",
     "PilotError",
     "Report",
+    "Save",
+    "SaveError",
+    "SaveFormatError",
+    "SavePathError",
     "Screen",
     "Series",
     "SoftCheck",
@@ -76,6 +84,8 @@ if TYPE_CHECKING:
     from .guardian import Guardian, Report
     from .load_check import LoadCheckResult, check_load
     from .mouse import Mouse
+    from .save import Save
+    from .save_errors import SaveError, SaveFormatError, SavePathError
     from .screen import CaptureEntry, Screen, text_matches
     from .series import Series
     from .soft_check import SoftCheck, SoftCheckError, soft_checks

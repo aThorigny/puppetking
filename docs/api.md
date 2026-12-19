@@ -828,6 +828,85 @@ Subclass of `AssertionError`, so `except AssertionError` catches it and pytest (
 
 ---
 
+## `Save`
+
+```python
+from puppetking import Save, SaveError, SaveFormatError, SavePathError
+```
+
+Open a Crusader Kings III save file and inspect its `meta_data` header without reading the rest of the file. Uses only the Python standard library and imports no Windows-only module, so it can run offline on any platform.
+
+```python
+from puppetking import Save
+
+with Save.open(t1) as save:
+    print(save.meta.date)     # "1066.9.15"
+    print(save.meta.version)  # "1.21.1.1"
+```
+
+### `Save.open`
+
+```python
+@classmethod
+def open(cls, path: str | os.PathLike[str]) -> Save
+```
+
+Open `path`, validate the 24-byte `SAV` header line (`SAV` + 2-character version + 2-character kind + two 8-character hexadecimal fields, the second giving the byte length of `meta_data`), and parse only `meta_data`:
+
+- **Plain-text saves** (`[T]` CK3 1.21.1.1): reads the header, the `meta_data` section, and 4 bytes after it; never reads the rest of the game state on open.
+- **Compressed (zip) saves** (`[?]`): detected by the `PK\x03\x04` signature after the header line or after the plain-text `meta_data` section (not by file extension). Reads `gamestate`'s uncompressed size from the zip central directory without decompressing it; when no plain-text `meta_data` precedes the zip, reads `meta_data` from the `meta` zip member if present, or streams only the leading `meta_data` block from `gamestate`.
+
+`Save` keeps no file handle open and never memory-maps the file. The full game state is loaded into memory (decompressed for a zip) only when needed, and released when exiting a `with Save.open(...) as save:` block.
+
+Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#saveerror-saveformaterror-and-savepatherror) if the `SAV` header is missing or malformed, the `meta_data` length is invalid, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected.
+
+### `Save` Attributes
+
+| Attribute | Type | Description |
+|---|---|---|
+| `path` | `Path` | Path to the save file. |
+| `meta` | `SaveMeta` | Frozen header metadata parsed from `meta_data`. |
+| `size` | `int` | Size in bytes of the uncompressed game state. |
+| `compressed` | `bool` | `True` when the game state is stored in a zip archive, `False` for plain text. |
+
+`repr(save)` shows the file name, date, and version, for example `Save('pk_test.ck3', date='1066.9.15', version='1.21.1.1')`.
+
+### `SaveMeta`
+
+```python
+from puppetking.save import SaveMeta
+
+@dataclass(frozen=True, slots=True)
+class SaveMeta:
+    date: str | None
+    version: str | None
+    save_game_version: int | None
+    player_name: str | None
+    title_name: str | None
+    raw: Block
+```
+
+| Field | Type | Source key in `meta_data` |
+|---|---|---|
+| `date` | `str \| None` | `meta_date` (`None` if absent). |
+| `version` | `str \| None` | `version` (`None` if absent). |
+| `save_game_version` | `int \| None` | `save_game_version` (`None` if absent). |
+| `player_name` | `str \| None` | `meta_player_name` (`None` if absent). |
+| `title_name` | `str \| None` | `meta_title_name` (`None` if absent). |
+| `raw` | `Block` | Full parsed `meta_data` block (`puppetking.paradox_text.Block`). |
+
+### `SaveError`, `SaveFormatError`, and `SavePathError`
+
+```python
+from puppetking import SaveError, SaveFormatError, SavePathError
+```
+
+- **`SaveError`**: base exception for Paradox save reading, parsing, and lookup errors.
+- **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (its message states that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
+- **`SavePathError(SaveError, LookupError)`**: raised when a key or path lookup in a parsed save block is ambiguous (for example indexing a repeated key on a `Block`) or invalid.
+
+---
+
 ## pytest plugin
 
 ```bash

@@ -1,0 +1,10 @@
+meta_data={
+	save_game_version=21
+	version="1.21.1.1"
+	meta_date=1066.9.15
+	meta_player_name="Duke Aldric"
+	meta_title_name="Duchy of Valmont"
+	ironman=no
+}
+playthrough_id="9b8a7c6d-1111-2222-3333-444455556666"
+date=1066.9.15

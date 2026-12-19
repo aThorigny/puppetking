@@ -1,0 +1,414 @@
+"""Open Crusader Kings III save files and inspect their ``meta_data`` header.
+
+This module uses only the Python standard library and :mod:`puppetking.paradox_text`,
+so it can be imported on any platform without loading Windows-only modules.
+
+Example::
+
+    from puppetking import Save
+
+    with Save.open("pk_test.ck3") as save:
+        save.meta.date     # "1066.9.15"
+        save.meta.version  # "1.21.1.1"
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import zipfile
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from .paradox_text import Block, parse
+from .save_errors import SaveFormatError, SavePathError
+
+__all__ = [
+    "Save",
+    "SaveMeta",
+]
+
+_HEADER_PREFIX_LEN = 23
+_HEADER_RE = re.compile(
+    rb"^SAV([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{8})([0-9a-fA-F]{8})$"
+)
+_ZIP_MAGIC = b"PK\x03\x04"
+_UTF8_BOM = b"\xef\xbb\xbf"
+_STREAM_CHUNK_SIZE = 65536
+_META_START_RE = re.compile(
+    rb"^(?:\xef\xbb\xbf)?"
+    rb"(?:\s|#[^\r\n]*\r?\n)*"
+    rb"meta_data(?:\s|#[^\r\n]*\r?\n)*="
+    rb"(?:\s|#[^\r\n]*\r?\n)*\{"
+)
+_UNSUPPORTED_NOTE = (
+    "Ironman and binary saves cannot be read; only plain-text CK3 saves are supported"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SaveMeta:
+    """Header metadata extracted from a save's ``meta_data`` block."""
+
+    date: str | None
+    version: str | None
+    save_game_version: int | None
+    player_name: str | None
+    title_name: str | None
+    raw: Block
+
+
+def _format_error(detail: str, *, offset: int | None = None) -> SaveFormatError:
+    return SaveFormatError(f"{detail} ({_UNSUPPORTED_NOTE})", offset=offset)
+
+
+def _looks_binary(data: bytes, *, sample_size: int = 4096) -> bool:
+    if not data:
+        return False
+    sample = data[:sample_size]
+    if b"\x00" in sample:
+        return True
+    if sample.startswith(_UTF8_BOM):
+        sample = sample[len(_UTF8_BOM) :]
+        if not sample:
+            return False
+    text = sample.decode("utf-8", errors="replace")
+    non_printable = sum(
+        1 for ch in text if ch == "\ufffd" or (ch not in "\t\n\r" and not ch.isprintable())
+    )
+    return non_printable * 2 > len(text)
+
+
+def _strip_offset_suffix(exc: SaveFormatError) -> str:
+    msg = str(exc)
+    if exc.offset is not None:
+        suffix = f" (at byte offset {exc.offset})"
+        if msg.endswith(suffix):
+            return msg[: -len(suffix)]
+    return msg
+
+
+def _opt_str(block: Block, key: str) -> str | None:
+    val = block.get(key)
+    if val is None:
+        return None
+    if isinstance(val, str):
+        return val
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return str(val)
+    return None
+
+
+def _opt_int(block: Block, key: str) -> int | None:
+    val = block.get(key)
+    if val is None:
+        return None
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        try:
+            return int(val)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_meta_bytes(meta_bytes: bytes, *, base_offset: int | None = None) -> SaveMeta:
+    if not meta_bytes:
+        raise _format_error("empty 'meta_data' section", offset=base_offset)
+    if b"\x00" in meta_bytes or _looks_binary(meta_bytes):
+        raise _format_error("binary content in save 'meta_data'", offset=base_offset)
+    try:
+        parsed = parse(meta_bytes)
+    except SaveFormatError as exc:
+        abs_offset = (
+            base_offset + exc.offset
+            if base_offset is not None and exc.offset is not None
+            else exc.offset
+        )
+        raise _format_error(
+            f"malformed 'meta_data': {_strip_offset_suffix(exc)}",
+            offset=abs_offset,
+        ) from exc
+
+    if "meta_data" not in parsed:
+        raise _format_error("missing 'meta_data' block in save header", offset=base_offset)
+    try:
+        meta_block = parsed["meta_data"]
+    except SavePathError as exc:
+        raise _format_error(f"invalid 'meta_data' block: {exc}", offset=base_offset) from exc
+    if not isinstance(meta_block, Block):
+        raise _format_error("'meta_data' entry is not a block", offset=base_offset)
+
+    try:
+        return SaveMeta(
+            date=_opt_str(meta_block, "meta_date"),
+            version=_opt_str(meta_block, "version"),
+            save_game_version=_opt_int(meta_block, "save_game_version"),
+            player_name=_opt_str(meta_block, "meta_player_name"),
+            title_name=_opt_str(meta_block, "meta_title_name"),
+            raw=meta_block,
+        )
+    except SavePathError as exc:
+        raise _format_error(f"invalid field in 'meta_data': {exc}", offset=base_offset) from exc
+
+
+def _read_header(stream: BinaryIO) -> tuple[int, int]:
+    """Read and validate the ``SAV`` header line; return ``(header_end, meta_length)``."""
+    raw = stream.read(_HEADER_PREFIX_LEN + 1)
+    if len(raw) < _HEADER_PREFIX_LEN + 1:
+        raise _format_error("truncated save file: incomplete 'SAV' header", offset=0)
+
+    term = raw[_HEADER_PREFIX_LEN : _HEADER_PREFIX_LEN + 1]
+    if term == b"\n":
+        header_end = _HEADER_PREFIX_LEN + 1
+    elif term == b"\r":
+        lf = stream.read(1)
+        if lf != b"\n":
+            raise _format_error("invalid 'SAV' header line ending", offset=_HEADER_PREFIX_LEN)
+        header_end = _HEADER_PREFIX_LEN + 2
+    else:
+        raise _format_error("missing or malformed 'SAV' header", offset=0)
+
+    match = _HEADER_RE.match(raw[:_HEADER_PREFIX_LEN])
+    if match is None:
+        raise _format_error("missing or malformed 'SAV' header", offset=0)
+
+    meta_length = int(match.group(4), 16)
+    return header_end, meta_length
+
+
+def _read_meta_block_from_stream(stream: BinaryIO) -> bytes:
+    """Read only the leading ``meta_data={ ... }`` block from a gamestate stream."""
+    first = stream.read(_STREAM_CHUNK_SIZE)
+    if not first:
+        raise _format_error("truncated save: empty 'gamestate' member")
+    if _looks_binary(first):
+        raise _format_error("binary content in 'gamestate' member")
+
+    buf = bytearray(first)
+    match = _META_START_RE.match(buf)
+    if match is None:
+        raise _format_error("missing 'meta_data' block at start of 'gamestate'")
+
+    pos = match.end()
+    depth = 1
+    in_string = False
+    escape = False
+    in_comment = False
+
+    while True:
+        buf_len = len(buf)
+        while pos < buf_len:
+            b = buf[pos]
+            pos += 1
+            if in_comment:
+                if b == 10:  # '\n'
+                    in_comment = False
+            elif in_string:
+                if escape:
+                    escape = False
+                elif b == 92:  # '\\'
+                    escape = True
+                elif b == 34:  # '"'
+                    in_string = False
+            else:
+                if b == 34:  # '"'
+                    in_string = True
+                elif b == 35:  # '#'
+                    in_comment = True
+                elif b == 123:  # '{'
+                    depth += 1
+                elif b == 125:  # '}'
+                    depth -= 1
+                    if depth == 0:
+                        return bytes(buf[:pos])
+        more = stream.read(_STREAM_CHUNK_SIZE)
+        if not more:
+            raise _format_error("truncated 'meta_data' block in 'gamestate'")
+        if b"\x00" in more:
+            raise _format_error("binary content in 'gamestate' member")
+        buf.extend(more)
+
+
+def _open_zip_info(stream: BinaryIO, *, read_meta: bool) -> tuple[int, SaveMeta | None]:
+    """Read zip central directory for ``gamestate`` size and optional metadata."""
+    try:
+        with zipfile.ZipFile(stream, "r") as zf:
+            try:
+                gamestate_info = zf.getinfo("gamestate")
+            except KeyError as exc:
+                raise _format_error("compressed save has no 'gamestate' member") from exc
+            size = gamestate_info.file_size
+            meta: SaveMeta | None = None
+            if read_meta:
+                if "meta" in zf.namelist():
+                    meta_bytes = zf.read("meta")
+                else:
+                    with zf.open("gamestate", "r") as gs_stream:
+                        meta_bytes = _read_meta_block_from_stream(gs_stream)
+                meta = _parse_meta_bytes(meta_bytes)
+            return size, meta
+    except SaveFormatError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+    ) as exc:
+        raise _format_error(f"corrupted or truncated compressed save: {exc}") from exc
+
+
+class Save:
+    """Opened Crusader Kings III save file.
+
+    :meth:`open` reads only the ``SAV`` header and ``meta_data`` block, keeping no
+    file handle open. The full game state is loaded into memory on first demand
+    and released when leaving a ``with`` block.
+    """
+
+    def __init__(
+        self,
+        *,
+        path: Path,
+        meta: SaveMeta,
+        size: int,
+        compressed: bool,
+        state_offset: int,
+    ) -> None:
+        self.path: Path = path
+        self.meta: SaveMeta = meta
+        self.size: int = size
+        self.compressed: bool = compressed
+        self._state_offset: int = state_offset
+        self._state: bytes | None = None
+
+    @classmethod
+    def open(cls, path: str | os.PathLike[str]) -> Save:
+        """Open a CK3 save file and parse its header and ``meta_data`` block.
+
+        Raises :class:`FileNotFoundError` if ``path`` does not exist, or
+        :class:`SaveFormatError` if the file is truncated, binary/Ironman, or
+        otherwise not a supported plain-text or zip save.
+        """
+        save_path = Path(path)
+        with open(save_path, "rb") as f:
+            file_size = save_path.stat().st_size
+            header_end, meta_length = _read_header(f)
+
+            head4 = f.read(4)
+            if head4 == _ZIP_MAGIC:
+                size, zip_meta = _open_zip_info(f, read_meta=True)
+                if zip_meta is None:
+                    raise _format_error("missing 'meta_data' block in compressed save")
+                return cls(
+                    path=save_path,
+                    meta=zip_meta,
+                    size=size,
+                    compressed=True,
+                    state_offset=header_end,
+                )
+
+            if meta_length == 0:
+                raise _format_error(
+                    "empty 'meta_data' length in save header",
+                    offset=header_end,
+                )
+            if header_end + meta_length > file_size:
+                raise _format_error(
+                    "save header 'meta_data' length exceeds file size",
+                    offset=header_end,
+                )
+
+            if meta_length <= len(head4):
+                meta_bytes = head4[:meta_length]
+                already_after = head4[meta_length:]
+                need = 4 - len(already_after)
+                after_meta = already_after + (f.read(need) if need > 0 else b"")
+            else:
+                rest = f.read(meta_length - len(head4))
+                if len(head4) + len(rest) < meta_length:
+                    raise _format_error(
+                        "truncated save file while reading 'meta_data'",
+                        offset=header_end,
+                    )
+                meta_bytes = head4 + rest
+                after_meta = f.read(4)
+
+            meta = _parse_meta_bytes(meta_bytes, base_offset=header_end)
+            state_offset = header_end + meta_length
+
+            if after_meta == _ZIP_MAGIC:
+                size, _ = _open_zip_info(f, read_meta=False)
+                return cls(
+                    path=save_path,
+                    meta=meta,
+                    size=size,
+                    compressed=True,
+                    state_offset=state_offset,
+                )
+
+            if after_meta and _looks_binary(after_meta):
+                raise _format_error(
+                    "binary content detected in game state",
+                    offset=state_offset,
+                )
+
+            size = file_size - state_offset
+            return cls(
+                path=save_path,
+                meta=meta,
+                size=size,
+                compressed=False,
+                state_offset=state_offset,
+            )
+
+    def _gamestate(self) -> bytes:
+        """Load and cache the uncompressed game state bytes on first need."""
+        if self._state is not None:
+            return self._state
+        if self.compressed:
+            try:
+                with zipfile.ZipFile(self.path, "r") as zf:
+                    data = zf.read("gamestate")
+            except (
+                zipfile.BadZipFile,
+                zlib.error,
+                KeyError,
+                EOFError,
+                RuntimeError,
+                NotImplementedError,
+            ) as exc:
+                raise _format_error(
+                    f"failed to read 'gamestate' from compressed save: {exc}"
+                ) from exc
+        else:
+            with open(self.path, "rb") as f:
+                f.seek(self._state_offset)
+                data = f.read()
+        if _looks_binary(data):
+            raise _format_error("binary content detected in game state")
+        self._state = data
+        return data
+
+    def __enter__(self) -> Save:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: object,
+    ) -> None:
+        self._state = None
+
+    def __repr__(self) -> str:
+        return (
+            f"Save({self.path.name!r}, "
+            f"date={self.meta.date!r}, "
+            f"version={self.meta.version!r})"
+        )
