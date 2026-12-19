@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from puppetking import save_index
 from puppetking.paradox_text import Block, parse
 from puppetking.save import Save, SaveMeta
 from puppetking.save_errors import SaveError, SaveFormatError, SavePathError
@@ -613,3 +614,362 @@ def test_lazy_exports_and_import_without_winreg():
     )
     assert result.returncode == 0, result.stderr
     assert issubclass(SavePathError, SaveError)
+
+
+def test_raw_depths_and_parser_types():
+    with Save.open(FIXTURES / "plain_1066_save.txt") as save:
+        # Depth 1
+        assert save.raw("date") == "1066.9.15"
+        assert save.raw("playthrough_timer") == 120
+        assert type(save.raw("playthrough_timer")) is int
+
+        # Depth 2 (returns a Block, not cached across calls)
+        char = save.raw("living", "90001")
+        assert isinstance(char, Block)
+        assert char["first_name"] == "Aldric"
+        char_again = save.raw("living", "90001")
+        assert char_again == char
+        assert char_again is not char
+
+        # Depth 3
+        assert save.raw("living", "90001", "first_name") == "Aldric"
+        assert save.raw("living", "90002", "female") is True
+        assert save.raw("living", "90001", "traits") == [12, 45, 88]
+
+        # Depth 4
+        assert save.raw("landed_titles", "landed_titles", "5001", "key") == "d_valmont"
+        assert save.raw("dynasties", "dynasty_house", "7001", "name") == "House Valmont"
+
+        # Depth 5
+        gold = save.raw("living", "90001", "alive_data", "gold", "value")
+        assert gold == 142.5
+        assert type(gold) is float
+
+
+def test_raw_int_keys_and_list_indexes(tmp_path: Path):
+    with Save.open(FIXTURES / "plain_1066_save.txt") as save:
+        # int given where a block is found becomes str(n).
+        assert save.raw("living", 90001, "first_name") == "Aldric"
+        assert save.raw("living", 90001)["culture"] == 101
+        assert save.raw("landed_titles", "landed_titles", 5001, "holder") == 90001
+
+        # int given where a list is found indexes the list.
+        assert save.raw("living", "90001", "skill", 0) == 9
+        assert save.raw("living", "90001", "skill", 3) == 7
+        assert save.raw("living", "90001", "skill", -1) == 12
+
+        for bad_idx in (99, -99):
+            with pytest.raises(SavePathError) as exc_info:
+                save.raw("living", "90001", "skill", bad_idx)
+            assert isinstance(exc_info.value, LookupError)
+            msg = str(exc_info.value)
+            assert "skill" in msg
+            assert f"living > 90001 > skill > {bad_idx}" in msg
+
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    state_bytes = (
+        b"items={\n"
+        b'\t{ id=10 name="Sword" tags={ "iron" "sharp" } 100={ label="rune" } }\n'
+        b'\t{ id=20 name="Shield" }\n'
+        b"}\n"
+        b"matrix={ { 1 2 } { 3 4 } }\n"
+        b"empty={ }\n"
+    )
+    save_path = _make_save(tmp_path, meta_bytes, state_bytes, name="lists.ck3")
+    with Save.open(save_path) as save:
+        assert save.raw("items", 0, "name") == "Sword"
+        assert save.raw("items", 1, "id") == 20
+        assert save.raw("items", 0, "tags", 1) == "sharp"
+        assert save.raw("items", 0, 100, "label") == "rune"
+        assert save.raw("items", 1) == Block([("id", 20), ("name", "Shield")])
+        assert save.raw("matrix", 1, 0) == 3
+
+        with pytest.raises(SavePathError) as oob:
+            save.raw("items", 5, "name")
+        assert "items" in str(oob.value)
+        assert "items > 5 > name" in str(oob.value)
+
+        with pytest.raises(SavePathError) as list_key:
+            save.raw("items", 0, "tags", "bad")
+        assert "tags" in str(list_key.value)
+
+        with pytest.raises(SavePathError) as scalar_desc:
+            save.raw("items", 0, "id", "sub")
+        assert "id" in str(scalar_desc.value)
+
+        with pytest.raises(SavePathError) as empty_int:
+            save.raw("empty", 0)
+        assert "empty" in str(empty_int.value)
+        assert "'0'" in str(empty_int.value)
+
+
+def test_raw_repeated_keys_and_raw_all(tmp_path: Path):
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    state_bytes = (
+        b"claim=100\n"
+        b"single=42\n"
+        b"claim=200\n"
+        b"section={ id=1 }\n"
+        b"claim=300\n"
+        b"section={ id=2 }\n"
+        b'events={ { tag="a" tag="b" sub={ x=1 } sub={ x=2 } } }\n'
+    )
+    save_path = _make_save(tmp_path, meta_bytes, state_bytes, name="repeated_raw.ck3")
+
+    with Save.open(save_path) as save:
+        with pytest.raises(SavePathError) as exc_leaf:
+            save.raw("claim")
+        assert isinstance(exc_leaf.value, LookupError)
+        leaf_msg = str(exc_leaf.value)
+        assert "claim" in leaf_msg
+        assert "3" in leaf_msg
+        assert "raw_all()" in leaf_msg
+
+        assert save.raw_all("claim") == [100, 200, 300]
+        assert save.raw_all("single") == [42]
+        assert save.raw_all("section") == [Block([("id", 1)]), Block([("id", 2)])]
+
+        for fn in (save.raw, save.raw_all):
+            with pytest.raises(SavePathError) as exc_mid:
+                fn("section", "id")
+            mid_msg = str(exc_mid.value)
+            assert "section" in mid_msg
+            assert "2" in mid_msg
+            assert "raw_all()" in mid_msg
+
+        assert save.raw_all("events", 0, "tag") == ["a", "b"]
+        with pytest.raises(SavePathError) as exc_parsed_leaf:
+            save.raw("events", 0, "tag")
+        assert "2" in str(exc_parsed_leaf.value)
+        assert "raw_all()" in str(exc_parsed_leaf.value)
+
+        with pytest.raises(SavePathError) as exc_parsed_mid:
+            save.raw("events", 0, "sub", "x")
+        assert "2" in str(exc_parsed_mid.value)
+        assert "raw_all()" in str(exc_parsed_mid.value)
+
+
+def test_raw_missing_key_messages_and_suggestions(tmp_path: Path):
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    living_entries = [
+        b"\t10001={ v=1 }\n",
+        b"\t10002={ v=2 }\n",
+        b"\t10003={ v=3 }\n",
+        b"\t10004={ v=4 }\n",
+        b"\t10005={ v=5 }\n",
+        b"\t10006={ v=6 }\n",
+        b"\t10007={ v=7 }\n",
+        b"\t10008={ v=8 }\n",
+        b"\t10009={ v=9 }\n",
+        b"\t10010={ v=10 }\n",
+        b"\t36884={ v=11 }\n",
+        b"\t36886={ v=12 }\n",
+    ]
+    state_bytes = (
+        b"playthrough_id=\"abc\"\n"
+        b"date=1066.9.15\n"
+        b"living={\n"
+        + b"".join(living_entries)
+        + b"}\n"
+        b"dups={ alpha=1 alpha=2 alpha=3 beta=4 }\n"
+        b"items={ { alpha=1 beta=2 } }\n"
+        b"empty={ }\n"
+    )
+    save_path = _make_save(tmp_path, meta_bytes, state_bytes, name="suggestions.ck3")
+
+    with Save.open(save_path) as save:
+        # Missing intermediate key: exact single-line format, max 10 closest keys first.
+        with pytest.raises(SavePathError) as exc_info:
+            save.raw("living", "36885", "alive_data")
+        assert isinstance(exc_info.value, LookupError)
+        msg = str(exc_info.value)
+        assert "\n" not in msg
+        prefix = "no key '36885' at living (path: living > 36885 > alive_data); closest keys: "
+        assert msg.startswith(prefix)
+        suggested = msg[len(prefix) :].split(", ")
+        assert len(suggested) == 10
+        assert set(suggested[:2]) == {"36884", "36886"}
+
+        # Missing top-level key mentions 'top level' and closest key first.
+        with pytest.raises(SavePathError) as top_exc:
+            save.raw("playthrough_idx", "sub")
+        top_msg = str(top_exc.value)
+        assert "\n" not in top_msg
+        top_prefix = (
+            "no key 'playthrough_idx' at top level "
+            "(path: playthrough_idx > sub); closest keys: "
+        )
+        assert top_msg.startswith(top_prefix)
+        top_suggested = top_msg[len(top_prefix) :].split(", ")
+        assert top_suggested[0] == "playthrough_id"
+
+        # Repeated keys at the level are deduplicated in suggestions.
+        with pytest.raises(SavePathError) as dup_exc:
+            save.raw("dups", "alph")
+        dup_msg = str(dup_exc.value)
+        dup_suggested = dup_msg.split("closest keys: ")[1].split(", ")
+        assert dup_suggested == ["alpha", "beta"]
+
+        # Missing key inside a parsed block (reached through a list).
+        with pytest.raises(SavePathError) as parsed_exc:
+            save.raw("items", 0, "alph")
+        parsed_msg = str(parsed_exc.value)
+        assert parsed_msg.startswith(
+            "no key 'alph' at 0 (path: items > 0 > alph); closest keys: alpha"
+        )
+
+        # Missing key inside an empty block.
+        with pytest.raises(SavePathError) as empty_exc:
+            save.raw("empty", "missing")
+        empty_msg = str(empty_exc.value)
+        assert "\n" not in empty_msg
+        assert "no key 'missing' at empty (path: empty > missing)" in empty_msg
+
+
+def test_raw_empty_and_invalid_path_raise_type_error():
+    with Save.open(FIXTURES / "plain_1066_save.txt") as save:
+        for fn in (save.raw, save.raw_all, save.has, save.get):
+            with pytest.raises(TypeError):
+                fn()
+            for bad_segment in (True, None, 1.5):
+                with pytest.raises(TypeError):
+                    fn(bad_segment)  # type: ignore[arg-type]
+
+
+def test_has_and_get_behavior_and_format_error_propagation(tmp_path: Path):
+    with Save.open(FIXTURES / "plain_1066_save.txt") as save:
+        assert save.has("date") is True
+        assert save.has("living", 90001, "alive_data", "gold", "value") is True
+        assert save.has("living", "90001", "skill", 3) is True
+        assert save.has("living", "90001", "skill", 99) is False
+        assert save.has("living", "99999", "first_name") is False
+        assert save.has("living", "90001", "first_name", "sub") is False
+
+        assert save.get("living", 90001, "first_name") == "Aldric"
+        assert save.get("living", "99999") is None
+        assert save.get("living", "99999", default="unknown") == "unknown"
+        assert save.get("living", "90001", "skill", 99, default=-1) == -1
+
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    dup_path = _make_save(
+        tmp_path,
+        meta_bytes,
+        b"claim=1\nclaim=2\nsection={ id=1 }\nsection={ id=2 }\n",
+        name="dup_get.ck3",
+    )
+    with Save.open(dup_path) as save:
+        assert save.has("claim") is True
+        with pytest.raises(SavePathError) as dup_get:
+            save.get("claim", default="fallback")
+        assert "raw_all()" in str(dup_get.value)
+        assert save.has("section", "id") is False
+        assert save.get("section", "id", default="fallback") == "fallback"
+
+    corrupt_path = _make_save(
+        tmp_path,
+        meta_bytes,
+        b"ok=1\nbroken={ a=1\n",
+        name="corrupt_raw.ck3",
+    )
+    with Save.open(corrupt_path) as save:
+        with pytest.raises(SaveFormatError):
+            save.has("ok")
+        with pytest.raises(SaveFormatError):
+            save.get("ok", default=0)
+        with pytest.raises(SaveFormatError):
+            save.has("missing")
+        with pytest.raises(SaveFormatError):
+            save.get("missing", default=0)
+
+
+def test_raw_on_zip_save(tmp_path: Path):
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    state_bytes = _load_fixture_lf("plain_1066_gamestate.txt")
+    zip_path = tmp_path / "zip_raw.ck3"
+    zip_path.write_bytes(
+        _make_header(len(meta_bytes), kind="02")
+        + meta_bytes
+        + _build_zip({"gamestate": state_bytes})
+    )
+
+    with Save.open(zip_path) as save:
+        assert save.compressed is True
+        assert save.raw("date") == "1066.9.15"
+        assert save.raw("speed") == 2
+        assert save.raw("living", 90001, "alive_data", "gold", "value") == 142.5
+        assert save.raw("living", "90001", "skill", 3) == 7
+        assert save.raw("provinces", 3002, "holding", "type") == "city_holding"
+        assert save.has("landed_titles", "landed_titles", "5001", "key") is True
+        assert save.get("provinces", 9999, default="none") == "none"
+
+    assert save._state is None
+    assert save._index_cache == {}
+
+
+def test_raw_indexes_only_blocks_on_path_spy(monkeypatch: pytest.MonkeyPatch):
+    calls: list[tuple[int, int]] = []
+    real_index_block = save_index.index_block
+
+    def _spy(
+        data: bytes, start: int = 0, end: int | None = None
+    ) -> list[save_index.Entry]:
+        resolved_end = len(data) if end is None else end
+        calls.append((start, resolved_end))
+        return real_index_block(data, start, end)
+
+    monkeypatch.setattr(save_index, "index_block", _spy)
+
+    with Save.open(FIXTURES / "plain_1066_save.txt") as save:
+        assert save.raw("living", "90001", "alive_data", "gold", "value") == 142.5
+
+        data = save._gamestate()
+        top_span = (0, len(data))
+        (living_entry,) = [e for e in save._index_cache[top_span] if e.key == "living"]
+        living_span = (living_entry.start + 1, living_entry.end - 1)
+        (c90001_entry,) = [e for e in save._index_cache[living_span] if e.key == "90001"]
+        c90001_span = (c90001_entry.start + 1, c90001_entry.end - 1)
+        (alive_entry,) = [e for e in save._index_cache[c90001_span] if e.key == "alive_data"]
+        alive_span = (alive_entry.start + 1, alive_entry.end - 1)
+        (gold_entry,) = [e for e in save._index_cache[alive_span] if e.key == "gold"]
+        gold_span = (gold_entry.start + 1, gold_entry.end - 1)
+
+        assert calls == [top_span, living_span, c90001_span, alive_span, gold_span]
+
+        # Sibling blocks off the path were never indexed.
+        for key in ("landed_titles", "dynasties"):
+            (sibling,) = [e for e in save._index_cache[top_span] if e.key == key]
+            assert (sibling.start + 1, sibling.end - 1) not in save._index_cache
+        (c90002_entry,) = [e for e in save._index_cache[living_span] if e.key == "90002"]
+        assert (c90002_entry.start + 1, c90002_entry.end - 1) not in save._index_cache
+
+        # Repeated lookup uses the cache without indexing again.
+        assert save.raw("living", 90001, "alive_data", "gold", "value") == 142.5
+        assert len(calls) == 5
+
+        # Reading a sibling block as the leaf parses it directly without indexing it.
+        char_90002 = save.raw("living", "90002")
+        assert isinstance(char_90002, Block)
+        assert char_90002["first_name"] == "Solene"
+        assert len(calls) == 5
+
+
+def test_has_does_not_parse_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    state_bytes = (
+        b"living={\n"
+        b'\t90001={ first_name="Aldric" }\n'
+        b'\t90002={ first_name="Solene" }\n'
+        b"}\n"
+    )
+    save_path = _make_save(tmp_path, meta_bytes, state_bytes, name="has_no_parse.ck3")
+
+    def _fail_parse_value(*args: object, **kwargs: object) -> object:
+        raise AssertionError("parse_value must not be called by Save.has()")
+
+    monkeypatch.setattr("puppetking.save.parse_value", _fail_parse_value)
+
+    with Save.open(save_path) as save:
+        assert save.has("living") is True
+        assert save.has("living", "90001") is True
+        assert save.has("living", "99999") is False
+        assert save.has("missing") is False

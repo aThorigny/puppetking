@@ -871,6 +871,53 @@ Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#sav
 
 `repr(save)` shows the file name, date, and version, for example `Save('pk_test.ck3', date='1066.9.15', version='1.21.1.1')`.
 
+### `Save` Methods
+
+Read any value from the save by its path without relying on fixed field names (paths below measured in a CK3 1.21.1.1 save `[T]`):
+
+```python
+with Save.open(t1) as save:
+    save.raw("living", "36884", "alive_data", "gold", "value")   # 28.51557
+    save.raw("played_character", "character")                     # 45137
+    save.raw("living", "36884")                                   # a Block
+```
+
+Each path segment is a `str` key or an `int` index into a list; an `int` given where a block is found is looked up as `str(n)` (for example `save.raw("living", 36884)`). Dotted strings are not split because keys can contain dots such as dates. Only blocks along the path are lazily indexed (cached until the `with` block exits), and parsed results (`Block`, `list`, `int`, `float`, `str`, `bool`, `Tagged`, `Op`) are not cached beyond the block index.
+
+#### `Save.raw`
+
+```python
+def raw(self, *path: str | int) -> Any
+```
+
+Return the single value at `path`, parsing only the target value (or the first list encountered on the path).
+
+Raises `TypeError` if `path` is empty or contains a segment that is neither `str` nor `int`, `SavePathError` if a segment is missing (listing up to 10 closest keys at that level), out of range, non-descendable, or repeated (reporting the occurrence count and suggesting `raw_all()`), or `SaveFormatError` if the save content is malformed.
+
+#### `Save.raw_all`
+
+```python
+def raw_all(self, *path: str | int) -> list[Any]
+```
+
+Return the list of all values matching the final segment of `path` in order of appearance (a one-element list when the final key appears once or indexes a list). Raises `SavePathError` if an intermediate key is repeated or if any segment cannot be resolved, `TypeError` for an empty or invalid path, and `SaveFormatError` on malformed save content.
+
+#### `Save.has`
+
+```python
+def has(self, *path: str | int) -> bool
+```
+
+Return `True` if `path` resolves to at least one value, or `False` when a `SavePathError` occurs (missing key, out-of-range list index, non-block descent, or ambiguous intermediate key). Does not catch `SaveFormatError` or `TypeError`.
+
+#### `Save.get`
+
+```python
+def get(self, *path: str | int, default: Any = None) -> Any
+```
+
+Return the single value at `path`, or `default` when a `SavePathError` occurs while locating it. Raises `SavePathError` if the final key appears more than once (matching `Block.get`; use `raw_all()` instead), and does not catch `SaveFormatError` or `TypeError`.
+
 ### `SaveMeta`
 
 ```python
@@ -903,7 +950,7 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 
 - **`SaveError`**: base exception for Paradox save reading, parsing, and lookup errors.
 - **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (its message states that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
-- **`SavePathError(SaveError, LookupError)`**: raised when a key or path lookup in a parsed save block is ambiguous (for example indexing a repeated key on a `Block`) or invalid.
+- **`SavePathError(SaveError, LookupError)`**: raised by `Save.raw`, `Save.raw_all`, `Save.get`, or `Block` lookups when a key or path segment is missing (with the full path, last part found, and up to 10 closest keys at that level), a list index is out of range, a non-block value is descended into, or a repeated key makes a single-value lookup ambiguous (reporting the occurrence count and suggesting `raw_all()` / `get_all()`).
 
 ---
 
