@@ -647,7 +647,12 @@ class Save:
         :class:`TypeError` propagate so corrupted saves and bad calls are not
         hidden.
         """
+        _validate_path(path)
+        data = self._gamestate()
         try:
+            matches, _, _ = self._walk_index(data, path, allow_list_fallback=True)
+            if matches is not None:
+                return True
             self._walk(path)
         except SavePathError:
             return False

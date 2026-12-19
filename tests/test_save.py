@@ -951,3 +951,25 @@ def test_raw_indexes_only_blocks_on_path_spy(monkeypatch: pytest.MonkeyPatch):
         assert isinstance(char_90002, Block)
         assert char_90002["first_name"] == "Solene"
         assert len(calls) == 5
+
+
+def test_has_does_not_parse_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    meta_bytes = _load_fixture_lf("plain_1066_meta.txt")
+    state_bytes = (
+        b"living={\n"
+        b'\t90001={ first_name="Aldric" }\n'
+        b'\t90002={ first_name="Solene" }\n'
+        b"}\n"
+    )
+    save_path = _make_save(tmp_path, meta_bytes, state_bytes, name="has_no_parse.ck3")
+
+    def _fail_parse_value(*args: object, **kwargs: object) -> object:
+        raise AssertionError("parse_value must not be called by Save.has()")
+
+    monkeypatch.setattr("puppetking.save.parse_value", _fail_parse_value)
+
+    with Save.open(save_path) as save:
+        assert save.has("living") is True
+        assert save.has("living", "90001") is True
+        assert save.has("living", "99999") is False
+        assert save.has("missing") is False
