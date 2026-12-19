@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from . import save_index
 from .paradox_text import Block, parse
 from .save_errors import SaveFormatError, SavePathError
 
@@ -286,6 +287,7 @@ class Save:
         self.compressed: bool = compressed
         self._state_offset: int = state_offset
         self._state: bytes | None = None
+        self._index_cache: dict[tuple[int, int], list[save_index.Entry]] = {}
 
     @classmethod
     def open(cls, path: str | os.PathLike[str]) -> Save:
@@ -395,6 +397,60 @@ class Save:
         self._state = data
         return data
 
+    def _get_block_index(
+        self, data: bytes, start: int, end: int
+    ) -> list[save_index.Entry]:
+        """Return cached direct entries for ``data[start:end]``, scanning once if needed."""
+        cache_key = (start, end)
+        entries = self._index_cache.get(cache_key)
+        if entries is None:
+            entries = save_index.index_block(data, start, end)
+            self._index_cache[cache_key] = entries
+        return entries
+
+    def _lookup(self, path: tuple[str, ...]) -> list[save_index.Entry]:
+        """Locate entries for ``path`` inside the game state, caching each scanned block."""
+        if not path:
+            raise SavePathError("lookup path must not be empty")
+
+        data = self._gamestate()
+        block_start = 0
+        block_end = len(data)
+
+        for idx, segment in enumerate(path[:-1]):
+            entries = self._get_block_index(data, block_start, block_end)
+            matches = [entry for entry in entries if entry.key == segment]
+            if not matches:
+                traversed = ".".join(path[: idx + 1])
+                raise SavePathError(f"key {segment!r} not found at path {traversed!r}")
+            if len(matches) > 1:
+                traversed = ".".join(path[: idx + 1])
+                raise SavePathError(
+                    f"repeated key {segment!r} at path {traversed!r} "
+                    f"({len(matches)} occurrences)"
+                )
+            entry = matches[0]
+            if (
+                entry.end - entry.start < 2
+                or data[entry.start] != 123
+                or data[entry.end - 1] != 125
+            ):
+                traversed = ".".join(path[: idx + 1])
+                raise SavePathError(
+                    f"cannot descend into {segment!r} at path {traversed!r}: "
+                    "value is not a block"
+                )
+            block_start = entry.start + 1
+            block_end = entry.end - 1
+
+        last_segment = path[-1]
+        entries = self._get_block_index(data, block_start, block_end)
+        matches = [entry for entry in entries if entry.key == last_segment]
+        if not matches:
+            traversed = ".".join(path)
+            raise SavePathError(f"key {last_segment!r} not found at path {traversed!r}")
+        return matches
+
     def __enter__(self) -> Save:
         return self
 
@@ -405,6 +461,7 @@ class Save:
         tb: object,
     ) -> None:
         self._state = None
+        self._index_cache.clear()
 
     def __repr__(self) -> str:
         return (
