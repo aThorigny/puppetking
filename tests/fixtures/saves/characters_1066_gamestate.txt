@@ -1,0 +1,103 @@
+playthrough_id="a1b2c3d4-0000-1111-2222-333344445555"
+date=1066.9.15
+played_character={
+	legacy={
+		50090
+	}
+	character=50001
+	ironman=no
+}
+traits_lookup={
+	"brave"
+	"temperate"
+	"compassionate"
+	"trusting"
+	"charming"
+	"deceitful"
+}
+living={
+	50001={
+		first_name="Berengar"
+		birth=1032.3.14
+		dynasty_house=8001
+		culture=140
+		rite=210
+		skill={ 8 11 6 9 4 12 }
+		traits={ 0 2 4 }
+		alive_data={
+			gold={ value=215.5 }
+			prestige={ currency=480.25 accumulated=600.0 }
+			piety={ currency=125 accumulated=200 }
+			stress=35
+			health=4.75
+		}
+	}
+	50002={
+		first_name="Edith"
+		female=yes
+		birth=1044.7.8
+		culture=140
+		rite=210
+		skill={ 5 0 7 3 0 2 }
+		alive_data={ }
+	}
+	50003={
+		first_name="Odo"
+		birth=1050.1.2
+		traits={ }
+	}
+	50004={
+		first_name="Maud"
+		female=yes
+		birth=1048.9.1
+		dynasty_house=8001
+		culture=140
+		rite=210
+		skill={ 6 5 8 7 9 4 }
+		traits={ 5 }
+		alive_data={
+			gold={ value=18.0 }
+		}
+	}
+}
+dead_unprunable={
+	50090={
+		first_name="Godefroy"
+		birth=1001.5.20
+		dynasty_house=8001
+		culture=140
+		rite=210
+		skill={ 10 13 8 6 7 11 }
+		traits={ 1 3 }
+		dead_data={
+			date=1061.11.4
+			reason="death_natural_causes"
+		}
+	}
+	50091={
+		first_name="Aveline"
+		female=yes
+		birth=1005.2.11
+		culture=140
+		rite=210
+		dead_data={
+			date=1055.6.30
+		}
+	}
+}
+landed_titles={
+	landed_titles={
+		4001={
+			key="d_montvert"
+			holder=50001
+		}
+	}
+}
+dynasties={
+	dynasty_house={
+		8001={
+			name="House Montvert"
+			head_of_house=50001
+		}
+	}
+}
