@@ -28,6 +28,8 @@ _EXPORTS = {
     "check_load": "load_check",
     "Mouse": "mouse",
     "Save": "save",
+    "Change": "save_diff",
+    "SaveDiff": "save_diff",
     "SaveError": "save_errors",
     "SaveFormatError": "save_errors",
     "SavePathError": "save_errors",
@@ -44,6 +46,7 @@ _EXPORTS = {
 
 __all__ = [
     "CaptureEntry",
+    "Change",
     "Character",
     "Game",
     "Guardian",
@@ -53,6 +56,7 @@ __all__ = [
     "PilotError",
     "Report",
     "Save",
+    "SaveDiff",
     "SaveError",
     "SaveFormatError",
     "SavePathError",
@@ -87,6 +91,7 @@ if TYPE_CHECKING:
     from .load_check import LoadCheckResult, check_load
     from .mouse import Mouse
     from .save import Save
+    from .save_diff import Change, SaveDiff
     from .save_errors import SaveError, SaveFormatError, SavePathError
     from .save_views import Character
     from .screen import CaptureEntry, Screen, text_matches

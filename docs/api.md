@@ -831,7 +831,7 @@ Subclass of `AssertionError`, so `except AssertionError` catches it and pytest (
 ## `Save`
 
 ```python
-from puppetking import Character, Save, SaveError, SaveFormatError, SavePathError
+from puppetking import Change, Character, Save, SaveDiff, SaveError, SaveFormatError, SavePathError
 ```
 
 Open a Crusader Kings III save file and inspect its `meta_data` header without reading the rest of the file. Uses only the Python standard library and imports no Windows-only module, so it can run offline on any platform.
@@ -942,6 +942,36 @@ def check(self) -> SoftCheck
 
 Return a new [`SoftCheck`](#softcheck) collector for use in a `with save.check() as check:` block or with `raise_if_failed()`.
 
+#### `Save.diff`
+
+```python
+@staticmethod
+def diff(
+    a: Save | str | os.PathLike[str],
+    b: Save | str | os.PathLike[str],
+    *,
+    scope: Sequence[str | int],
+    max_changes: int = 200,
+) -> SaveDiff
+```
+
+Compare `scope` between two saves and return a [`SaveDiff`](#savediff) sorted by path.
+
+```python
+changes = Save.diff(t0, t1, scope=("character", 36884))
+print(changes)
+# character.36884.alive_data.gold.value: 28.51557 -> 128.51557
+# character.36884.traits: added 'brave'
+```
+
+- `a` and `b` may be paths (`str` or `os.PathLike`) or open `Save` instances. Any path is opened with `Save.open()` and closed before `Save.diff()` returns; caller-owned `Save` objects stay open.
+- `scope` is a non-empty path tuple (only that block is parsed in each save through `raw()`).
+- **Character shortcut**: `scope=("character", id)` locates the character in `living` or `dead_unprunable` (`[T]` CK3 1.21.1.1) using `find_character_block`, prefixes every reported path with `character.<id>`, adds `character.<id>.alive: True -> False` (or `False -> True`) when the character moves between `living` and `dead_unprunable`, and resolves trait indexes through each save's own `traits_lookup` (`[T]`; whether `traits_lookup` keeps the same order across two saves is `[?]`).
+- **Comparison rules**: blocks are compared key by key (repeated keys by position), lists of blocks or nested structures by position, and lists of plain values as multisets (order ignored, one `added`/`removed` entry per differing element). Floats (and `int`/`float` pairs) are equal within `1e-9` (`abs_tol=1e-9`); `bool` is never equal to `int` or `float`.
+- **Missing scope**: when `scope` is missing in one save, the whole scope is reported as a single `added` or `removed` change. When `scope` is missing in both saves (or resolves to a repeated key), `SavePathError` is raised.
+- **Limits**: a `scope` is required (diffing two whole saves is out of scope), and values that change on their own every game day are not filtered out (narrow `scope` instead).
+- Raises `TypeError` for an invalid `scope`, `max_changes`, or save argument, `ValueError` for a negative `max_changes` or non-numeric character id string, `FileNotFoundError` for a missing path, `SavePathError` when `scope` is absent in both saves or ambiguous, and `SaveFormatError` on malformed save data or trait indexes.
+
 ### `SaveMeta`
 
 ```python
@@ -1024,6 +1054,42 @@ from puppetking.save_views import find_character_block, trait_names
 
 - **`find_character_block(save: Save, char_id: int | str) -> tuple[str, Block]`**: locate `char_id` in `living` first, then `dead_unprunable`, returning `(section, block)`. Raises `SavePathError` if absent from both sections or `SaveFormatError` if the entry is not a `Block`.
 - **`trait_names(indexes: Iterable[int], lookup: Sequence[str]) -> tuple[str, ...]`**: turn 0-based trait indexes into trait names using a save's `traits_lookup` sequence in order. Raises `SaveFormatError` (never `IndexError`) if any index is not an integer, negative, or out of range, or if a referenced lookup entry is not a string.
+
+### `SaveDiff`
+
+```python
+from puppetking import SaveDiff
+
+class SaveDiff(list[Change]):
+    truncated: int
+```
+
+Ordered list of [`Change`](#change) records returned by [`Save.diff`](#savediff), sorted by path and capped at `max_changes`.
+
+- `truncated` (`int`): number of additional changes found beyond `max_changes` that were not kept.
+- `str(diff)`: formats one line per change (`<dotted.path>: <before> -> <after>`, `<dotted.path>: added <after>`, or `<dotted.path>: removed <before>`, with each value formatted via `repr()` and cut to 80 characters with `…`). Appends `… and <N> more changes` when `truncated > 0`, or returns `no change` when empty with `truncated == 0`.
+
+### `Change`
+
+```python
+from puppetking import Change
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    path: tuple[str | int, ...]
+    kind: Literal["added", "removed", "changed"]
+    before: Any
+    after: Any
+```
+
+Frozen dataclass describing one difference inside a [`SaveDiff`](#savediff):
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `tuple[str \| int, ...]` | Full path of the differing value (keys and list/repeated-key indexes, or `("character", id, ...)` for a character scope). |
+| `kind` | `Literal["added", "removed", "changed"]` | Kind of change. |
+| `before` | `Any` | Previous value (`None` when `kind == "added"`). |
+| `after` | `Any` | New value (`None` when `kind == "removed"`). |
 
 ### `SaveError`, `SaveFormatError`, and `SavePathError`
 

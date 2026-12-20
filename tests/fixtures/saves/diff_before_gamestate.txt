@@ -1,0 +1,95 @@
+playthrough_id="b2c3d4e5-1111-2222-3333-444455556666"
+date=1066.9.15
+traits_lookup={
+	"brave"
+	"temperate"
+	"compassionate"
+	"trusting"
+	"charming"
+	"deceitful"
+}
+living={
+	36884={
+		first_name="Matilda"
+		birth=1046.1.1
+		traits={ 2 }
+		alive_data={
+			gold={ value=28.51557 }
+			prestige={ currency=100 }
+		}
+	}
+	50001={
+		first_name="Berengar"
+		birth=1032.3.14
+		traits={ 0 2 }
+		alive_data={
+			gold={ value=215.5 }
+			health=4.75
+		}
+	}
+	50002={
+		first_name="Edith"
+		female=yes
+		birth=1044.7.8
+		culture=140
+	}
+	50004={
+		first_name="Maud"
+		female=yes
+		birth=1048.9.1
+		skill={ 8 11 6 9 4 12 }
+		traits={ 0 3 }
+		alive_data={
+			gold={ value=50.0 }
+			stress=10
+		}
+	}
+}
+dead_unprunable={
+	50090={
+		first_name="Godefroy"
+		birth=1001.5.20
+		traits={ 1 3 }
+		dead_data={
+			date=1061.11.4
+			reason="death_natural_causes"
+		}
+	}
+}
+landed_titles={
+	landed_titles={
+		4001={
+			key="d_montvert"
+			name="Duchy of Montvert"
+			holder=50001
+			capital=4002
+			de_jure_liege=4000
+			laws={ "male_preference_law" "high_crown_authority" }
+		}
+		4003={
+			key="c_brienne"
+			holder=50002
+		}
+	}
+}
+wars={
+	7001={
+		name="War of Montvert"
+		attacker=50001
+		attacker=50002
+		defender=50004
+		participants={ 50001 50002 50004 }
+		battles={
+			{ id=1 casualties=120 }
+			{ id=2 casualties=50 }
+		}
+	}
+}
+dynasties={
+	dynasty_house={
+		8001={
+			name="House Montvert"
+			head_of_house=50001
+		}
+	}
+}
