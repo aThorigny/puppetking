@@ -3483,3 +3483,176 @@ def test_expect_text_without_screen_sends_nothing(tmp_path, monkeypatch):
     with pytest.raises(PilotError, match="game.screen is None"):
         game.expect_text("My Event", within_days=5)
     assert typed == []
+
+
+# --- Advance stall fail-fast (issue #176) ------------------------------------
+
+
+def test_advance_fails_fast_when_probes_produce_no_date_line(tmp_path, monkeypatch):
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch)
+    game.date = "1066.9.15"
+    probe_timeouts: list[float] = []
+    orig_probe = game._probe_date
+
+    def _spy_probe(timeout: float = 30) -> str:
+        probe_timeouts.append(timeout)
+        return orig_probe(timeout)
+
+    monkeypatch.setattr(game, "_probe_date", _spy_probe)
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance(365, timeout=900)
+
+    elapsed = time.monotonic() - t0
+    msg = str(exc_info.value)
+    assert game_mod._STALL_AFTER <= elapsed < 100
+    assert game.date is None
+    assert typed[0] == "tick_day 365"
+    assert len(probe_timeouts) == 3
+    assert all(t <= 30.0 for t in probe_timeouts)
+    assert probe_timeouts[-1] < 30.0
+    assert "debug.log stopped receiving console lines" in msg
+    assert "event windows" in msg
+    assert "no date read yet" in msg
+    assert "observe" in msg
+
+
+def test_advance_fails_fast_on_silence_after_intermediate_date(tmp_path, monkeypatch):
+    probes_seen = [0]
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            probes_seen[0] += 1
+            if probes_seen[0] == 1:
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1068.8.18\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+    game.date = "1067.9.15"
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance_to("1068.9.15", timeout=900)
+
+    elapsed = time.monotonic() - t0
+    msg = str(exc_info.value)
+    assert game_mod._STALL_AFTER <= elapsed < 100
+    assert game.date is None
+    assert "debug.log stopped receiving console lines" in msg
+    assert "event windows" in msg
+    assert "1068.8.18" in msg
+    assert "ago" in msg
+    assert "no date read yet" not in msg
+
+
+def test_advance_fails_fast_when_date_stays_at_start(tmp_path, monkeypatch):
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1066.9.15\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+    game.date = "1066.9.15"
+    probe_timeouts: list[float] = []
+    orig_probe = game._probe_date
+
+    def _spy_probe(timeout: float = 30) -> str:
+        probe_timeouts.append(timeout)
+        return orig_probe(timeout)
+
+    monkeypatch.setattr(game, "_probe_date", _spy_probe)
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance(1826)
+
+    elapsed = time.monotonic() - t0
+    msg = str(exc_info.value)
+    assert game_mod._STALL_AFTER <= elapsed < 100
+    assert game.date is None
+    assert probe_timeouts[-1] < 30.0
+    assert "date did not move after tick_day was confirmed" in msg
+    assert "1066.9.15" in msg
+    assert "console is closed" in msg
+
+
+def test_advance_silence_after_start_date_reports_silence(tmp_path, monkeypatch):
+    probes_seen = [0]
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            probes_seen[0] += 1
+            if probes_seen[0] == 1:
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write("[00:00:01][D][effectimpl.cpp:973]: DATE: yes - 1066.9.15\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+    game.date = "1066.9.15"
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance(365, timeout=900)
+
+    elapsed = time.monotonic() - t0
+    msg = str(exc_info.value)
+    assert game_mod._STALL_AFTER <= elapsed < 100
+    assert game.date is None
+    assert "debug.log stopped receiving console lines" in msg
+    assert "1066.9.15" in msg
+    assert "did not move" not in msg
+
+
+def test_advance_slow_moving_date_never_triggers_stall(tmp_path, monkeypatch):
+    from puppetking import dates
+
+    current = ["1066.9.15"]
+    probes_seen = [0]
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            time.sleep(10.0)
+            probes_seen[0] += 1
+            if probes_seen[0] > 1:
+                current[0] = dates.add_days(current[0], 1)
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:01][D][effectimpl.cpp:973]: DATE: yes - {current[0]}\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+    game.date = "1066.9.15"
+    t0 = time.monotonic()
+
+    game.advance(15, timeout=500)
+
+    assert game.date == "1066.9.30"
+    assert time.monotonic() - t0 > game_mod._STALL_AFTER
+
+
+def test_advance_unconfirmed_probe_propagates_command_not_received(tmp_path, monkeypatch):
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch)
+    game.date = "1066.9.15"
+    orig_run = game._run
+
+    def _fail_probe(cmd: str, timeout: float = 15, probe: bool = False) -> None:
+        if probe:
+            raise PilotError(f"command not received by the game: {cmd}")
+        orig_run(cmd, timeout=timeout, probe=probe)
+
+    monkeypatch.setattr(game, "_run", _fail_probe)
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError, match="command not received"):
+        game.advance(30)
+
+    assert game.date is None
+    assert time.monotonic() - t0 < 5.0
+
+
+def test_advance_short_still_does_not_probe(tmp_path, monkeypatch):
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch)
+    game.date = "1066.9.15"
+
+    game.advance(10)
+
+    assert typed == ["tick_day 10"]
+    assert game.date == "1066.9.25"

@@ -51,6 +51,9 @@ _WAIT_LINES_LIMIT = 500  # characters of the last screen lines kept in WaitTimeo
 _WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
 # Measured [T]: 10 days end before the next console command is confirmed (6-7 s).
 _SHORT_ADVANCE_DAYS = 10
+# Fail fast on stalled advances (19 Dec 2026 in-game session [T]: pending event windows
+# silenced debug.log for 15 min, and tick_day with the console open left the date stuck).
+_STALL_AFTER = 90.0
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
@@ -952,26 +955,69 @@ class Game:
         ]
         return max(seen, key=dates.to_days)
 
-    def _wait_for_date(self, target: str, timeout: float) -> str:
-        """Poll ``debug.log`` with date probes until ``target`` is reached or exceeded."""
-        deadline = time.monotonic() + timeout
+    def _wait_for_date(self, target: str, timeout: float, start: str | None = None) -> str:
+        """Poll ``debug.log`` with date probes until ``target`` is reached or exceeded.
+
+        Fails fast after ``_STALL_AFTER`` seconds if confirmed probes stop producing
+        ``DATE:`` lines or if the date stays at ``start``; ``timeout`` still caps the
+        total wait.
+        """
+        now = time.monotonic()
+        deadline = now + timeout
+        last_date_at = now
         last: str | None = None
+        target_days = dates.to_days(target)
+        start_days = dates.to_days(start) if start is not None else None
+        stuck_since: float | None = None
+        moved = False
         while True:
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            silence_elapsed = now - last_date_at
+            if silence_elapsed >= _STALL_AFTER:
+                detail = (
+                    f"last date read: {last}, {silence_elapsed:.0f} s ago"
+                    if last is not None
+                    else "no date read yet"
+                )
+                raise PilotError(
+                    f"debug.log stopped receiving console lines for {silence_elapsed:.0f} s "
+                    f"while waiting for {target} ({detail}); the game may be waiting on event "
+                    "windows; try running 'observe' or closing open event windows"
+                )
+            if stuck_since is not None:
+                stuck_elapsed = now - stuck_since
+                if stuck_elapsed >= _STALL_AFTER:
+                    raise PilotError(
+                        "the date did not move after tick_day was confirmed "
+                        f"(still {start} after {stuck_elapsed:.0f} s, waiting for {target}); "
+                        "check that the console is closed"
+                    )
+            remaining = deadline - now
             if remaining <= 0:
                 raise PilotError(
                     f"the game did not reach {target} "
                     f"within {timeout:.0f} s (last date seen: {last})"
                 )
+            probe_timeout = min(30.0, remaining, _STALL_AFTER - silence_elapsed)
+            if stuck_since is not None:
+                probe_timeout = min(probe_timeout, _STALL_AFTER - (now - stuck_since))
             try:
-                current = self._probe_date(min(30, remaining))
+                current = self._probe_date(probe_timeout)
             except PilotError as exc:
                 if isinstance(exc.__cause__, LogTimeout):
                     continue
                 raise
-            if dates.to_days(current) >= dates.to_days(target):
+            current_days = dates.to_days(current)
+            if current_days >= target_days:
                 return current
             last = current
+            last_date_at = time.monotonic()
+            if start_days is not None and not moved:
+                if current_days != start_days:
+                    moved = True
+                    stuck_since = None
+                elif stuck_since is None:
+                    stuck_since = last_date_at
 
     def advance(self, days: int, timeout: float | None = None) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``.
@@ -982,8 +1028,10 @@ class Game:
         ``tick_day`` is confirmed, Puppet King polls ``debug.log`` with
         ``effect debug_log_date = yes`` until the target date is reached (or
         exceeded), waiting up to ``120 + days`` seconds by default before
-        raising ``PilotError``. On failure during the wait, ``self.date`` is
-        reset to ``None``. Those probes are recorded in ``self.history`` (and
+        raising ``PilotError``. It fails early after 90 s (``_STALL_AFTER``) if
+        confirmed probes stop producing ``DATE:`` lines or if the date does not
+        move from its starting value. On failure during the wait, ``self.date``
+        is reset to ``None``. Those probes are recorded in ``self.history`` (and
         therefore in ``report.md``).
         """
         if days < 1:
@@ -1000,7 +1048,7 @@ class Game:
             target = dates.add_days(start, days)
             self.run(f"tick_day {days}")
             try:
-                self.date = self._wait_for_date(target, wait)
+                self.date = self._wait_for_date(target, wait, start=start)
             except BaseException:
                 self.date = None
                 raise
