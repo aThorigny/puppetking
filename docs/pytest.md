@@ -48,6 +48,26 @@ def test_my_event_fires(game):
 
 If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 12 to 14 s), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
 
+## Check What Changed in a Save
+
+To assert on game state after an action, save with `game.save(...)`, open the file with [`Save.open`](api.md#saveopen), and group assertions in `save.check()` so one run reports every failure together:
+
+```python
+from puppetking import Save
+
+
+def test_effect_adds_gold(game):
+    game.run("run puppetking_sample.txt")
+    saved = game.save("after_effect")
+    with Save.open(saved) as save:
+        me = save.character(save.player_id)
+        with save.check() as check:
+            check.true(me.alive, "played character is alive")
+            check.at_least(me.gold, 100, "gold after effect")
+```
+
+See [Reading and Checking Saves](saves.md) for raw paths, `Save.diff`, and format limits.
+
 ## Run the Suite
 
 Game tests only run when you ask for them:
@@ -264,6 +284,7 @@ The full list of checks and restored files is in [Save Safety and Crash Recovery
 ## See Also
 
 - [API Reference: pytest plugin](api.md#pytest-plugin)
+- [Reading and Checking Saves](saves.md) — opening saves offline, character views, soft checks, and `Save.diff`.
 - [Getting Started](getting-started.md)
 - [Measured Game Facts](measured-facts.md) — console replies and other game behavior Puppet King relies on.
 - [Documentation Index](README.md)
