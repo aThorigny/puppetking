@@ -57,6 +57,44 @@ The `[T]` measurements below were first made with the tool Puppet King was extra
 - **Script errors in `logs/error.log`**: `logs/error.log` is recreated at each launch. A script error of the mod is written there while the game loads (about 20 s after the mod is mounted), for example `Error: "Unknown effect: ..., near line: 2" in file: "common/scripted_effects/<file>.txt" near line: 2`; running the broken effect later from the console adds nothing.
 - **Headless mod check (`-nographics -shutdown_after_history`)**: launching with `-nographics -shutdown_after_history` and the same mod loads, writes the same `error.log` line, and exits by itself with code `0` in 36 s.
 
+## Save Files `[T]`
+
+Measured on a separate copy of the game with its own user directory, on throwaway saves of a new non-Ironman game started on `1066.9.15` (CK3 1.21.1.1, Windows 11 build 26300, English UI, 18 and 19 December 2026, plus one launch on 20 December 2026). No save or excerpt of a save is kept in this repository.
+
+**Layout**
+
+- **Header line**: a save starts with a 23-character line, then a line feed: `SAV01`, 2 hex characters (the save kind), 8 characters, and 8 hex characters giving the length in bytes of the `meta_data` part that follows (28 406 and 28 399 bytes on two `1066.9.15` saves, closing `}` and its line feed included). The middle 8 characters changed on every save, even on the same date. The open-source reader [ck3save](https://docs.rs/crate/ck3save/0.4.3/source/src/header.rs) reads the same layout (`SAV`, 2 unknown characters, the kind, 8 characters it calls `random`, then the metadata length), and names the kinds `00` text, `01` binary, `02` text inside a zip with the metadata, `03` the same in binary, `04` text inside a zip without the metadata, `05` the same in binary.
+- **Saves written by the console `save <name>`** with `-debug_mode` (which Puppet King always passes) were kind `00`: plain Paradox text, not a zip (167 MB on `1066.9.15`). After the console command `force_save_compression` replied `Save compression forced`, the next `save <name>` was still kind `00`, plain text, and the same size. No save compression setting exists in `pdx_settings.txt`, which holds `autosave`, `debug_saves`, and `save_on_exit`.
+- **Saves written without `-debug_mode`**: the game launched without `-debug_mode` has no console, so the yearly autosave (`autosave=YEARLY` in this copy's settings) was waited for instead. `save games/autosave.ck3` on `1067.1.1` was kind `01`: Paradox **binary** format, not compressed and not a zip (98 MB, about 29% ASCII bytes, strings such as the game version still readable). A text reader cannot read it. A save made from the pause menu without `-debug_mode` remains to be measured `[?]`.
+- **`meta_data`** holds `save_game_version=21`, `version="1.21.1.1"`, `meta_date`, `meta_player_name`, `meta_title_name`, and more. A save written in observe mode had a much shorter `meta_data` (3 696 bytes) and an empty `meta_player_name`.
+- **Syntax seen in text saves**: some top-level keys repeat (`triggered_event` appears many times); tokens are not always on separate lines (two `key=value` pairs separated only by tabs); quoted strings can contain `\"`; no `#` comments and no `<` or `>` operators; `rgb { … }` values appear.
+
+**Characters**
+
+- Living characters are under `living={ <id>={ … } }`, each `<id>` at the start of its line; dead characters kept by the game are under `dead_unprunable` (with `dead_data={ date=… }`); `characters={ … }` holds no character.
+- The played character is given by `played_character={ … character=<id> … }` (`character` is not the first key of the block) and `currently_played_characters={ <id> }`.
+- A character holds `first_name` (a localization key or a name), `birth`, `dynasty_house`, `culture`, `rite` (faith id), `skill`, `traits`, and `alive_data`.
+- **`skill={ 6 numbers }`** are, in order, diplomacy, martial, stewardship, intrigue, learning, and prowess, as **base values**: the played character had `skill={ 8 0 6 9 0 9 }` while the character window showed 13, 0, 9, 7, 0, 9. Diplomacy 13 = 8 + 2 (`compassionate`) + 2 (`trusting`) + 1 (`charming`), from `common/traits` `[V]`; the other differences come from modifiers not yet traced `[?]`. Skills at 0 are still written.
+- **`traits={ … }`** are indexes into the top-level `traits_lookup` list, **starting at 0**: `traits={ 50 75 74 84 }` gave `temperate`, `compassionate`, `trusting`, `charming`, the four traits of the character window in the same order (`traits_lookup` had 311 entries).
+- **Gold, prestige, piety**: `alive_data={ gold={ value=82 } piety={ currency=500 } prestige={ currency=750 } … }`, the values shown by the character window (82, 750, 500). Dynasty renown (249) is not in the character.
+- **Default values**: `stress=` was written for only some characters. The played character had no `stress` line and the window showed no stress, so a value at its default seems to be left out (one case) `[?]`.
+
+**Size and scan speed**
+
+A naive Python scan of the top-level blocks with a regular expression that skips quoted strings, with the game closed and the file in the disk cache:
+
+| Save | `1066.9.15` (game start) | `1118.10.16` (52 years advanced, AI on) |
+|---|---|---|
+| File size | 167.0 MB | 336.4 MB |
+| File read | 0.18 s | 0.28 s |
+| Top-level scan | 4.7 s | 9.7 s |
+| `living` | 39.2 MB | 74.8 MB |
+| `dead_unprunable` | 11.1 MB | 23.2 MB |
+| Living characters | 41 626 | 44 218 |
+| 5 largest blocks | `buildings` 56.2, `living` 39.2, `coat_of_arms` 12.1, `dead_unprunable` 11.1, `landed_titles` 9.6 MB | `living` 74.8, `buildings` 67.4, `character_memory_manager` 43.4, `dead_unprunable` 23.2, `opinions` 17.6 MB |
+
+The 52 years were advanced with `tick_day 365` in about 20 s per year as the player (1066–1068) and 27–32 s per year in observe mode (1068–1118). A scan of the top-level keys that does not skip quoted strings took 2.3 s on the `1066.9.15` save (18 December 2026).
+
 ## Game Configuration Files `[V]`
 
 - **`game/gui/shortcuts.shortcuts`**: defines named shortcuts as `name = "combo"` lines with `#` comments.
