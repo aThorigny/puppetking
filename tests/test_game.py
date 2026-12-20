@@ -3510,12 +3510,13 @@ def test_advance_fails_fast_when_probes_produce_no_date_line(tmp_path, monkeypat
     assert game.date is None
     assert typed[0] == "tick_day 365"
     assert len(probe_timeouts) == 3
-    assert all(t <= 30.0 for t in probe_timeouts)
+    assert all(game_mod._MIN_PROBE_WAIT <= t <= 30.0 for t in probe_timeouts)
     assert probe_timeouts[-1] < 30.0
     assert "debug.log stopped receiving console lines" in msg
     assert "event windows" in msg
     assert "no date read yet" in msg
-    assert "observe" in msg
+    assert "observe" not in msg
+    assert "foreground" in msg
 
 
 def test_advance_fails_fast_on_silence_after_intermediate_date(tmp_path, monkeypatch):
@@ -3544,6 +3545,36 @@ def test_advance_fails_fast_on_silence_after_intermediate_date(tmp_path, monkeyp
     assert "1068.8.18" in msg
     assert "ago" in msg
     assert "no date read yet" not in msg
+    assert "observe" not in msg
+
+
+def test_advance_skips_probe_when_less_than_min_wait_before_silence(tmp_path, monkeypatch):
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch)
+    game.date = "1066.9.15"
+
+    def _fake_wait_for(*_args, **_kwargs):
+        time.sleep(29.0)
+        raise LogTimeout("no DATE line")
+
+    monkeypatch.setattr(game.debug_log, "wait_for", _fake_wait_for)
+    probe_timeouts: list[float] = []
+    orig_probe = game._probe_date
+
+    def _spy_probe(timeout: float = 30) -> str:
+        probe_timeouts.append(timeout)
+        return orig_probe(timeout)
+
+    monkeypatch.setattr(game, "_probe_date", _spy_probe)
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance(365, timeout=900)
+
+    msg = str(exc_info.value)
+    assert probe_timeouts == [30.0, 30.0, 30.0]
+    assert all(t >= game_mod._MIN_PROBE_WAIT for t in probe_timeouts)
+    assert game.date is None
+    assert "debug.log stopped receiving console lines" in msg
+    assert "observe" not in msg
 
 
 def test_advance_fails_fast_when_date_stays_at_start(tmp_path, monkeypatch):
@@ -3569,11 +3600,54 @@ def test_advance_fails_fast_when_date_stays_at_start(tmp_path, monkeypatch):
 
     elapsed = time.monotonic() - t0
     msg = str(exc_info.value)
-    assert game_mod._STALL_AFTER <= elapsed < 100
+    assert game_mod._STALL_AFTER - game_mod._MIN_PROBE_WAIT <= elapsed < 100
     assert game.date is None
+    assert all(game_mod._MIN_PROBE_WAIT <= t <= 30.0 for t in probe_timeouts)
     assert probe_timeouts[-1] < 30.0
-    assert "date did not move after tick_day was confirmed" in msg
-    assert "1066.9.15" in msg
+    assert "the date stayed at 1066.9.15 for 90 s after tick_day was confirmed" in msg
+    assert "console is closed" in msg
+
+
+def test_advance_fails_fast_when_date_moves_then_stalls(tmp_path, monkeypatch):
+    probes_seen = [0]
+
+    def _on_cmd(cmd: str, log_path: Path) -> None:
+        if cmd in game_mod._DATE_PROBES:
+            probes_seen[0] += 1
+            if probes_seen[0] <= 5:
+                time.sleep(10.0)
+                date_str = "1066.9.15"
+            elif probes_seen[0] == 6:
+                time.sleep(10.0)
+                date_str = "1066.11.1"
+            else:
+                date_str = "1066.11.1"
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:01][D][effectimpl.cpp:973]: DATE: yes - {date_str}\n")
+
+    game, _, _ = _game_with_probe_harness(tmp_path, monkeypatch, on_command=_on_cmd)
+    game.date = "1066.9.15"
+    probe_timeouts: list[float] = []
+    orig_probe = game._probe_date
+
+    def _spy_probe(timeout: float = 30) -> str:
+        probe_timeouts.append(timeout)
+        return orig_probe(timeout)
+
+    monkeypatch.setattr(game, "_probe_date", _spy_probe)
+    t0 = time.monotonic()
+
+    with pytest.raises(PilotError) as exc_info:
+        game.advance(365, timeout=900)
+
+    elapsed = time.monotonic() - t0
+    msg = str(exc_info.value)
+    assert 150 < elapsed < 165
+    assert game.date is None
+    assert all(game_mod._MIN_PROBE_WAIT <= t <= 30.0 for t in probe_timeouts)
+    assert probe_timeouts[-1] < 30.0
+    assert "the date stayed at 1066.11.1 for 90 s after tick_day was confirmed" in msg
+    assert "1066.9.15" not in msg
     assert "console is closed" in msg
 
 
@@ -3600,7 +3674,8 @@ def test_advance_silence_after_start_date_reports_silence(tmp_path, monkeypatch)
     assert game.date is None
     assert "debug.log stopped receiving console lines" in msg
     assert "1066.9.15" in msg
-    assert "did not move" not in msg
+    assert "stayed at" not in msg
+    assert "observe" not in msg
 
 
 def test_advance_slow_moving_date_never_triggers_stall(tmp_path, monkeypatch):

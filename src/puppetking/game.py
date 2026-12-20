@@ -54,6 +54,7 @@ _SHORT_ADVANCE_DAYS = 10
 # Fail fast on stalled advances (19 Dec 2026 in-game session [T]: pending event windows
 # silenced debug.log for 15 min, and tick_day with the console open left the date stuck).
 _STALL_AFTER = 90.0
+_MIN_PROBE_WAIT = 1.0
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
@@ -959,7 +960,7 @@ class Game:
         """Poll ``debug.log`` with date probes until ``target`` is reached or exceeded.
 
         Fails fast after ``_STALL_AFTER`` seconds if confirmed probes stop producing
-        ``DATE:`` lines or if the date stays at ``start``; ``timeout`` still caps the
+        ``DATE:`` lines or if the date stays unchanged; ``timeout`` still caps the
         total wait.
         """
         now = time.monotonic()
@@ -967,13 +968,15 @@ class Game:
         last_date_at = now
         last: str | None = None
         target_days = dates.to_days(target)
-        start_days = dates.to_days(start) if start is not None else None
-        stuck_since: float | None = None
-        moved = False
+        stuck_date: str | None = start
+        stuck_days: int | None = dates.to_days(start) if start is not None else None
+        stuck_since: float | None = now if start is not None else None
+        silent = False
         while True:
             now = time.monotonic()
             silence_elapsed = now - last_date_at
-            if silence_elapsed >= _STALL_AFTER:
+            silence_remaining = _STALL_AFTER - silence_elapsed
+            if silence_remaining < _MIN_PROBE_WAIT:
                 detail = (
                     f"last date read: {last}, {silence_elapsed:.0f} s ago"
                     if last is not None
@@ -982,14 +985,16 @@ class Game:
                 raise PilotError(
                     f"debug.log stopped receiving console lines for {silence_elapsed:.0f} s "
                     f"while waiting for {target} ({detail}); the game may be waiting on event "
-                    "windows; try running 'observe' or closing open event windows"
+                    "windows; close open player event windows in the foreground and retry"
                 )
-            if stuck_since is not None:
-                stuck_elapsed = now - stuck_since
-                if stuck_elapsed >= _STALL_AFTER:
+            stuck_remaining: float | None = None
+            if not silent and stuck_since is not None:
+                stuck_elapsed = last_date_at - stuck_since
+                stuck_remaining = _STALL_AFTER - stuck_elapsed
+                if stuck_remaining < _MIN_PROBE_WAIT:
                     raise PilotError(
-                        "the date did not move after tick_day was confirmed "
-                        f"(still {start} after {stuck_elapsed:.0f} s, waiting for {target}); "
+                        f"the date stayed at {stuck_date} for {stuck_elapsed:.0f} s after "
+                        f"tick_day was confirmed (waiting for {target}); "
                         "check that the console is closed"
                     )
             remaining = deadline - now
@@ -998,26 +1003,27 @@ class Game:
                     f"the game did not reach {target} "
                     f"within {timeout:.0f} s (last date seen: {last})"
                 )
-            probe_timeout = min(30.0, remaining, _STALL_AFTER - silence_elapsed)
-            if stuck_since is not None:
-                probe_timeout = min(probe_timeout, _STALL_AFTER - (now - stuck_since))
+            probe_timeout = min(30.0, remaining, silence_remaining)
+            if stuck_remaining is not None:
+                probe_timeout = min(probe_timeout, stuck_remaining)
             try:
                 current = self._probe_date(probe_timeout)
             except PilotError as exc:
                 if isinstance(exc.__cause__, LogTimeout):
+                    silent = True
                     continue
                 raise
             current_days = dates.to_days(current)
             if current_days >= target_days:
                 return current
+            now = time.monotonic()
             last = current
-            last_date_at = time.monotonic()
-            if start_days is not None and not moved:
-                if current_days != start_days:
-                    moved = True
-                    stuck_since = None
-                elif stuck_since is None:
-                    stuck_since = last_date_at
+            last_date_at = now
+            silent = False
+            if stuck_days is None or current_days != stuck_days:
+                stuck_date = current
+                stuck_days = current_days
+                stuck_since = now
 
     def advance(self, days: int, timeout: float | None = None) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``.
@@ -1028,11 +1034,13 @@ class Game:
         ``tick_day`` is confirmed, Puppet King polls ``debug.log`` with
         ``effect debug_log_date = yes`` until the target date is reached (or
         exceeded), waiting up to ``120 + days`` seconds by default before
-        raising ``PilotError``. It fails early after 90 s (``_STALL_AFTER``) if
-        confirmed probes stop producing ``DATE:`` lines or if the date does not
-        move from its starting value. On failure during the wait, ``self.date``
-        is reset to ``None``. Those probes are recorded in ``self.history`` (and
-        therefore in ``report.md``).
+        raising ``PilotError``. It fails early after 90 s (``_STALL_AFTER``)
+        with ``PilotError`` in two cases: if confirmed probes stop producing
+        ``DATE:`` lines in ``debug.log`` (likely pending player event windows),
+        or if the date read stays unchanged for 90 s (check that the console is
+        closed). On failure during the wait, ``self.date`` is reset to ``None``.
+        Those probes are recorded in ``self.history`` (and therefore in
+        ``report.md``).
         """
         if days < 1:
             raise ValueError("days must be at least 1")

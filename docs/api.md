@@ -140,6 +140,13 @@ Advance `days` in-game days while paused via `tick_day`. Raises `ValueError` if 
 
 Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` with `probe=True` (and therefore appear in `report.md` marked `(probe)`).
 
+During the wait, `advance` fails early with `PilotError` after 90 s (`_STALL_AFTER`) instead of waiting for the full `timeout` in two stall cases:
+
+- **Silent `debug.log`:** probes are confirmed in `console_history.txt` but produce no `DATE:` line for 90 s. The game may be waiting on pending player event windows; close open player event windows in the foreground and retry.
+- **Unchanged date:** the date read stays the same for 90 s (starting from the pre-`tick_day` date and resetting whenever a new date is read). Check that the in-game console is closed.
+
+A slow advance whose date keeps moving is never stopped by these checks; `timeout` still caps the total wait, and `self.date` is reset to `None` on either error.
+
 #### `Game.advance_to`
 
 ```python
