@@ -8,10 +8,10 @@ See also the [API Reference](api.md#save), [Measured Game Facts](measured-facts.
 
 ## Which Saves Can Be Read
 
-Puppet King only reads **non-Ironman plain-text saves** (plain Paradox text on disk, kind `00` `[T]` CK3 1.21.1.1, or plain Paradox text inside a zip container `[?]`).
+Puppet King only reads **non-Ironman plain-text saves** (plain Paradox text on disk, kind `00` `[T]` CK3 1.21.1.1, or plain Paradox text inside a zip container, kind `02`, which is what the pause menu's **Save Game** writes with or without `-debug_mode`, `[T]` CK3 1.21.1.1, 20 December 2026).
 
 - **Ironman saves are not supported.** Ironman disables the debug console and uses Paradox's binary save format, so Ironman saves can neither be driven by `Game.launch()` nor opened with `Save.open()`.
-- **Binary saves (kind `01`) are refused.** When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError` (`Ironman and binary saves cannot be read; only plain-text CK3 saves are supported`). A save created from the pause menu without `-debug_mode` has not been measured yet (`[?]`).
+- **Binary saves (kind `01`) are refused.** When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError` (`Ironman and binary saves cannot be read; only plain-text CK3 saves are supported`). Saves made from the pause menu are kind `02` and readable; an Ironman save was kind `03` (binary in a zip) and is refused (`[T]`, 20 December 2026).
 - **How to get a readable save:** saves written through Puppet King (`game.save(...)`) or via the console `save <name>` in `-debug_mode` are plain Paradox text (kind `00`, `[T]` CK3 1.21.1.1). See [Getting Started](getting-started.md) for how Puppet King launches CK3 in `-debug_mode` and collects produced saves into your `output` folder.
 
 ## Opening a Save and Reading Metadata (`Save.open` and `meta`)
@@ -199,7 +199,7 @@ Plain-text CK3 saves grow substantially over a campaign. The measurements below 
 | `living` block | 39.2 MB (41,626 characters) | 74.8 MB (44,218 characters) |
 | `dead_unprunable` block | 11.1 MB | 23.2 MB |
 
-The wall-clock times of Puppet King's own `Save.open()`, first `save.character()` call, and second `save.character()` call on real 1066 and late-game saves remain to be measured (`[?]`) and will be recorded in [Measured Game Facts](measured-facts.md#save-files-t).
+Puppet King's own reader (`[T]`, 20 December 2026): `Save.open()` takes a few hundredths of a second; the first `save.character()` call takes about 3.3 s on the 1066 save and about 11 s on the 1118 save, because it indexes the top level and the character's section; later calls on the same `Save` reuse that index (0.01 s at 1066, 2 s at 1118). Peak memory was about 175 MB at 1066 and 364 MB at 1118. A compressed save (kind `02`) is decompressed in memory: about the same time, but about 360 MB peak even at 1066. Open each save once per test and read several characters from it. Details in [Measured Game Facts](measured-facts.md#save-files-t).
 
 Because a `Save` keeps the uncompressed game state bytes in memory once you query beyond `meta`, always use `with Save.open(path) as save:` so the buffer and index cache are freed as soon as your checks finish.
 
