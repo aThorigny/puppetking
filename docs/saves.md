@@ -66,7 +66,7 @@ None of these helpers swallow `SaveFormatError` or `TypeError`. When a key is mi
 
 Because plain-text `.ck3` saves are readable Paradox script:
 
-1. Open the `.ck3` save in a text editor that handles large files (200–350 MB).
+1. Open the `.ck3` save in a text editor that handles large files (167–336 MB).
 2. To find the played character's id, search for `played_character=` and read its `character=<id>` entry (`[T]` CK3 1.21.1.1) — or read `save.player_id` in Python.
 3. Search for `<id>={` inside `living={` (or inside `dead_unprunable={` for dead characters kept by the game; `characters={` holds no character, `[T]` CK3 1.21.1.1).
 4. Note the enclosing block names from top level down to the key you want. Those names become the arguments to `save.raw(...)`.
@@ -205,7 +205,7 @@ Because a `Save` keeps the uncompressed game state bytes in memory once you quer
 
 ## Complete pytest Example
 
-This test uses the [pytest plugin](pytest.md) (`game` fixture) to run an effect in the live game, save before and after, check the played character with `save.check()`, and inspect the diff:
+Copy `examples/run/puppetking_sample.txt` into the `run` folder of the CK3 user directory first (see [Getting Started](getting-started.md)). This test uses the [pytest plugin](pytest.md) (`game` fixture) to run an effect in the live game, save before and after, check the played character with `save.check()`, and inspect the diff:
 
 ```python
 from puppetking import Save
@@ -215,7 +215,6 @@ def test_sample_effect_grants_gold(game):
     before = game.save("sample_before")
 
     game.run("run puppetking_sample.txt")
-    game.advance(1)
 
     after = game.save("sample_after")
 

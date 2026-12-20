@@ -50,7 +50,7 @@ If the text is not read within the budget, the test fails with `WaitTimeout`, th
 
 ## Check What Changed in a Save
 
-To assert on game state after an action, save with `game.save(...)`, open the file with [`Save.open`](api.md#saveopen), and group assertions in `save.check()` so one run reports every failure together:
+To assert on game state after an action, save with `game.save(...)`, open the file with [`Save.open`](api.md#saveopen), and group assertions in `save.check()` so one run reports every failure together (copy `examples/run/puppetking_sample.txt` into the `run` folder of the CK3 user directory first):
 
 ```python
 from puppetking import Save
