@@ -20,13 +20,14 @@ import os
 import re
 import zipfile
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import save_index
 from .paradox_text import Block, parse, parse_value
+from .save_diff import SaveDiff, _diff_saves
 from .save_errors import SaveFormatError, SavePathError
 from .save_views import Character, _read_character
 from .soft_check import SoftCheck
@@ -709,6 +710,25 @@ class Save:
     def check(self) -> SoftCheck:
         """Return a new :class:`~puppetking.soft_check.SoftCheck` collector."""
         return SoftCheck()
+
+    @staticmethod
+    def diff(
+        a: Save | str | os.PathLike[str],
+        b: Save | str | os.PathLike[str],
+        *,
+        scope: Sequence[str | int],
+        max_changes: int = 200,
+    ) -> SaveDiff:
+        """Compare ``scope`` across two saves and return a :class:`SaveDiff`.
+
+        ``a`` and ``b`` may be file paths or open :class:`Save` instances; any
+        path is opened with :meth:`Save.open` and closed before returning.
+        ``scope`` is a non-empty path tuple; ``("character", char_id)`` is a
+        shortcut that finds the character in ``living`` or ``dead_unprunable``,
+        reports a change in alive state as ``character.<id>.alive``, and
+        resolves trait indexes through each save's ``traits_lookup``.
+        """
+        return _diff_saves(a, b, scope=scope, max_changes=max_changes)
 
     def __enter__(self) -> Save:
         return self
