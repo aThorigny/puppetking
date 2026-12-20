@@ -28,6 +28,8 @@ from typing import Any, BinaryIO
 from . import save_index
 from .paradox_text import Block, parse, parse_value
 from .save_errors import SaveFormatError, SavePathError
+from .save_views import Character, _read_character
+from .soft_check import SoftCheck
 
 __all__ = [
     "Save",
@@ -673,6 +675,40 @@ class Save:
         if len(values) > 1:
             raise _repeated_key_error(path, len(path) - 1, len(values))
         return values[0]
+
+    @property
+    def player_id(self) -> int | None:
+        """Return the played character's id (``played_character.character``), or ``None``.
+
+        Returns ``None`` when ``played_character`` or its ``character`` key is
+        absent (for example in observe mode). Raises :class:`SaveFormatError`
+        if the value is present but not an integer or if the save is malformed.
+        """
+        value = self.get("played_character", "character")
+        if value is None:
+            return None
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        raise SaveFormatError(
+            f"'played_character.character' must be an integer, got {type(value).__name__}"
+        )
+
+    def character(self, char_id: int | str) -> Character:
+        """Return a :class:`~puppetking.save_views.Character` view for ``char_id``.
+
+        Looks up ``char_id`` under ``living`` first, then ``dead_unprunable``,
+        lazily reading only the top-level index, the matching section index,
+        ``traits_lookup`` (when needed), and the character's block.
+
+        Raises :class:`SavePathError` if ``char_id`` is absent from both
+        sections, or :class:`SaveFormatError` if the character data or
+        ``traits_lookup`` is malformed.
+        """
+        return _read_character(self, char_id)
+
+    def check(self) -> SoftCheck:
+        """Return a new :class:`~puppetking.soft_check.SoftCheck` collector."""
+        return SoftCheck()
 
     def __enter__(self) -> Save:
         return self

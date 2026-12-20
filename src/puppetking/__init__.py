@@ -31,6 +31,7 @@ _EXPORTS = {
     "SaveError": "save_errors",
     "SaveFormatError": "save_errors",
     "SavePathError": "save_errors",
+    "Character": "save_views",
     "CaptureEntry": "screen",
     "Screen": "screen",
     "text_matches": "screen",
@@ -43,6 +44,7 @@ _EXPORTS = {
 
 __all__ = [
     "CaptureEntry",
+    "Character",
     "Game",
     "Guardian",
     "HistoryEntry",
@@ -86,6 +88,7 @@ if TYPE_CHECKING:
     from .mouse import Mouse
     from .save import Save
     from .save_errors import SaveError, SaveFormatError, SavePathError
+    from .save_views import Character
     from .screen import CaptureEntry, Screen, text_matches
     from .series import Series
     from .soft_check import SoftCheck, SoftCheckError, soft_checks

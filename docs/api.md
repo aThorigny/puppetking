@@ -831,7 +831,7 @@ Subclass of `AssertionError`, so `except AssertionError` catches it and pytest (
 ## `Save`
 
 ```python
-from puppetking import Save, SaveError, SaveFormatError, SavePathError
+from puppetking import Character, Save, SaveError, SaveFormatError, SavePathError
 ```
 
 Open a Crusader Kings III save file and inspect its `meta_data` header without reading the rest of the file. Uses only the Python standard library and imports no Windows-only module, so it can run offline on any platform.
@@ -842,6 +842,11 @@ from puppetking import Save
 with Save.open(t1) as save:
     print(save.meta.date)     # "1066.9.15"
     print(save.meta.version)  # "1.21.1.1"
+    me = save.character(save.player_id)
+    assert me.alive and me.gold > 100 and "brave" in me.traits
+
+    with save.check() as check:
+        check.at_least(me.prestige, 50, "prestige")
 ```
 
 ### `Save.open`
@@ -868,6 +873,7 @@ Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#sav
 | `meta` | `SaveMeta` | Frozen header metadata parsed from `meta_data`. |
 | `size` | `int` | Size in bytes of the uncompressed game state. |
 | `compressed` | `bool` | `True` when the game state is stored in a zip archive, `False` for plain text. |
+| `player_id` *(property)* | `int \| None` | Played character's id (`played_character.character`, `[T]` CK3 1.21.1.1), or `None` if absent (for example in observe mode). Raises `SaveFormatError` if present and not an integer. |
 
 `repr(save)` shows the file name, date, and version, for example `Save('pk_test.ck3', date='1066.9.15', version='1.21.1.1')`.
 
@@ -918,6 +924,24 @@ def get(self, *path: str | int, default: Any = None) -> Any
 
 Return the single value at `path`, or `default` when a `SavePathError` occurs while locating it. Raises `SavePathError` if the final key appears more than once (matching `Block.get`; use `raw_all()` instead), and does not catch `SaveFormatError` or `TypeError`.
 
+#### `Save.character`
+
+```python
+def character(self, char_id: int | str) -> Character
+```
+
+Return a read-only [`Character`](#character) view for `char_id`, searching `living` first and then `dead_unprunable` (`[T]` CK3 1.21.1.1). Lazily reads only the top-level index, the `living` (or `dead_unprunable`) index, `traits_lookup` (at most once per call, not cached globally), and that character's block.
+
+Raises `SavePathError` (`character <id> does not exist or was pruned by the game`) if `char_id` is absent from both blocks, `SaveFormatError` if the character entry, its fields, or `traits_lookup` are malformed (including out-of-range trait indexes), `TypeError` for non-`int`/`str` ids, or `ValueError` for non-numeric strings.
+
+#### `Save.check`
+
+```python
+def check(self) -> SoftCheck
+```
+
+Return a new [`SoftCheck`](#softcheck) collector for use in a `with save.check() as check:` block or with `raise_if_failed()`.
+
 ### `SaveMeta`
 
 ```python
@@ -941,6 +965,65 @@ class SaveMeta:
 | `player_name` | `str \| None` | `meta_player_name` (`None` if absent). |
 | `title_name` | `str \| None` | `meta_title_name` (`None` if absent). |
 | `raw` | `Block` | Full parsed `meta_data` block (`puppetking.paradox_text.Block`). |
+
+### `Character`
+
+```python
+from puppetking import Character
+
+@dataclass(frozen=True, slots=True)
+class Character:
+    id: int
+    first_name: str | None
+    birth: str | None
+    alive: bool
+    death_date: str | None
+    dynasty_house: int | None
+    culture: int | None
+    faith: int | None
+    gold: int | float | None
+    prestige: int | float | None
+    piety: int | float | None
+    stress: int | float | None
+    health: int | float | None
+    traits: tuple[str, ...]
+    skills: Mapping[str, int]
+    raw: Block = field(compare=False, repr=False)
+```
+
+Frozen view of a character from `living` (`alive=True`) or `dead_unprunable` (`alive=False`), returned by [`Save.character`](#savecharacter). `raw` holds the character's parsed `Block` for fields not exposed directly on the view and is excluded from `__eq__` and `__repr__`. `skills` is a read-only `Mapping[str, int]`.
+
+The table below mirrors `_FIELDS` in `src/puppetking/save_views.py` (all paths are relative to the character block under `living.<id>` or `dead_unprunable.<id>`):
+
+| Field | Type | Source path | Default when missing | Living only | Notes |
+|---|---|---|---|---|---|
+| `id` | `int` | *(character block key)* | — | No | Character id in `living` or `dead_unprunable` (`[T]`). |
+| `first_name` | `str \| None` | `first_name` | `None` | No | Raw localization key or name (`[T]`); not localized. |
+| `birth` | `str \| None` | `birth` | `None` | No | Date string `YYYY.M.D` (`[T]`). |
+| `alive` | `bool` | *(section name)* | — | No | `True` under `living`, `False` under `dead_unprunable` (`[T]`). |
+| `death_date` | `str \| None` | `dead_data.date` | `None` | No | Always `None` when `alive` is `True`; read under `dead_unprunable` (`[T]`). |
+| `dynasty_house` | `int \| None` | `dynasty_house` | `None` | No | Dynasty house id (`[T]`). |
+| `culture` | `int \| None` | `culture` | `None` | No | Culture id (`[T]`). |
+| `faith` | `int \| None` | `rite` | `None` | No | Faith id stored under `rite` (`[T]`). |
+| `gold` | `int \| float \| None` | `alive_data.gold.value` | `0` | Yes | Path `[T]`; omitting default `0` is `[?]`. Always `None` when dead. |
+| `prestige` | `int \| float \| None` | `alive_data.prestige.currency` | `0` | Yes | Path `[T]`; omitting default `0` is `[?]`. Always `None` when dead. |
+| `piety` | `int \| float \| None` | `alive_data.piety.currency` | `0` | Yes | Path `[T]`; omitting default `0` is `[?]`. Always `None` when dead. |
+| `stress` | `int \| float \| None` | `alive_data.stress` | `0` | Yes | Path `[T]`; omitted on one measured character with no stress (`[?]`). Always `None` when dead. |
+| `health` | `int \| float \| None` | `alive_data.health` | `None` | Yes | Path `[T]`. Always `None` when dead. |
+| `traits` | `tuple[str, ...]` | `traits` | `()` | No | 0-based indexes resolved through top-level `traits_lookup` (`[T]`). |
+| `skills` | `Mapping[str, int]` | `skill` | `{}` | No | Base values in game order (`[T]`): `diplomacy`, `martial`, `stewardship`, `intrigue`, `learning`, `prowess` (no trait or other modifiers; modifiers outside `common/traits` are `[?]`). |
+| `raw` | `Block` | *(character block)* | — | No | Excluded from `__eq__` and `__repr__`. |
+
+When a character is dead (`alive=False`, no `alive_data`), every living-only field (`gold`, `prestige`, `piety`, `stress`, `health`) is `None`, never `0`.
+
+#### Helper Functions in `puppetking.save_views`
+
+```python
+from puppetking.save_views import find_character_block, trait_names
+```
+
+- **`find_character_block(save: Save, char_id: int | str) -> tuple[str, Block]`**: locate `char_id` in `living` first, then `dead_unprunable`, returning `(section, block)`. Raises `SavePathError` if absent from both sections or `SaveFormatError` if the entry is not a `Block`.
+- **`trait_names(indexes: Iterable[int], lookup: Sequence[str]) -> tuple[str, ...]`**: turn 0-based trait indexes into trait names using a save's `traits_lookup` sequence in order. Raises `SaveFormatError` (never `IndexError`) if any index is not an integer, negative, or out of range, or if a referenced lookup entry is not a string.
 
 ### `SaveError`, `SaveFormatError`, and `SavePathError`
 
