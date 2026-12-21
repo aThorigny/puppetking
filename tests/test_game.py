@@ -1110,13 +1110,13 @@ def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     save = user_dir / "save games" / "ironman_save.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
-    save.write_bytes(b"SAV02\x00\x01\xff\xfe\x00binary_ironman_payload")
+    save.write_bytes(b"SAV01030123456700000100\n\x00\x01\xff\xfePK\x03\x04binary_ironman")
     monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
     output = tmp_path / "output"
-    with pytest.raises(PilotError, match="Ironman or binary save"):
+    with pytest.raises(PilotError, match="Ironman save"):
         Game.launch("ironman_save", output=output)
     assert not (output / "_guardian_backup").exists()
 
@@ -3731,3 +3731,203 @@ def test_advance_short_still_does_not_probe(tmp_path, monkeypatch):
 
     assert typed == ["tick_day 10"]
     assert game.date == "1066.9.25"
+
+
+# --- Launch save kinds (issue #179) ------------------------------------------
+
+
+def _setup_simulated_launch(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    save_name: str,
+    save_bytes: bytes,
+    probe_date: str | None = None,
+    fast_clock: bool = False,
+) -> tuple[Path, Path, list[str], list[list[str]]]:
+    """Prepare fake CK3 files, Popen, window, and console input for Game.launch."""
+    from puppetking import keys as keys_mod
+
+    user_dir = tmp_path / "ck3"
+    save_path = user_dir / "save games" / f"{save_name}.ck3"
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    save_path.write_bytes(save_bytes)
+    hist = user_dir / "console_history.txt"
+    _write(hist, "observe\n")
+    mtime = [hist.stat().st_mtime_ns]
+    debug_log_path = user_dir / "logs" / "debug.log"
+    output = (tmp_path / "output").resolve()
+
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+    if fast_clock:
+        _patch_fast_clock(monkeypatch)
+    else:
+        monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+        monkeypatch.setattr(debug_log_mod.time, "sleep", lambda _: None)
+
+    typed: list[str] = []
+    record_history = _ck3_like_history(hist, typed, mtime)
+
+    def _on_enter(cmd: str) -> None:
+        record_history(cmd)
+        if probe_date is not None and cmd in game_mod._DATE_PROBES:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"[00:00:02][D][effectimpl.cpp:973]: DATE: yes - {probe_date}\n")
+
+    monkeypatch.setattr(keys_mod, "WindowMessages", lambda hwnd: _FakeConsoleInput(_on_enter))
+
+    def _fake_popen(*args, **kwargs):
+        _write(debug_log_path, "[00:00:00] startup\n[00:00:01] Setting idler 'In Game'\n")
+        return _FakeAliveProcessWithWait(pid=4242)
+
+    run_calls: list[list[str]] = []
+
+    def _fake_run(cmd, *args, **kwargs):
+        run_calls.append(list(cmd))
+        return type("R", (), {"stdout": "", "returncode": 0})()
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(game_mod.subprocess, "run", _fake_run)
+    return user_dir, output, typed, run_calls
+
+
+def test_save_kind_parses_header_lines(tmp_path):
+    cases = [
+        (b"SAV01000123456700001234\nmeta_date=1066.9.15\n", "00"),
+        (b"SAV01010123456700001234\n\x00\xff", "01"),
+        (b"SAV0102abcdef0100000020\r\nmeta_date=1066.9.15\n", "02"),
+        (b"SAV0103ABCDEF0100000100\n\x00\xff", "03"),
+        (b"SAV010A0123456700000000\n", "0a"),
+        (b"SAV01010123456700001234\rX", None),
+        (b"SAV01010123456700001234X\n", None),
+        (b"SAV010101234567", None),
+        (b"meta_date=1066.9.15\n", None),
+        (b"", None),
+    ]
+    for i, (data, expected) in enumerate(cases):
+        path = tmp_path / f"case_{i}.ck3"
+        path.write_bytes(data)
+        assert game_mod._save_kind(path) == expected
+
+
+def test_launch_kind_01_binary_save_probes_starting_date(tmp_path, monkeypatch):
+    save_bytes = b"SAV01010123456700001234\n\x00\x01\xff\xfe\x00binary_autosave_payload"
+    _, output, typed, _ = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="autosave_bin",
+        save_bytes=save_bytes,
+        probe_date="1067.1.2",
+    )
+
+    game = Game.launch("autosave_bin", output=output, background=False)
+    try:
+        assert typed == [game_mod._DATE_PROBES[0]]
+        assert game.date == "1067.1.2"
+        assert game.save_date == "1067.1.2"
+        assert game.save_name == "autosave_bin"
+        assert [(e.command, e.probe) for e in game.history] == [
+            (game_mod._DATE_PROBES[0], True),
+        ]
+    finally:
+        game.close()
+
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_kind_01_probe_failure_closes_game_and_restores_guardian(tmp_path, monkeypatch):
+    save_bytes = b"SAV01010123456700001234\n\x00\x01\xff\xfe\x00binary_autosave_payload"
+    user_dir, output, typed, run_calls = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="autosave_bin",
+        save_bytes=save_bytes,
+        probe_date=None,
+        fast_clock=True,
+    )
+
+    with pytest.raises(PilotError, match=r"starting date.*binary save") as exc_info:
+        Game.launch("autosave_bin", output=output, background=False)
+
+    assert isinstance(exc_info.value.__cause__, PilotError)
+    assert typed == [game_mod._DATE_PROBES[0]]
+    assert any(cmd[0] == "taskkill" and "4242" in cmd for cmd in run_calls)
+    assert (user_dir / "console_history.txt").read_text(encoding="utf-8") == "observe\n"
+    assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload"),
+    [
+        ("00", b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n"),
+        ("02", b"SAV01020123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\nPK\x03\x04\xff"),
+    ],
+)
+def test_launch_kinds_00_and_02_read_date_without_probe(tmp_path, monkeypatch, kind, payload):
+    _, output, typed, _ = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name=f"save_{kind}",
+        save_bytes=payload,
+        probe_date="1099.1.1",
+    )
+
+    game = Game.launch(f"save_{kind}", output=output, background=False)
+    try:
+        assert typed == []
+        assert game.history == []
+        assert game.date == "1066.9.15"
+        assert game.save_date == "1066.9.15"
+    finally:
+        game.close()
+
+    assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("kind", ["00", "02"])
+def test_launch_kinds_00_and_02_without_meta_date_refused(tmp_path, monkeypatch, kind):
+    user_dir = tmp_path / "ck3"
+    save = user_dir / "save games" / f"bad_{kind}.ck3"
+    save.parent.mkdir(parents=True, exist_ok=True)
+    save.write_bytes(f"SAV01{kind}0123456700000010\nmeta_data={{}}\n".encode("ascii"))
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    output = tmp_path / "output"
+    with pytest.raises(PilotError, match=f"no meta_date found.*kind {kind} save"):
+        Game.launch(f"bad_{kind}", output=output)
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_refuses_unsupported_save_kind_05(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    save = user_dir / "save games" / "kind05.ck3"
+    save.parent.mkdir(parents=True, exist_ok=True)
+    save.write_bytes(b"SAV01050123456700000000\nPK\x03\x04\x00\xff")
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    output = tmp_path / "output"
+    with pytest.raises(PilotError, match="unsupported save kind 05"):
+        Game.launch("kind05", output=output)
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_refuses_non_ck3_file_without_header_or_meta_date(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    save = user_dir / "save games" / "not_a_save.ck3"
+    save.parent.mkdir(parents=True, exist_ok=True)
+    save.write_bytes(b"\x00\x01\xff\xfenot_a_ck3_save_payload")
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    output = tmp_path / "output"
+    with pytest.raises(PilotError, match="not a CK3 save"):
+        Game.launch("not_a_save", output=output)
+    assert not (output / "_guardian_backup").exists()
