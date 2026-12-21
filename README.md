@@ -111,7 +111,6 @@ The core script pattern looks like this:
 from puppetking import Game
 
 with Game.launch("MySave_1180_03_02", output="results") as game:
-    game.run("observe")
     game.advance(30)                      # relative: works whatever the save date
     t0 = game.save("checkpoint_t0")       # saved and moved to results/
     game.run("run puppetking_sample.txt")  # copy from examples/run/ to your CK3 run/ folder first

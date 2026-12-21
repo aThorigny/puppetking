@@ -12,7 +12,7 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```bash
   python examples/advance_and_save.py "MySave_1180_03_02"
   ```
-- [`run_effect_file.py`](run_effect_file.py) — Runs the sample effect file [`run/puppetking_sample.txt`](run/puppetking_sample.txt) (gives 100 gold to the played character) via the `run` console command, prints the console reply read from `debug.log`, and captures before/after saves. Copy the sample to `<CK3 user directory>\run\` first (create the `run` folder if it is missing), then:
+- [`run_effect_file.py`](run_effect_file.py) — Runs the sample effect file [`run/puppetking_sample.txt`](run/puppetking_sample.txt) (gives 100 gold to the played character; runs as the played character rather than in observe mode, because observe mode has no played character) via the `run` console command, prints the console reply read from `debug.log`, and captures before/after saves. Copy the sample to `<CK3 user directory>\run\` first (create the `run` folder if it is missing), then:
 
   ```bash
   python examples/run_effect_file.py "MySave_1180_03_02"
