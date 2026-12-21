@@ -7,7 +7,7 @@ Automated runs modify game state, rotate autosaves, and update launcher metadata
 Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proceed if:
 
 1. **CK3 is already running** (`is_game_running()`): prevents interfering with an active manual session.
-2. **The target save is Ironman or binary**: `save_date()` checks for a plaintext `meta_date=` header. Console commands are disabled in Ironman saves, so Puppet King rejects them upfront.
+2. **The target save is Ironman or an unsupported format**: Puppet King inspects the `SAV` header kind and rejects kind `03` (Ironman, compressed binary, where console commands are disabled) as well as unmeasured kinds (`04`, `05`, etc.) or non-CK3 files upfront (`[T]` CK3 1.21.1.1, 20 December 2026). Plaintext saves (kinds `00` and `02`) and non-Ironman uncompressed binary autosaves (kind `01`, whose starting date is read with a date probe after loading) are accepted (`[T]` CK3 1.21.1.1, 20 December 2026).
 3. **`output` is inside `save games`**: placing session outputs inside `save games` would pollute your save list and trigger Steam Cloud uploads.
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
 5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup.

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Self
 from . import dates, keys, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
+from .save import _HEADER_RE
 
 if TYPE_CHECKING:
     from .series import Series
@@ -285,6 +286,22 @@ def save_date(path: Path) -> str | None:
     return match.group(1) if match else None
 
 
+def _save_kind(path: Path) -> str | None:
+    """Return the lowercase two-hex-digit save kind from a ``SAV`` header line, or ``None``."""
+    with open(path, "rb") as f:
+        raw = f.read(24)
+        if len(raw) < 24:
+            return None
+        term = raw[23:24]
+        if term == b"\r":
+            if f.read(1) != b"\n":
+                return None
+        elif term != b"\n":
+            return None
+    match = _HEADER_RE.match(raw[:23])
+    return match.group(2).decode("ascii").lower() if match else None
+
+
 def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
     """Return the requested ``mods`` that debug.log does not list as enabled."""
     normalized = [line.strip().replace("\\", "/").casefold() for line in lines]
@@ -474,6 +491,10 @@ class Game:
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
 
+        Accepts kinds ``00`` (text), ``02`` (zipped text), and ``01`` (binary
+        autosave; starting date read with a date probe after loading); refuses
+        kind ``03`` (Ironman) and other unsupported kinds.
+
         When ``series`` is given, every completed timing record for this session
         is tagged with the series metadata and appended to ``series.journal``.
         """
@@ -491,9 +512,31 @@ class Game:
         save_file = user_dir / "save games" / f"{save}.ck3"
         if not save_file.is_file():
             raise PilotError(f"save file not found: {save_file}")
-        initial_date = save_date(save_file)
-        if initial_date is None:
-            raise PilotError("Ironman or binary save: console commands are not allowed")
+        kind = _save_kind(save_file)
+        if kind in ("00", "02"):
+            initial_date = save_date(save_file)
+            if initial_date is None:
+                raise PilotError(
+                    f"no meta_date found in the first 4 KB of this kind {kind} save: {save_file}"
+                )
+        elif kind == "01":
+            initial_date = None
+        elif kind == "03":
+            raise PilotError(
+                "Ironman save (kind 03, compressed binary): the game does not allow "
+                "console commands in Ironman; make a save from a non-Ironman game"
+            )
+        elif kind is not None:
+            raise PilotError(
+                f"unsupported save kind {kind}: only kinds 00, 01 and 02 can be launched "
+                "(measured on CK3 1.21.1.1)"
+            )
+        else:
+            initial_date = save_date(save_file)
+            if initial_date is None:
+                raise PilotError(
+                    f"not a CK3 save: no 'SAV' header and no meta_date: {save_file}"
+                )
         output_path = Path(output).resolve()
         save_games_dir = (user_dir / "save games").resolve()
         if output_path == save_games_dir or save_games_dir in output_path.parents:
@@ -629,6 +672,15 @@ class Game:
                 step_path=lambda: game.current_step_path,
             )
             game.mouse = mouse.Mouse(game.hwnd, mouse_policy, log=game._log)
+            if kind == "01":
+                try:
+                    probed = game._probe_date(30)
+                except Exception as exc:
+                    raise PilotError(
+                        f"could not read starting date of binary save {save!r} (kind 01): {exc}"
+                    ) from exc
+                game.date = probed
+                game.save_date = probed
         except BaseException:
             if active_token is not None and active_kind is not None:
                 game._end(active_token, active_kind, False, save=save_label)

@@ -37,7 +37,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Must be a plaintext (non-Ironman) save. |
+| `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Kinds `00` (text) and `02` (zipped text, pause-menu saves) are read directly; kind `01` (binary autosave of a game run without `-debug_mode`) is accepted and its starting date is read with a date probe after loading; kind `03` (Ironman) and unmeasured kinds are refused (`[T]` CK3 1.21.1.1, 20 December 2026). See [docs/measured-facts.md](measured-facts.md#save-files-t) (Save Files). |
 | `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). |
@@ -49,7 +49,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 
-Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails, a requested mod is not loaded, or CK3 fails to load.
+Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
 ### `Game` Attributes
 
@@ -753,7 +753,7 @@ Return `True` if a `ck3.exe` process is currently running.
 def save_date(path: Path) -> str | None
 ```
 
-Extract `meta_date` from the plaintext header of a non-Ironman save.
+Extract `meta_date` from the plaintext header of a save (kinds `00` and `02`; returns `None` for binary saves such as kind `01` or kind `03`).
 
 ---
 
