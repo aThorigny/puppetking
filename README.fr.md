@@ -111,7 +111,6 @@ Voici le schéma type d'un script :
 from puppetking import Game
 
 with Game.launch("MySave_1180_03_02", output="results") as game:
-    game.run("observe")
     game.advance(30)                      # relatif : marche quelle que soit la date de la save
     t0 = game.save("checkpoint_t0")       # sauvegardée et déplacée dans results/
     game.run("run puppetking_sample.txt")  # à copier d'abord depuis examples/run/ dans votre dossier run/ de CK3

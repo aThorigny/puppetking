@@ -17,6 +17,8 @@ Commands passed to `game.run(...)` are sent character by character with `WM_CHAR
 - **Ctrl combinations** use `WM_KEYDOWN` / `WM_KEYUP` `[T]`.
 - **Extended keys** (`PAGE_UP`, `PAGE_DOWN`, arrow keys) set bit 24 in `lParam` `[T]`.
 - **Shift combinations are rejected**: CK3 ignores `Shift` when sent through posted window messages `[T]`. Calling `game.shortcut(...)` on a `shift+...` binding raises `PilotError` without sending any keystrokes.
+- **Event windows**: in `game/gui/shortcuts.shortcuts` (CK3 1.21.1.1) `[V]`, dialog confirmation is bound to `confirm = "RETURN"` and `confirm_2 = "alt+c"`, event options to `event_option_1 = "shift+1"` … `event_option_13 = "shift+BACKSPACE"`, and `toggle_event_shortcuts = "alt+t"`. Because `Shift` is ignored in posted messages, `event_option_*` bindings cannot be sent in the background. On a two-option "Echoes of History" event window (`-debug_mode`, CK3 1.21.1.1) `[T]`, none of the posted keys (`alt+c`, `RETURN`, `1`, `SPACE`, `alt+t` then `1`) nor foreground `SendInput` (`1`, `Shift+1`) closed the window; foreground `Shift+1` did close a single-button letter without `-debug_mode` `[T]`. No key posted in the background is known to close an event window `[?]`.
+- **Pause-menu Save Game dialog**: posting `RETURN` (`Enter`) in the background confirms the **Save Game** dialog and writes the save `[T]` (CK3 1.21.1.1).
 
 Because letter shortcuts resolve by virtual key code and console text uses Unicode, Puppet King does **not** need a global keyboard-layout setting.
 

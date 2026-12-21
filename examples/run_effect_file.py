@@ -20,7 +20,6 @@ RUN_SCRIPT = "puppetking_sample.txt"  # must be in <CK3 user directory>\run\
 def main() -> None:
     save_name = sys.argv[1] if len(sys.argv) > 1 else SAVE_NAME
     with Game.launch(save_name, output=OUTPUT_DIR) as game:
-        game.run("observe")
         before = game.save("before_effect")
         game.run(f"run {RUN_SCRIPT}")
         reply = game.response(f"run {RUN_SCRIPT}")
