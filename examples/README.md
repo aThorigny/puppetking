@@ -1,6 +1,6 @@
 # Examples
 
-Runnable scripts demonstrating Puppet King workflows. Before running any script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, and `run_effect_file.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. Adjust `OUTPUT_DIR` if needed.
+Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, and `run_effect_file.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
 
 - [`smoke_test.py`](smoke_test.py) — Quick setup check: launches a save, advances one day with `tick_day 1` and prints the console reply, advances 3 days, saves a checkpoint, and prints the guardian report:
 
@@ -18,6 +18,13 @@ Runnable scripts demonstrating Puppet King workflows. Before running any script,
   python examples/run_effect_file.py "MySave_1180_03_02"
   ```
 - [`read_screen.py`](read_screen.py) — Opens a game panel with `game.shortcut`, waits for OCR text, borrows the mouse to hover a tooltip, and reads the tooltip with Windows OCR (requires `pip install "puppetking[screen]"`).
+- [`assert_on_save.py`](assert_on_save.py) — Offline example (does not launch CK3, works on any platform): opens a plain-text `.ck3` save file given on the command line, prints its header metadata and played character, and runs two soft checks with `save.check()` (exits with code `1` if any check fails):
+
+  ```bash
+  python examples/assert_on_save.py results/checkpoint_t0.ck3
+  ```
+
+  See [`docs/saves.md`](../docs/saves.md).
 - [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Two pytest tests that share one running game: one checks the console reply to `tick_day`, the other advances a week and saves (the save's date is checked). Install `pip install "puppetking[pytest]"`, then:
 
   ```bash

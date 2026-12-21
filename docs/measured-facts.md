@@ -97,6 +97,16 @@ A naive Python scan of the top-level blocks with a regular expression that skips
 
 The 52 years were advanced with `tick_day 365` in about 20 s per year as the player (1066–1068, about 18 days per second, slower than the 30–50 days per second measured above on shorter advances) and 27–32 s per year in observe mode (1068–1118). A scan of the top-level keys that does not skip quoted strings took 2.3 s on the `1066.9.15` save (18 December 2026).
 
+Puppet King's own reader on the same two saves, and on a pause-menu save of `1066.9.15` (kind `02`, 12.3 MB zip), measured on 20 December 2026 (game closed, two runs each, Python 3.11, peak memory from `tracemalloc`). The late save was written in observe mode, so the character read there is the former player, dead by then (`dead_unprunable`):
+
+| Save | `Save.open` | First `character()` | Second `character()` | Peak memory |
+|---|---|---|---|---|
+| `1066.9.15`, kind `00`, 167.0 MB | 0.02 s | 3.3 s | 0.01 s | 175 MB |
+| `1118.10.16`, kind `00`, 336.4 MB | 0.01 s | 11.2–11.4 s | 2.1 s | 364 MB |
+| `1066.9.15`, kind `02`, 12.3 MB | 0.05 s | 3.3 s | 0.01 s | 361 MB |
+
+The first `character()` call pays for indexing the top level and the character's section; later calls reuse that index.
+
 ## Game Configuration Files `[V]`
 
 - **`game/gui/shortcuts.shortcuts`**: defines named shortcuts as `name = "combo"` lines with `#` comments.

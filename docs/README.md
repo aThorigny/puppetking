@@ -7,13 +7,14 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 - [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
 - [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
 - [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, and reading `error.log`.
+- [Reading and Checking Saves](saves.md) — opening non-Ironman saves offline, reading metadata, raw paths, and characters, running soft checks, comparing two saves with `Save.diff`, and format limits.
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.
-- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
+- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
 - [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
 - [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.
 - [Measured Game Facts](measured-facts.md) — verified game-file facts (`[V]`), in-game measurements (`[T]` on CK3 1.21.1.1), and open measurements (`[?]`).
 - [Frequently Asked Questions](faq.md) — Ironman, multiplayer, Steam achievements, Steam Cloud, macOS/Linux, mods, game updates, and crash recovery.
-- [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, and reading tooltips with OCR, and an example pytest suite.
+- [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, reading tooltips with OCR, inspecting saves offline, and an example pytest suite.
 
 ## Project Policies and Metadata
 
