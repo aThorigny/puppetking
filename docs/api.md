@@ -1259,3 +1259,9 @@ python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output DIR] 
 ```
 
 Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
+
+```bash
+python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output DIR] [--option=OPTION ...] [--overwrite]
+```
+
+Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).
