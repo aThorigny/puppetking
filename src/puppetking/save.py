@@ -53,6 +53,12 @@ _META_START_RE = re.compile(
 _UNSUPPORTED_NOTE = (
     "Ironman and binary saves cannot be read; only plain-text CK3 saves are supported"
 )
+# Save header kinds storing Paradox binary format: 01 and 03 measured [T] CK3 1.21.1.1,
+# 05 from ck3save (see docs/measured-facts.md).
+_BINARY_KINDS = frozenset({"01", "03", "05"})
+_WHICH_SAVES_URL = (
+    "https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md#which-saves-work"
+)
 # Sentinel written to played_character.character in observe mode
 # ([T] CK3 1.21.1.1, 19-20 December 2026; see docs/measured-facts.md).
 _NO_CHARACTER_ID = 0xFFFFFFFF
@@ -165,8 +171,8 @@ def _parse_meta_bytes(meta_bytes: bytes, *, base_offset: int | None = None) -> S
         raise _format_error(f"invalid field in 'meta_data': {exc}", offset=base_offset) from exc
 
 
-def _read_header(stream: BinaryIO) -> tuple[int, int]:
-    """Read and validate the ``SAV`` header line; return ``(header_end, meta_length)``."""
+def _read_header(stream: BinaryIO) -> tuple[int, int, str]:
+    """Read and validate the ``SAV`` header line; return ``(header_end, meta_length, kind)``."""
     raw = stream.read(_HEADER_PREFIX_LEN + 1)
     if len(raw) < _HEADER_PREFIX_LEN + 1:
         raise _format_error("truncated save file: incomplete 'SAV' header", offset=0)
@@ -186,8 +192,9 @@ def _read_header(stream: BinaryIO) -> tuple[int, int]:
     if match is None:
         raise _format_error("missing or malformed 'SAV' header", offset=0)
 
+    kind = match.group(2).decode("ascii").lower()
     meta_length = int(match.group(4), 16)
-    return header_end, meta_length
+    return header_end, meta_length, kind
 
 
 def _read_meta_block_from_stream(stream: BinaryIO) -> bytes:
@@ -437,6 +444,9 @@ class Save:
     def open(cls, path: str | os.PathLike[str]) -> Save:
         """Open a CK3 save file and parse its header and ``meta_data`` block.
 
+        Binary save kinds (``01``, ``03``, ``05``) are rejected directly from
+        the ``SAV`` header before reading ``meta_data`` or the game state.
+
         Raises :class:`FileNotFoundError` if ``path`` does not exist, or
         :class:`SaveFormatError` if the file is truncated, binary/Ironman, or
         otherwise not a supported plain-text or zip save.
@@ -444,7 +454,13 @@ class Save:
         save_path = Path(path)
         with open(save_path, "rb") as f:
             file_size = save_path.stat().st_size
-            header_end, meta_length = _read_header(f)
+            header_end, meta_length, kind = _read_header(f)
+            if kind in _BINARY_KINDS:
+                raise SaveFormatError(
+                    f"binary save (kind {kind}) cannot be read: "
+                    "only plain-text saves (kinds 00 and 02) are supported; "
+                    f"see {_WHICH_SAVES_URL}"
+                )
 
             head4 = f.read(4)
             if head4 == _ZIP_MAGIC:
