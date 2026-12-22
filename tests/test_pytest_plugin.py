@@ -2981,3 +2981,144 @@ def test_retries_need_the_screen_extra(pytester, run, fake_game, monkeypatch):
 def test_negative_retries_are_refused(pytester, run, fake_game):
     result = run("--run-game", "--ck3-save", "s", "--ck3-retries=-1")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
+
+
+# --- game left open after a failure (--ck3-keep-open) -------------------------------------
+
+KEEP = ("--run-game", "--ck3-save", "s", "--ck3-keep-open")
+
+KEEP_TESTS = """
+import pytest
+
+@pytest.fixture
+def world(game):
+    yield game
+    game.run("undo")
+
+def test_good(game):
+    pass
+
+def test_bad(world):
+    world.run("break")
+    assert False, "broken"
+
+def test_never_run(game):
+    pass
+"""
+
+
+@pytest.fixture
+def visit(fake_game, monkeypatch):
+    """Replace the wait by a player who looks around; record what happens around it."""
+    monkeypatch.delenv("CI", raising=False)
+    events = fake_game
+    seen = types.SimpleNamespace(guarded=True, act=lambda game: None)
+
+    def guard(game):
+        events.append(("guard",))
+        return "watcher" if seen.guarded else None
+
+    def wait(game, test, say):
+        events.append(("wait", test, [entry.command for entry in game.history]))
+        say("looking around")
+        seen.act(game)
+        return plugin.keep_open.KeptOpen(test, 75.0, "you pressed Enter")
+
+    monkeypatch.setattr(plugin.keep_open, "guard", guard)
+    monkeypatch.setattr(plugin.keep_open, "wait", wait)
+    monkeypatch.setattr(
+        plugin.restore_watch, "release", lambda watcher: events.append(("release", watcher))
+    )
+    return seen
+
+
+def test_keep_open_waits_before_the_teardown_then_ends_the_run(pytester, run, fake_game, visit):
+    visit.act = lambda game: FakeGame.error_lines.append("typed by the player")
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP, "--ck3-fail-on-errors", "--ck3-journal", "j.jsonl")
+
+    assert _counts(result) == {"passed": 1, "failed": 1}
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["looking around", "*the game was left open after a failure*"])
+    names = [c[0] for c in fake_game]
+    assert names == ["launch", "save", "guard", "wait", "close", "release"]
+    wait = fake_game[3]
+    assert wait[1].endswith("::test_bad")
+    assert "undo" not in wait[2]  # the fixtures of the test were still in place
+
+    content = _report(pytester)
+    assert "- Left open: 1 min 15 s after `" in content
+    assert "failed, until you pressed Enter; the run stopped there" in content
+    assert "typed by the player" not in content
+    records = _journal_records(pytester.path / "j.jsonl")
+    assert [r.outcome for r in records if r.kind == "series"] == ["failed"]
+
+
+def test_keep_open_does_nothing_without_a_failure(pytester, run, fake_game, visit):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    assert _counts(run(*KEEP)) == {"passed": 2}
+    assert [c[0] for c in fake_game] == ["launch", "close"]
+    assert "Left open" not in _report(pytester)
+
+
+def test_keep_open_after_a_failed_setup(pytester, run, fake_game, visit):
+    pytester.makepyfile(KEEP_TESTS.replace("    yield game", "    assert False\n    yield game"))
+    assert _counts(run(*KEEP)) == {"passed": 1, "errors": 1}
+    assert "wait" in [c[0] for c in fake_game]
+
+
+def test_keep_open_needs_a_running_game(pytester, run, fake_game, visit):
+    pytester.makepyfile(
+        "def test_it(game):\n    game.process.returncode = 1\n    assert False\n\n"
+        "def test_offline():\n    assert False\n"
+    )
+    assert _counts(run(*KEEP)) == {"failed": 2}
+    assert [c[0] for c in fake_game] == ["launch", "close"]
+
+
+def test_game_is_not_left_open_when_nothing_would_restore_the_files(
+    pytester, run, fake_game, visit
+):
+    visit.guarded = False
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP)
+    result.stdout.fnmatch_lines(["*the game is not left open*"])
+    assert _counts(result) == {"passed": 2, "failed": 1}
+    assert [c[0] for c in fake_game] == ["launch", "save", "guard", "close"]
+
+
+def test_watcher_is_not_released_when_the_files_were_not_restored(
+    pytester, run, fake_game, visit
+):
+    FakeGame.close_error = RuntimeError("another CK3 instance is running")
+    pytester.makepyfile(KEEP_TESTS)
+    run(*KEEP)
+    assert "release" not in [c[0] for c in fake_game]
+
+
+def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
+    def boom(game):
+        raise OSError("no terminal")
+
+    visit.act = boom
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP)
+    assert _counts(result) == {"passed": 1, "failed": 1}
+    assert [c[0] for c in fake_game][-2:] == ["close", "release"]
+
+
+def test_keep_open_only_after_the_last_attempt(pytester, run, fake_game, visit):
+    pytester.makepyfile(FLAKY_TESTS + "\ndef test_boom(game):\n    assert False\n")
+    result = run(*KEEP, "--ck3-retries", "1")
+    assert _counts(result) == {"passed": 2, "flaky": 1, "failed": 1}
+    names = [c[0] for c in fake_game]
+    assert names.count("wait") == 1
+    assert names.index("wait") > len(names) - 1 - names[::-1].index("reload")
+
+
+def test_keep_open_is_refused_in_ci(pytester, run, fake_game, visit, monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run(*KEEP)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-keep-open waits for a person*"])

@@ -39,6 +39,9 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     test that then passes is reported as flaky (default: 0, needs the ``[screen]`` extra).
 ``--ck3-allow-flaky``
     Do not fail the run because of flaky tests.
+``--ck3-keep-open``
+    After the first failed game test, leave the game open until you press Enter or quit
+    the game (30 minutes at most), then restore your files and end the run.
 ``--ck3-series NAME``
     Series name in the timing journal (default: name of the pytest root folder).
 ``--ck3-journal PATH``
@@ -82,7 +85,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from puppetking import __version__
+from puppetking import __version__, keep_open, restore_watch
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
@@ -154,6 +157,8 @@ class _SessionState:
     attempts: dict[str, int] = field(default_factory=dict)  # tests tried again only
     attempt_timings: dict[str, int] = field(default_factory=dict)  # attempt -> first timing
     ended: set[str] = field(default_factory=set)  # attempts not cut short by Ctrl+C
+    kept_open: keep_open.KeptOpen | None = None
+    watcher: Any = None  # restores the files if this process is killed
     earlier_reports: list[tuple[str, int, pytest.TestReport]] = field(default_factory=list)
 
 
@@ -512,6 +517,8 @@ class _RunCollector:
                 series.__exit__(KeyboardInterrupt, KeyboardInterrupt(), None)
             elif state.launch_error is not None:
                 series.__exit__(_GameDidNotStart, _GameDidNotStart(), None)
+            elif state.kept_open is not None:  # the time you took is not that of the tests
+                series.__exit__(_TestFailed, _TestFailed(), None)
             else:
                 series.__exit__(None, None, None)
 
@@ -799,6 +806,45 @@ class _RunCollector:
             attempt = state.attempts.get(report.nodeid, 1)
             state.earlier_reports.append((report.nodeid, attempt, report))
 
+    # --- game left open after a failure (--ck3-keep-open) -----------------------
+    def before_teardown(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        """Leave the game open after a failed test, then stop the run. Never raises."""
+        state = self.config.stash.get(_STATE_KEY, None)
+        if (
+            not report.failed
+            or not self.config.getoption("--ck3-keep-open")
+            or state is None
+            or state.game is None
+            or state.game.process.poll() is not None
+        ):
+            return
+        _end_scenario(state)  # its duration, and the Discord message, do not wait for you
+        capture = self.config.pluginmanager.get_plugin("capturemanager")
+        if capture is not None:
+            capture.suspend_global_capture(in_=True)
+        try:
+            state.watcher = keep_open.guard(state.game)
+            if state.watcher is None:
+                _write_line(
+                    self.config,
+                    "Puppet King: the game is not left open, because nothing would restore "
+                    "your files if this window were closed (the watching process did not start)",
+                )
+                return
+            state.kept_open = keep_open.wait(
+                state.game, item.nodeid, lambda line: _write_line(self.config, line)
+            )
+        except Exception as exc:  # noqa: BLE001 - the game must still be closed
+            _write_line(self.config, f"Puppet King: {type(exc).__name__}: {exc}")
+        finally:
+            if capture is not None:
+                capture.resume_global_capture()
+        # You may have changed anything in the game: no other test can trust it.
+        item.session.shouldfail = "the game was left open after a failure (--ck3-keep-open)"
+        _new_errors(state, state.game)  # those of your visit belong to no test
+        if state.collector is not None:
+            state.collector.skip_game_errors()
+
     def _check_flaky(self, session: pytest.Session) -> None:
         state = session.config.stash.get(_STATE_KEY, None)
         if state is None or session.config.getoption("--ck3-allow-flaky"):
@@ -932,6 +978,8 @@ class _RunCollector:
             ]
             if state.series_t0 is not None:
                 run_info.total_seconds = time.monotonic() - state.series_t0
+                if state.kept_open is not None:
+                    run_info.total_seconds -= state.kept_open.seconds
                 run_info.estimate = state.estimate
             run_info.started_at = state.started_at
             run_info.series = _series_name(session.config)
@@ -941,6 +989,7 @@ class _RunCollector:
             camera = state.collector.camera if state.collector is not None else None
             run_info.trace_note = state.trace_note or (camera.note if camera else None)
             run_info.isolation = session.config.getoption("--ck3-isolation")
+            run_info.kept_open = state.kept_open
             run_info.retries = session.config.getoption("--ck3-retries")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -1260,6 +1309,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="do not fail the run because of flaky tests",
     )
     group.addoption(
+        "--ck3-keep-open",
+        action="store_true",
+        default=False,
+        help=(
+            "after the first failed game test, leave the game open until you press Enter "
+            "or quit the game (30 minutes at most), then restore your files and end the run"
+        ),
+    )
+    group.addoption(
         "--ck3-series",
         default=None,
         metavar="NAME",
@@ -1280,7 +1338,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 class _AttemptRunner:
-    """Runs the game tests itself, to be able to try them again."""
+    """Runs the game tests itself, to act between a test and its teardown."""
 
     def __init__(self, collector: _RunCollector) -> None:
         self.collector = collector
@@ -1309,11 +1367,14 @@ def pytest_configure(config: pytest.Config) -> None:
                 f"--run-game needs a throwaway save: pass --ck3-save NAME or set {SAVE_ENV}"
             )
         _parse_milestones(config.getoption("--ck3-milestones"))
+        if config.getoption("--ck3-keep-open") and os.environ.get("CI"):
+            raise pytest.UsageError("--ck3-keep-open waits for a person: not for a CI run")
         config.stash[_STATE_KEY] = _SessionState(save=save)
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
             collector = _RunCollector(config)
             config.pluginmanager.register(collector, name="puppetking-report")
-            if config.getoption("--ck3-retries") and not config.getoption("setuponly", False):
+            needed = config.getoption("--ck3-retries") or config.getoption("--ck3-keep-open")
+            if needed and not config.getoption("setuponly", False):
                 config.pluginmanager.register(_AttemptRunner(collector), name="puppetking-attempts")
         _warn_about_reruns(config)
 
@@ -1619,6 +1680,8 @@ def game(
         close_error: BaseException | None = None
         try:
             running.close()
+            if state.watcher is not None:
+                restore_watch.release(state.watcher)
         except BaseException as exc:
             close_error = exc
             raise

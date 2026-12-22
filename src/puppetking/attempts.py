@@ -1,9 +1,9 @@
-"""Run one game test the way pytest does, and again when it fails.
+"""Run one game test the way pytest does, with a pause between its call and its teardown.
 
 pytest runs the setup, the call and the teardown of a test in one go. To try a test again
-in the same game, the choice has to be made before the teardown: that of the last test of
-a run closes the game. :func:`run_test` is that loop; what to do at each point is decided
-by its ``owner``, the pytest plugin.
+in the same game, or to leave the game open after a failure, something has to happen before
+the teardown: that of the last test of a run closes the game. :func:`run_test` is that
+loop; what to do at each point is decided by its ``owner``, the pytest plugin.
 
 It uses three internals of pytest, as pytest-rerunfailures does: ``call_and_report``,
 ``item._initrequest`` and ``item._report_sections``. tests/test_pytest_plugin.py fails if
@@ -29,6 +29,9 @@ class Owner(Protocol):
 
     def note_report(self, report: pytest.TestReport) -> None:
         """Receive a report of an attempt that will be tried again: pytest never sees it."""
+
+    def before_teardown(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        """The test ended with ``report`` and is not tried again. May stop the session."""
 
 
 def _run_attempt(
@@ -63,6 +66,7 @@ def _run_attempt(
             if not report.failed:
                 item.user_properties.append(("ck3_flaky", "true"))
         log(report)
+        owner.before_teardown(item, report)
         if item.session.shouldfail or item.session.shouldstop:
             nextitem = None  # as pytest does
         log(call_and_report(item, "teardown", log=False, nextitem=nextitem))

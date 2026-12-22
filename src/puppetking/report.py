@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
+from puppetking.keep_open import KeptOpen
 from puppetking.trace import TraceStep
 
 
@@ -130,6 +131,8 @@ class RunInfo:
     ``trace_mode`` is the ``--ck3-trace`` option and ``trace_note`` says why captures of
     the steps are missing or stopped. ``retries`` is the ``--ck3-retries`` option;
     ``reload_count`` and ``reload_seconds`` leave out the reloads made for a retry.
+    ``kept_open`` is the time the game was left open after a failure, which
+    ``total_seconds`` leaves out.
     """
 
     puppetking_version: str
@@ -155,6 +158,7 @@ class RunInfo:
     trace_mode: str = "off"
     trace_note: str | None = None
     retries: int = 0
+    kept_open: KeptOpen | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -513,6 +517,12 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
     if run.total_seconds is not None:
         lines.append(
             f"- Duration: {format_duration(run.total_seconds)}, {run.estimate or 'no estimate'}"
+        )
+    if run.kept_open is not None:
+        kept = run.kept_open
+        lines.append(
+            f"- Left open: {format_duration(kept.seconds)} after {_inline_code(kept.test)} "
+            f"failed, until {kept.ended_by}; the run stopped there"
         )
     if run.isolation is not None:
         isolation = f"- Isolation: {run.isolation}"
