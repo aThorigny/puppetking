@@ -12,6 +12,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 - [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, and reading `error.log`.
 - [Reading and Checking Saves](saves.md) — opening non-Ironman saves offline, reading metadata, raw paths, and characters, running soft checks, comparing two saves with `Save.diff`, and format limits.
 - [Checking and Following Values](values.md) — comparing the values of a test with a reference text file (`ck3_snapshot`), and following values over time as CSV or a chart (`track_values`), with what it costs.
+- [Asking the Running Game](live-questions.md) — reading conditions and numbers from the running game without a save (`is_true`, `value`, `values`), and finding which condition of an event is false (`explain`).
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.
 - [Driving the Game from an AI Agent](mcp.md) — the optional MCP server: client setup, the limits you set, the tools, and what an agent cannot do.
 - [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Track`, `CleanupPolicy`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`), pytest options, and commands.

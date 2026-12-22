@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from live_fakes import FakeScriptEngine
 
@@ -88,3 +90,19 @@ def test_unknown_condition_may_explain_a_false_trigger():
 def test_invalid_conditions_are_refused(conditions):
     with pytest.raises(ValueError):
         questions(conditions, None)
+
+
+def test_guide_shows_the_real_output():
+    guide = Path(__file__).resolve().parent.parent / "docs" / "live-questions.md"
+    text = guide.read_text(encoding="utf-8")
+    source = text.split('print(game.explain("""')[1].split('"""')[0]
+    shown = text.split("```text\n")[1].split("```")[0]
+    engine = FakeScriptEngine()
+    engine.truth = {"is_adult = yes": True, "is_at_war = no": True, "gold >= 100": False}
+    assert str(_explain(engine, source)) == shown.rstrip()
+
+
+def test_example_trigger_is_valid():
+    example = Path(__file__).resolve().parent.parent / "examples" / "ask_the_game.py"
+    trigger = example.read_text(encoding="utf-8").split('TRIGGER = """')[1].split('"""')[0]
+    assert len(questions(trigger, None)) == 4

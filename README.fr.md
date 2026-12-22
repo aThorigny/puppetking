@@ -136,6 +136,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Chronométrage des séries, estimation de durée, fichier de progression et alertes Discord en option ([Chronométrage](docs/timing.md)) | — |
 | Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
 | Ménage des anciens essais en option, avec aperçu, limite de taille et sauvegardes compressées ([Espace disque](docs/disk-space.md)) | — |
+| Questions au jeu en cours : conditions, nombres et raison d'un déclencheur faux, pas encore mesuré en jeu ([Questions au jeu](docs/live-questions.md)) | — |
 | Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
 | Valeurs comparées à un fichier de référence, ou suivies dans le temps en CSV ou en graphique ([Valeurs](docs/values.md), en anglais) | — |
 | Tests sans code, dans un petit fichier TOML : `python -m puppetking run` ([Scénarios](docs/scenarios.md), en anglais) | — |

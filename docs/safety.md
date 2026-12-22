@@ -46,6 +46,8 @@ When `game.close()` runs (automatically on exiting the `with` block):
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
 6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
 
+[Live questions](live-questions.md) also write a temporary `run/puppetking_q_<random>.txt` file in the user directory, and delete it once answered. They never replace an existing file.
+
 ## When the Game Is Left Open
 
 With [`--ck3-keep-open`](pytest.md#look-around-after-a-failure---ck3-keep-open), the game stays open after a failed test, and your files are restored only when it closes. Closing the terminal at that moment kills Python at once, so Puppet King first starts a second, invisible Python process that does not belong to the terminal:
