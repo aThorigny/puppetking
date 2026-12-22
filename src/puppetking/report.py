@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
@@ -71,8 +72,28 @@ class TestRecord:
 
 
 @dataclass
+class DiskUsage:
+    """Files written by one run, in bytes. ``test_saves`` leaves the failure saves out."""
+
+    test_saves_count: int = 0
+    test_saves_bytes: int = 0
+    failure_saves_count: int = 0
+    failure_saves_bytes: int = 0
+    captures_count: int = 0
+    captures_bytes: int = 0
+
+    @property
+    def total_bytes(self) -> int:
+        return self.test_saves_bytes + self.failure_saves_bytes + self.captures_bytes
+
+
+@dataclass
 class RunInfo:
-    """Session-level metadata for a Puppet King test run."""
+    """Session-level metadata for a Puppet King test run.
+
+    ``started_at`` is the local start time with its UTC offset. ``game_version`` is
+    the version of the game that ran, ``None`` when it could not be read.
+    """
 
     puppetking_version: str
     save: str | None
@@ -91,6 +112,9 @@ class RunInfo:
     reload_seconds: float = 0.0
     total_seconds: float | None = None
     estimate: str | None = None
+    started_at: datetime | None = None
+    series: str | None = None
+    disk: DiskUsage | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -223,6 +247,40 @@ def format_duration(seconds: float) -> str:
     return f"{minutes} min {rest} s"
 
 
+def format_size(size: int) -> str:
+    """Format a file size in decimal units: ``0.4 MB``, ``167 MB`` or ``1.3 GB``."""
+    if size < 100_000:
+        return f"{size / 1000:.0f} kB" if size >= 1000 else f"{size} bytes"
+    if size < 9_950_000:
+        return f"{size / 1e6:.1f} MB"
+    if size < 999_500_000:
+        return f"{size / 1e6:.0f} MB"
+    return f"{size / 1e9:.1f} GB"
+
+
+def _format_started(started_at: datetime) -> str:
+    text = started_at.strftime("%Y-%m-%d %H:%M:%S")
+    offset = started_at.strftime("%z")
+    return f"{text} {offset[:3]}:{offset[3:5]}" if offset else text
+
+
+def _format_disk(disk: DiskUsage) -> str:
+    parts: list[str] = []
+    if disk.test_saves_count:
+        noun = "save" if disk.test_saves_count == 1 else "saves"
+        parts.append(
+            f"{disk.test_saves_count} {noun} made by tests {format_size(disk.test_saves_bytes)}"
+        )
+    if disk.failure_saves_count:
+        noun = "failure save" if disk.failure_saves_count == 1 else "failure saves"
+        parts.append(f"{disk.failure_saves_count} {noun} {format_size(disk.failure_saves_bytes)}")
+    if disk.captures_count:
+        parts.append(f"captures {format_size(disk.captures_bytes)}")
+    if not parts:
+        return "no save or capture written"
+    return f"{format_size(disk.total_bytes)}: {', '.join(parts)}"
+
+
 def _fresh_save_lines(fresh: FreshSave, output_dir: Path) -> list[str]:
     if fresh.status == "not needed":
         return ["", "Fresh save: not needed, the game had just loaded the starting save"]
@@ -285,8 +343,11 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         "",
         f"- Puppet King: {run.puppetking_version}",
     ]
-    if run.game_version:
-        lines.append(f"- Game version: {run.game_version}")
+    if run.started_at is not None:
+        lines.append(f"- Date: {_format_started(run.started_at)}")
+    if run.series:
+        lines.append(f"- Series: {run.series}")
+    lines.append(f"- Game version: {run.game_version or 'unknown'}")
     lines.extend(
         [
             f"- Save: {run.save or 'none'}",
@@ -306,6 +367,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 f" ({run.reload_count} {noun} reloaded, {format_duration(run.reload_seconds)})"
             )
         lines.append(isolation)
+    if run.disk is not None:
+        lines.append(f"- Disk space: {_format_disk(run.disk)}")
 
     if run.launch_error:
         launch_msg = " ".join(_sanitize(run.launch_error, output_dir).splitlines()).strip()

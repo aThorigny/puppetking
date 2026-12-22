@@ -195,16 +195,21 @@ Without `--run-game`, nothing is timed and no journal, status file or extra line
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
-The report lists the Puppet King version, the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
 
 - Puppet King: 0.2.0
+- Date: 2026-12-22 02:14:05 +01:00
+- Series: my-mod
+- Game version: 1.21.1.1
 - Save: MyMod_Test_1066_09_15
 - In-game dates: 1066.9.15 -> 1066.10.16
 - Results: 1 passed, 1 failed, 0 skipped, 0 error
 - Duration: 3 min 12 s, estimated about 3 min
+- Isolation: none
+- Disk space: 167 MB: 1 failure save 167 MB
 
 ## Guardian
 

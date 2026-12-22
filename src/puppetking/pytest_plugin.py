@@ -62,9 +62,10 @@ import os
 import re
 import sys
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -73,7 +74,14 @@ import pytest
 from puppetking import __version__
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
-from puppetking.report import FreshSave, RunInfo, StepTiming, TestRecord, write_report
+from puppetking.report import (
+    DiskUsage,
+    FreshSave,
+    RunInfo,
+    StepTiming,
+    TestRecord,
+    write_report,
+)
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -117,6 +125,9 @@ class _SessionState:
     scenario: AbstractContextManager[None] | None = None
     scenario_nodeid: str | None = None
     scenario_names: dict[str, str] = field(default_factory=dict)
+    started_at: datetime = field(default_factory=lambda: datetime.now().astimezone())
+    game_version: str | None = None
+    failure_save_names: set[str] = field(default_factory=set)
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -511,6 +522,7 @@ class _RunCollector:
                 break
             index += 1
         state.failure_count = index
+        state.failure_save_names.add(filename)
 
         try:
             with _plugin_step(state.game, item.nodeid):
@@ -648,6 +660,10 @@ class _RunCollector:
             if state.series_t0 is not None:
                 run_info.total_seconds = time.monotonic() - state.series_t0
                 run_info.estimate = state.estimate
+            run_info.started_at = state.started_at
+            run_info.series = _series_name(session.config)
+            run_info.game_version = state.game_version
+            run_info.disk = _disk_usage(state)
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -668,6 +684,50 @@ class _RunCollector:
             except ValueError:
                 display = str(report_path)
             tr.write_line(f"Puppet King report: {display}")
+
+
+def _count_files(paths: Iterable[Path], seen: set[str]) -> tuple[int, int]:
+    """Number and total size of ``paths``, skipping missing files and those in ``seen``."""
+    count = total = 0
+    for path in paths:
+        try:
+            key = os.path.normcase(Path(path).resolve())
+            if key in seen:
+                continue
+            size = Path(path).stat().st_size
+        except OSError:
+            continue
+        seen.add(key)
+        count += 1
+        total += size
+    return count, total
+
+
+def _disk_usage(state: _SessionState) -> DiskUsage:
+    """Disk space of the files written by this run, each file counted once."""
+    saves = [Path(p) for p in getattr(state.game, "_saves_written", ())]
+    saves += [Path(p) for p in getattr(state.guardian, "moved", ()) if Path(p).suffix == ".ck3"]
+    failure_saves = [r.failure_save for r in state.records.values() if r.failure_save is not None]
+    failure_saves += [p for p in saves if p.name in state.failure_save_names]
+    captures = [
+        Path(entry.path) for entry in getattr(getattr(state.game, "screen", None), "captures", ())
+    ]
+    seen: set[str] = set()
+    usage = DiskUsage()
+    usage.failure_saves_count, usage.failure_saves_bytes = _count_files(failure_saves, seen)
+    usage.test_saves_count, usage.test_saves_bytes = _count_files(saves, seen)
+    usage.captures_count, usage.captures_bytes = _count_files(captures, seen)
+    return usage
+
+
+def _installed_version() -> str | None:
+    """Version of the installed game when it did not start, or ``None``."""
+    try:
+        from puppetking.game import installed_version
+
+        return installed_version()
+    except Exception:  # noqa: BLE001 - reporting must never break a test
+        return None
 
 
 def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
@@ -1025,9 +1085,11 @@ def game(
     except BaseException as exc:
         state.launch_error = f"{type(exc).__name__}: {exc}"
         state.guardian_unavailable = "the game did not start"
+        state.game_version = _installed_version()
         raise
     state.game = running
     state.just_launched = True
+    state.game_version = getattr(running, "game_version", None)
     state.start_date = getattr(running, "date", None)
     errors = _game_errors(running)
     state.loading_errors = list(errors)

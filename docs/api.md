@@ -63,6 +63,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `date` | `str \| None` | In-game date (`YYYY.M.D`) tracked by the pilot. |
 | `save_name` | `str \| None` | Name of the starting save passed to `Game.launch()` (without `.ck3`), or `None` if not launched via `Game.launch()`. |
 | `save_date` | `str \| None` | Initial in-game date (`YYYY.M.D`) read from the starting save header on `Game.launch()`, or `None`. |
+| `game_version` | `str \| None` | Version of the installed game read on `Game.launch()` (see [measured facts](measured-facts.md#not-yet-measured-)), or `None` when it cannot be read. Also written in the `game` field of the timing journal. |
 | `hwnd` | `int \| None` | Win32 handle of the CK3 window. |
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |

@@ -4115,3 +4115,57 @@ def test_launch_refuses_non_ck3_file_without_header_or_meta_date(tmp_path, monke
     with pytest.raises(PilotError, match="not a CK3 save"):
         Game.launch("not_a_save", output=output)
     assert not (output / "_guardian_backup").exists()
+
+
+# --- Installed game version ---------------------------------------------------
+
+
+def _install(tmp_path: Path, settings: str | None) -> Path:
+    exe = tmp_path / "install" / "binaries" / "ck3.exe"
+    _write(exe, "")
+    if settings is not None:
+        _write(tmp_path / "install" / "launcher" / "launcher-settings.json", settings)
+    return exe
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ('{"gameId": "ck3", "version": "1.21.1.1 (Name)", "rawVersion": "1.21.1.1"}', "1.21.1.1"),
+        ('\ufeff{"rawVersion": "v1.21.2"}', "1.21.2"),
+        ('{"rawVersion": null}', None),
+        ('{"version": "1.21.1.1"}', None),
+        ("[]", None),
+        ("not json", None),
+        (None, None),
+    ],
+)
+def test_installed_version(tmp_path, monkeypatch, settings, expected):
+    exe = _install(tmp_path, settings)
+    assert game_mod.installed_version(exe) == expected
+    monkeypatch.setenv("CK3_EXE", str(exe))
+    assert game_mod.installed_version() == expected
+
+
+@pytest.mark.parametrize("settings", ['{"rawVersion": "1.21.1.1"}', None])
+def test_launch_writes_the_game_version_in_every_timing_record(tmp_path, monkeypatch, settings):
+    from puppetking.series import Series
+
+    _, output, _, _ = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="s",
+        save_bytes=b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n",
+    )
+    monkeypatch.setenv("CK3_EXE", str(_install(tmp_path, settings)))
+    expected = "1.21.1.1" if settings else None
+
+    series = Series("v", output=output, journal=tmp_path / "j.jsonl", printer=lambda line: None)
+    with series, series.scenario("one"):
+        game = Game.launch("s", output=output, background=False, series=series)
+        game.close()
+
+    assert game.game_version == expected
+    records = series.journal.read()
+    assert [r.kind for r in records] == ["launch", "load", "close", "scenario", "series"]
+    assert {r.game for r in records} == {expected}

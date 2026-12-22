@@ -94,6 +94,7 @@ class Series:
         self._closed: bool = False
         self._write_error_logged: bool = False
         self._log: Callable[[str], None] | None = None
+        self._game_version: str | None = None  # set by Game.launch
         if printer is None:
             from .status import print_line
 
@@ -542,6 +543,7 @@ class Series:
                 series=self.name,
                 run=self.run,
                 scenario=(label if kind == "scenario" else None),
+                game=self._game_version,
                 outcome=outcome,
             )
         except Exception as exc:  # noqa: BLE001

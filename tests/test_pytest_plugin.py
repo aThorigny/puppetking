@@ -49,6 +49,7 @@ class FakeGame:
         self.date: str | None = "1066.9.15"
         self.report: Report | None = None
         self.history: list[types.SimpleNamespace] = []
+        self._saves_written: list[Path] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self.screen = types.SimpleNamespace(captures=[])
@@ -125,7 +126,8 @@ class FakeGame:
             raise FakeGame.save_error
         self.output.mkdir(parents=True, exist_ok=True)
         path = self.output / f"{name}.ck3"
-        path.write_text("fake save\n", encoding="utf-8")
+        path.write_bytes(b"fake save\n")
+        self._saves_written.append(path)
         return path
 
     def close(self):
@@ -1731,3 +1733,66 @@ def test_series_failed_when_the_game_does_not_start(pytester, run, fake_game):
     run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal)).assert_outcomes(errors=2)
     outcomes = [(r.kind, r.outcome) for r in _journal_records(journal) if r.id == 0]
     assert outcomes == [("series", "failed")]
+
+
+# --- Run date, game version and disk space ------------------------------------
+
+
+def test_report_has_date_series_version_and_disk_space(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(FakeGame, "game_version", "1.21.1.1", raising=False)
+    out = pytester.path / "puppetking-results"
+    out.mkdir()
+    (out / "from_an_earlier_run.ck3").write_bytes(b"x" * 5000)
+    pytester.makepyfile(
+        """
+import types
+
+def test_saves(game):
+    game.save("kept").write_bytes(b"x" * 200_000)
+    game.save("deleted").unlink()
+
+def test_fails(game):
+    cap = game.output / "captures" / "failure_1.png"
+    cap.parent.mkdir()
+    cap.write_bytes(b"x" * 300_000)
+    for _ in range(2):  # the same file listed twice is counted once
+        game.screen.captures.append(types.SimpleNamespace(path=cap, step=None))
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s", "--ck3-series", "my series").assert_outcomes(
+        passed=1, failed=1
+    )
+    content = _report(pytester)
+    assert re.search(r"^- Date: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d$", content, re.M)
+    assert "- Series: my series\n" in content
+    assert "- Game version: 1.21.1.1\n" in content
+    assert (
+        "- Disk space: 0.5 MB: 1 save made by tests 0.2 MB, 1 failure save 10 bytes, "
+        "captures 0.3 MB\n"
+    ) in content
+
+
+def test_saves_moved_by_the_guardian_are_counted(tmp_path):
+    moved = tmp_path / "autosave.ck3"
+    moved.write_bytes(b"x" * 10)
+    unfinished = tmp_path / "failure_test_001.ck3"
+    unfinished.write_bytes(b"x" * 3)
+    settings = tmp_path / "dlc_load.json"
+    settings.write_bytes(b"{}")
+    state = plugin._SessionState(guardian=Report(moved=[moved, moved, unfinished, settings]))
+    state.failure_save_names.add(unfinished.name)
+    usage = plugin._disk_usage(state)
+    assert (usage.test_saves_count, usage.test_saves_bytes) == (1, 10)
+    assert (usage.failure_saves_count, usage.failure_saves_bytes) == (1, 3)
+
+
+def test_version_read_from_the_install_when_the_game_does_not_start(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("no save")
+    pytester.makepyfile("def test_one(game):\n    pass\n")
+    run("--run-game", "--ck3-save", "s")
+    assert "- Game version: unknown\n" in _report(pytester)
+
+    sys.modules["puppetking.game"].installed_version = lambda: "1.21.1.1"
+    run("--run-game", "--ck3-save", "s")
+    assert "- Game version: 1.21.1.1\n" in _report(pytester)
