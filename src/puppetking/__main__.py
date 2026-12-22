@@ -1,8 +1,8 @@
 """Command-line entry point for Puppet King.
 
-Only three commands launch the game: ``run``, once for each scenario file,
-``record``, once to record a new one, and ``mcp``, when the connected AI agent
-asks for it.
+These commands launch the game: ``run``, once for each scenario file, ``record``, once
+to record a new one, ``errors``, once to load the mods, and ``mcp``, when the connected
+AI agent asks for it.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, game
+from . import __version__, cleanup_cli, game, mod_cli
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
 
@@ -341,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         "mcp",
         help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
     )
+    mod_cli.add_commands(subparsers)
     args = parser.parse_args(args_in)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -359,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_record(args)
     if args.command in ("clean", "unpack"):
         return cleanup_cli.run_command(args)
+    if args.command == "errors":
+        return mod_cli.run_command(args)
     parser.print_help()
     return 0
 
