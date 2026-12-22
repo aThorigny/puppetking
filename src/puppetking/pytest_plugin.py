@@ -21,6 +21,8 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Write it with ``=``: ``--ck3-option=-userdir=<folder>/``.
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
+``--ck3-no-failure-capture``
+    Do not capture the screen when a test fails (needs the ``[screen]`` extra).
 ``--ck3-fail-on-errors``
     Fail a test that adds lines to the game's ``error.log``.
 ``--ck3-fail-on-mod-loading-errors``
@@ -62,18 +64,28 @@ import os
 import re
 import sys
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from puppetking import __version__
+from puppetking.capture_files import CaptureFiles
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
-from puppetking.report import FreshSave, RunInfo, StepTiming, TestRecord, write_report
+from puppetking.report import (
+    DiskUsage,
+    FreshSave,
+    RunInfo,
+    StepTiming,
+    TestRecord,
+    write_report,
+)
+from puppetking.trace import StepCollector
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -117,6 +129,13 @@ class _SessionState:
     scenario: AbstractContextManager[None] | None = None
     scenario_nodeid: str | None = None
     scenario_names: dict[str, str] = field(default_factory=dict)
+    started_at: datetime = field(default_factory=lambda: datetime.now().astimezone())
+    game_version: str | None = None
+    failure_save_names: set[str] = field(default_factory=set)
+    capture_files: CaptureFiles | None = None
+    collector: StepCollector | None = None
+    game_tests: dict[str, str | None] = field(default_factory=dict)  # test -> previous one
+    last_game_test: str | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -418,40 +437,84 @@ class _RunCollector:
                 f"{len(new)} new line(s) in the game's error.log during {report.when}:\n{preview}"
             )
 
+    def _enter_phase(self, item: pytest.Item, phase: str) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or not _uses_plugin_game(item):
+            return
+        if state.collector is None:
+            state.collector = StepCollector(_output_dir(self.config))
+        if phase == "setup" and state.game is not None:
+            state.collector.skip_game_errors()  # those of the test before
+        state.collector.enter(item.nodeid, phase)
+        if phase == "body":
+            _note_game_test(state, item.nodeid)
+
+    def _leave_phase(self, item: pytest.Item) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.collector is None:
+            return
+        state.collector.leave()
+        if item.nodeid in state.collector.tests:  # its fixtures acted on the game
+            _note_game_test(state, item.nodeid)
+
+    def _note_failure(
+        self, item: pytest.Item, call: pytest.CallInfo[object], report: pytest.TestReport
+    ) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or not report.failed or not _uses_plugin_game(item):
+            return
+        if state.collector is None:
+            state.collector = StepCollector(_output_dir(self.config))
+        phase = "body" if report.when == "call" else str(report.when)
+        # pytest.fail() after a failed reload carries no link to the reload's error
+        in_reload = phase == "setup" and state.reload_failed_in == item.nodeid
+        exc = call.excinfo.value if call.excinfo is not None else None
+        state.collector.failed(item.nodeid, phase, exc, in_step=in_reload)
+
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "setup")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "body")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "teardown")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(
         self, item: pytest.Item, call: pytest.CallInfo[object]
     ) -> Iterator[None]:
-        del call
         outcome = yield
         report = outcome.get_result()
         self._apply_game_errors(item, report)
+        self._note_failure(item, call, report)
+        self._maybe_capture_on_failure(item, report)
         self._maybe_save_on_failure(item, report)
         self._collect_post_save_errors(item)
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is not None and state.collector is not None and report.failed:
+            state.collector.skip_game_errors()  # those of the failure save
 
     def _collect_post_save_errors(self, item: pytest.Item) -> None:
         if not _uses_plugin_game(item):
@@ -472,6 +535,39 @@ class _RunCollector:
             record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
             state.records[item.nodeid] = record
         record.game_errors.extend(new)
+
+    def _maybe_capture_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        """Capture the screen when the body of a game test fails. Never raises."""
+        if report.when != "call" or not report.failed or not _uses_plugin_game(item):
+            return
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None:
+            return
+        record = _record_for(state, item.nodeid)
+        if self.config.getoption("--ck3-no-failure-capture"):
+            record.failure_capture_note = "turned off with --ck3-no-failure-capture"
+            return
+        try:
+            returncode = state.game.process.poll()
+            if returncode is not None:
+                record.failure_capture_note = (
+                    f"the game process had exited (code {returncode})"
+                )
+                return
+            if missing_screen_modules():
+                record.failure_capture_note = (
+                    f"the screen extra is not installed ({SCREEN_INSTALL})"
+                )
+                return
+            screen = state.game.screen
+            if screen is None:
+                record.failure_capture_note = "the game window was not found"
+                return
+            files = _capture_files(state, state.game)
+            name = f"{files.name_for(item.nodeid)}_failure.webp"
+            record.failure_capture = files.write(screen.capture(), name)
+        except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
+            record.failure_capture_note = f"capture failed: {type(exc).__name__}: {exc}"
 
     def _maybe_save_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
         if (
@@ -511,6 +607,7 @@ class _RunCollector:
                 break
             index += 1
         state.failure_count = index
+        state.failure_save_names.add(filename)
 
         try:
             with _plugin_step(state.game, item.nodeid):
@@ -544,6 +641,7 @@ class _RunCollector:
                     record.error = _tail_lines(report.longreprtext)
         elif report.outcome == "skipped" and record.outcome == "passed":
             record.outcome = "xfailed" if wasxfail else "skipped"
+            record.skip_reason = _skip_reason(report)
         elif report.outcome == "passed" and wasxfail and record.outcome == "passed":
             record.outcome = "xpassed"
 
@@ -625,6 +723,7 @@ class _RunCollector:
                 record.captures = record_captures
                 record.capture_steps = capture_steps
                 record.timings = _step_timings(state, record.nodeid)
+                _add_steps(state, record)
                 tests.append(record)
 
             run_info = RunInfo(
@@ -648,6 +747,10 @@ class _RunCollector:
             if state.series_t0 is not None:
                 run_info.total_seconds = time.monotonic() - state.series_t0
                 run_info.estimate = state.estimate
+            run_info.started_at = state.started_at
+            run_info.series = _series_name(session.config)
+            run_info.game_version = state.game_version
+            run_info.disk = _disk_usage(state)
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -668,6 +771,88 @@ class _RunCollector:
             except ValueError:
                 display = str(report_path)
             tr.write_line(f"Puppet King report: {display}")
+
+
+def _capture_files(state: _SessionState, game: Game) -> CaptureFiles:
+    if state.capture_files is None:
+        state.capture_files = CaptureFiles(Path(game.output))
+    return state.capture_files
+
+
+def _count_files(paths: Iterable[Path], seen: set[str]) -> tuple[int, int]:
+    """Number and total size of ``paths``, skipping missing files and those in ``seen``."""
+    count = total = 0
+    for path in paths:
+        try:
+            key = os.path.normcase(Path(path).resolve())
+            if key in seen:
+                continue
+            size = Path(path).stat().st_size
+        except OSError:
+            continue
+        seen.add(key)
+        count += 1
+        total += size
+    return count, total
+
+
+def _disk_usage(state: _SessionState) -> DiskUsage:
+    """Disk space of the files written by this run, each file counted once."""
+    saves = [Path(p) for p in getattr(state.game, "_saves_written", ())]
+    saves += [Path(p) for p in getattr(state.guardian, "moved", ()) if Path(p).suffix == ".ck3"]
+    failure_saves = [r.failure_save for r in state.records.values() if r.failure_save is not None]
+    failure_saves += [p for p in saves if p.name in state.failure_save_names]
+    captures = [
+        Path(entry.path) for entry in getattr(getattr(state.game, "screen", None), "captures", ())
+    ]
+    if state.capture_files is not None:
+        captures += state.capture_files.written
+    seen: set[str] = set()
+    usage = DiskUsage()
+    usage.failure_saves_count, usage.failure_saves_bytes = _count_files(failure_saves, seen)
+    usage.test_saves_count, usage.test_saves_bytes = _count_files(saves, seen)
+    usage.captures_count, usage.captures_bytes = _count_files(captures, seen)
+    return usage
+
+
+def _installed_version() -> str | None:
+    """Version of the installed game when it did not start, or ``None``."""
+    try:
+        from puppetking.game import installed_version
+
+        return installed_version()
+    except Exception:  # noqa: BLE001 - reporting must never break a test
+        return None
+
+
+def _skip_reason(report: pytest.TestReport) -> str | None:
+    if hasattr(report, "wasxfail"):
+        return str(report.wasxfail).removeprefix("reason: ").strip() or None
+    if isinstance(report.longrepr, tuple):
+        return str(report.longrepr[2]).removeprefix("Skipped: ").strip() or None
+    return None
+
+
+def _note_game_test(state: _SessionState, nodeid: str) -> None:
+    """Remember that a test had the running game, and which test had it before."""
+    if state.game is None or nodeid in state.game_tests:
+        return
+    state.game_tests[nodeid] = state.last_game_test
+    state.last_game_test = nodeid
+
+
+def _add_steps(state: _SessionState, record: TestRecord) -> None:
+    """Fill in the steps of a test and where it failed."""
+    record.uses_game = record.nodeid in state.game_tests
+    record.previous_test = state.game_tests.get(record.nodeid)
+    if state.collector is None:
+        return
+    record.steps = state.collector.tests.get(record.nodeid, [])
+    failure = state.collector.failures.get(record.nodeid)
+    if failure is not None:
+        record.failed_step = failure.step
+        record.failed_in_step = failure.in_step
+        record.failed_phase = failure.phase
 
 
 def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
@@ -737,6 +922,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="do not save the game when a test fails",
+    )
+    group.addoption(
+        "--ck3-no-failure-capture",
+        action="store_true",
+        default=False,
+        help="do not capture the screen when a test fails",
     )
     group.addoption(
         "--ck3-fail-on-errors",
@@ -1025,9 +1216,14 @@ def game(
     except BaseException as exc:
         state.launch_error = f"{type(exc).__name__}: {exc}"
         state.guardian_unavailable = "the game did not start"
+        state.game_version = _installed_version()
         raise
     state.game = running
     state.just_launched = True
+    state.game_version = getattr(running, "game_version", None)
+    if state.collector is not None:
+        with suppress(Exception):
+            state.collector.attach(running)
     state.start_date = getattr(running, "date", None)
     errors = _game_errors(running)
     state.loading_errors = list(errors)

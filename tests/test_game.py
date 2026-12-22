@@ -4115,3 +4115,118 @@ def test_launch_refuses_non_ck3_file_without_header_or_meta_date(tmp_path, monke
     with pytest.raises(PilotError, match="not a CK3 save"):
         Game.launch("not_a_save", output=output)
     assert not (output / "_guardian_backup").exists()
+
+
+# --- Installed game version ---------------------------------------------------
+
+
+def _install(tmp_path: Path, settings: str | None) -> Path:
+    exe = tmp_path / "install" / "binaries" / "ck3.exe"
+    _write(exe, "")
+    if settings is not None:
+        _write(tmp_path / "install" / "launcher" / "launcher-settings.json", settings)
+    return exe
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ('{"gameId": "ck3", "version": "1.21.1.1 (Name)", "rawVersion": "1.21.1.1"}', "1.21.1.1"),
+        ('\ufeff{"rawVersion": "v1.21.2"}', "1.21.2"),
+        ('{"rawVersion": null}', None),
+        ('{"version": "1.21.1.1"}', None),
+        ("[]", None),
+        ("not json", None),
+        (None, None),
+    ],
+)
+def test_installed_version(tmp_path, monkeypatch, settings, expected):
+    exe = _install(tmp_path, settings)
+    assert game_mod.installed_version(exe) == expected
+    monkeypatch.setenv("CK3_EXE", str(exe))
+    assert game_mod.installed_version() == expected
+
+
+@pytest.mark.parametrize("settings", ['{"rawVersion": "1.21.1.1"}', None])
+def test_launch_writes_the_game_version_in_every_timing_record(tmp_path, monkeypatch, settings):
+    from puppetking.series import Series
+
+    _, output, _, _ = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="s",
+        save_bytes=b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n",
+    )
+    monkeypatch.setenv("CK3_EXE", str(_install(tmp_path, settings)))
+    expected = "1.21.1.1" if settings else None
+
+    series = Series("v", output=output, journal=tmp_path / "j.jsonl", printer=lambda line: None)
+    with series, series.scenario("one"):
+        game = Game.launch("s", output=output, background=False, series=series)
+        game.close()
+
+    assert game.game_version == expected
+    records = series.journal.read()
+    assert [r.kind for r in records] == ["launch", "load", "close", "scenario", "series"]
+    assert {r.game for r in records} == {expected}
+
+
+# --- Listening to actions (report steps) --------------------------------------
+
+
+class _ActionSpy:
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+
+    def on_action_start(self, kind, label):
+        self.events.append(("start", kind, label))
+
+    def on_action_end(self, record, error, extra):
+        self.events.append(("end", record.kind, type(error).__name__, dict(extra)))
+
+
+def test_listeners_see_outer_actions_with_their_error_and_reply(tmp_path, monkeypatch):
+    game, _ = _game_with_log(
+        tmp_path,
+        monkeypatch,
+        "[00:00:01][C][console.cpp:1]: Running console command: AI.Enabled\n"
+        "[00:00:01][C][console.cpp:2]: console_success: Disabled\n",
+    )
+    spy = _ActionSpy()
+    game._listeners.append(spy)
+    assert game.response("AI.Enabled") == "Disabled"
+    with pytest.raises(ValueError, match="single non-empty line"):
+        game.run(" ")
+
+    def _nested(*args, **kwargs):
+        with game._timed("run", "inner"):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), game._timed("advance", "advance 1"):
+        _nested()
+    assert spy.events == [
+        ("start", "response", "AI.Enabled"),
+        ("end", "response", "NoneType", {"reply": "Disabled"}),
+        ("start", "run", " "),
+        ("end", "run", "ValueError", {}),
+        ("start", "advance", "advance 1"),
+        ("end", "advance", "KeyboardInterrupt", {}),
+    ]
+
+
+def test_a_broken_listener_never_breaks_an_action(tmp_path, monkeypatch):
+    game, _ = _game_with_log(tmp_path, monkeypatch, "")
+
+    class _Broken:
+        def on_action_start(self, kind, label):
+            raise RuntimeError
+
+        def on_action_end(self, record, error, extra):
+            raise RuntimeError
+
+    game._listeners.append(_Broken())
+    with game._timed("run", "x"):
+        pass
+    assert [r.ok for r in game.timings] == [True]
+    log = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "timing listener error in on_action_start: RuntimeError" in log

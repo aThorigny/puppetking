@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 from puppetking.guardian import Report
 from puppetking.report import (
+    DiskUsage,
     FreshSave,
     RunInfo,
     TestRecord,
     format_duration,
+    format_size,
     render,
     write_report,
 )
@@ -72,7 +77,7 @@ def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
     assert str(output_dir) not in md
 
 
-def test_render_omits_game_version_when_unknown(tmp_path: Path):
+def test_render_says_when_the_game_version_is_unknown(tmp_path: Path):
     run = RunInfo(
         puppetking_version="0.1.1",
         save="s",
@@ -80,7 +85,10 @@ def test_render_omits_game_version_when_unknown(tmp_path: Path):
         end_date="1066.9.15",
     )
     md = render(run, [], tmp_path)
-    assert "Game version" not in md
+    assert "- Game version: unknown" in md
+    assert "- Date:" not in md
+    assert "- Series:" not in md
+    assert "- Disk space:" not in md
 
 
 def test_render_capture_outside_output_dir_uses_name_only(tmp_path: Path):
@@ -771,3 +779,78 @@ def test_no_estimate_and_no_duration_line(tmp_path):
     assert "Duration" not in md
     run.total_seconds = 5.0
     assert "- Duration: 5.0 s, no estimate" in render(run, [], tmp_path)
+
+
+# --- Run date, series, game version and disk space ---------------------------
+
+
+def _run(**fields) -> RunInfo:
+    base = {
+        "puppetking_version": "0.2.0",
+        "save": "s",
+        "start_date": "1066.9.15",
+        "end_date": "1066.9.15",
+    }
+    return RunInfo(**{**base, **fields})
+
+
+def test_render_date_series_version_and_disk_space(tmp_path: Path):
+    run = _run(
+        started_at=datetime(2026, 12, 22, 2, 14, 5, tzinfo=timezone(timedelta(hours=1))),
+        series="harvest-mod",
+        game_version="1.21.1.1",
+        disk=DiskUsage(
+            test_saves_count=6,
+            test_saves_bytes=1_002_000_000,
+            failure_saves_count=2,
+            failure_saves_bytes=334_000_000,
+            captures_count=30,
+            captures_bytes=9_000_000,
+        ),
+    )
+    lines = render(run, [], tmp_path).splitlines()
+    assert "- Date: 2026-12-22 02:14:05 +01:00" in lines
+    assert "- Series: harvest-mod" in lines
+    assert "- Game version: 1.21.1.1" in lines
+    assert (
+        "- Disk space: 1.3 GB: 6 saves made by tests 1.0 GB, 2 failure saves 334 MB, "
+        "captures 9.0 MB"
+    ) in lines
+
+
+def test_render_disk_space_leaves_out_what_was_not_written(tmp_path: Path):
+    one = DiskUsage(test_saves_count=1, test_saves_bytes=167_000_000)
+    assert "- Disk space: 167 MB: 1 save made by tests 167 MB\n" in render(
+        _run(disk=one), [], tmp_path
+    )
+    assert "- Disk space: no save or capture written\n" in render(
+        _run(disk=DiskUsage()), [], tmp_path
+    )
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [
+        (0, "0 bytes"),
+        (12_345, "12 kB"),
+        (400_000, "0.4 MB"),
+        (9_949_999, "9.9 MB"),
+        (9_950_000, "10 MB"),
+        (999_499_999, "999 MB"),
+        (999_500_000, "1.0 GB"),
+        (1_336_000_000, "1.3 GB"),
+    ],
+)
+def test_format_size(size: int, text: str):
+    assert format_size(size) == text
+
+
+def test_render_failure_capture_or_reason(tmp_path: Path):
+    path = tmp_path / "report-files" / "captures" / "a_failure.webp"
+    with_image = TestRecord("t::a", "failed", 1.0, failure_capture=path)
+    without = TestRecord("t::b", "failed", 1.0, failure_capture_note=f"failed in\n{tmp_path}/x")
+    md = render(_run(), [with_image, without], tmp_path)
+    link = "[a_failure.webp](<report-files/captures/a_failure.webp>)"
+    assert f"Failure capture: {link}" in md
+    assert "No failure capture: failed in x" in md
+    assert "#### Captures" not in md

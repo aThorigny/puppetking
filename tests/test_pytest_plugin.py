@@ -26,6 +26,40 @@ class _FakeProcess:
         return self.returncode
 
 
+class FakeImage:
+    """The part of a Pillow image that Puppet King uses, saved as a few text bytes."""
+
+    def __init__(self, content: str, width: int = 1920, height: int = 1080) -> None:
+        self.content = content
+        self.width = width
+        self.height = height
+
+    def resize(self, size: tuple[int, int]) -> FakeImage:
+        return FakeImage(self.content, *size)
+
+    def save(self, path, *, format: str, quality: int) -> None:
+        Path(path).write_text(
+            f"{format} {quality} {self.width}x{self.height} {self.content}", encoding="utf-8"
+        )
+
+
+class FakeScreen:
+    """Stands for puppetking.screen.Screen: numbered synthetic images."""
+
+    error: ClassVar[Exception | None] = None
+    taken: ClassVar[int] = 0
+
+    def __init__(self) -> None:
+        self.captures: list = []
+
+    def capture(self) -> FakeImage:
+        FakeGame.order.append("capture")
+        if FakeScreen.error is not None:
+            raise FakeScreen.error
+        FakeScreen.taken += 1
+        return FakeImage(f"image {FakeScreen.taken}")
+
+
 class FakeGame:
     """Stands for puppetking.game.Game: records launches, steps, commands and closes."""
 
@@ -43,15 +77,19 @@ class FakeGame:
     series: ClassVar[object | None] = None
     timing_records: ClassVar[list] = []
     timing_events: ClassVar[list[tuple]] = []
+    order: ClassVar[list[str]] = []
 
     def __init__(self, output: Path):
         self.output = Path(output)
         self.date: str | None = "1066.9.15"
         self.report: Report | None = None
         self.history: list[types.SimpleNamespace] = []
+        self._saves_written: list[Path] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
-        self.screen = types.SimpleNamespace(captures=[])
+        self.screen = FakeScreen()
+        self._listeners: list = []
+        self._depth = 0
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
             saves_dir=FakeGame.saves_dir or (self.output / "_fake_saves"),
@@ -85,6 +123,28 @@ class FakeGame:
         )
 
     @contextmanager
+    def _action(self, kind: str, label: str):
+        """Tell the listeners about an action, the way Game._timed does."""
+        extra: dict = {}
+        if self._depth:
+            yield extra
+            return
+        self._depth = 1
+        for listener in self._listeners:
+            listener.on_action_start(kind, label)
+        error = None
+        try:
+            yield extra
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._depth = 0
+            record = types.SimpleNamespace(seconds=1.5, slow=None)
+            for listener in self._listeners:
+                listener.on_action_end(record, error, extra)
+
+    @contextmanager
     def step(self, name: str):
         previous = self.current_step
         previous_path = self.current_step_path
@@ -97,6 +157,27 @@ class FakeGame:
             self.current_step_path = previous_path
 
     def run(self, command: str) -> None:
+        with self._action("run", command):
+            self._run(command)
+
+    def advance(self, days: int, error: Exception | None = None) -> None:
+        with self._action("advance", f"advance {days}") as extra:
+            extra["days"] = days
+            self.run(f"tick_day {days}")
+            if error is not None:
+                self.date = None
+                raise error
+            self.date = f"1066.9.{15 + days}"
+
+    def wait(self, days: int, error: Exception | None = None) -> None:
+        with self._action("wait", "wait_until something") as extra:
+            extra["days"] = days
+            for _ in range(days):
+                self.advance(1)
+            if error is not None:
+                raise error
+
+    def _run(self, command: str) -> None:
         self.history.append(
             types.SimpleNamespace(
                 time=0.0,
@@ -113,19 +194,24 @@ class FakeGame:
 
     def reload(self) -> None:
         FakeGame.calls.append(("reload", self.current_step_path))
-        self.run("reload_probe")
-        FakeGame.error_lines.extend(FakeGame.reload_error_lines)
-        if FakeGame.reload_error is not None:
-            raise FakeGame.reload_error
+        with self._action("reload", "reload s"):
+            self.run("reload_probe")
+            FakeGame.error_lines.extend(FakeGame.reload_error_lines)
+            if FakeGame.reload_error is not None:
+                raise FakeGame.reload_error
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         FakeGame.calls.append(("save", name, timeout, check_date))
-        self.run(f"save {name}")
-        if FakeGame.save_error is not None:
-            raise FakeGame.save_error
-        self.output.mkdir(parents=True, exist_ok=True)
-        path = self.output / f"{name}.ck3"
-        path.write_text("fake save\n", encoding="utf-8")
+        FakeGame.order.append("save")
+        with self._action("save", f"save {name}") as extra:
+            self.run(f"save {name}")
+            if FakeGame.save_error is not None:
+                raise FakeGame.save_error
+            self.output.mkdir(parents=True, exist_ok=True)
+            path = self.output / f"{name}.ck3"
+            path.write_bytes(b"fake save\n")
+            self._saves_written.append(path)
+            extra.update(save=name, size_bytes=10)
         return path
 
     def close(self):
@@ -156,6 +242,9 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.series = None
     FakeGame.timing_records = []
     FakeGame.timing_events = []
+    FakeGame.order = []
+    FakeScreen.error = None
+    FakeScreen.taken = 0
     monkeypatch.setattr(plugin, "missing_screen_modules", list)
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
@@ -1731,3 +1820,409 @@ def test_series_failed_when_the_game_does_not_start(pytester, run, fake_game):
     run("--run-game", "--ck3-save", "s", "--ck3-journal", str(journal)).assert_outcomes(errors=2)
     outcomes = [(r.kind, r.outcome) for r in _journal_records(journal) if r.id == 0]
     assert outcomes == [("series", "failed")]
+
+
+# --- Run date, game version and disk space ------------------------------------
+
+
+def test_report_has_date_series_version_and_disk_space(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(FakeGame, "game_version", "1.21.1.1", raising=False)
+    out = pytester.path / "puppetking-results"
+    out.mkdir()
+    (out / "from_an_earlier_run.ck3").write_bytes(b"x" * 5000)
+    pytester.makepyfile(
+        """
+import types
+
+def test_saves(game):
+    game.save("kept").write_bytes(b"x" * 200_000)
+    game.save("deleted").unlink()
+
+def test_fails(game):
+    cap = game.output / "captures" / "failure_1.png"
+    cap.parent.mkdir()
+    cap.write_bytes(b"x" * 300_000)
+    for _ in range(2):  # the same file listed twice is counted once
+        game.screen.captures.append(types.SimpleNamespace(path=cap, step=None))
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s", "--ck3-series", "my series").assert_outcomes(
+        passed=1, failed=1
+    )
+    content = _report(pytester)
+    assert re.search(r"^- Date: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d$", content, re.M)
+    assert "- Series: my series\n" in content
+    assert "- Game version: 1.21.1.1\n" in content
+    assert (
+        "- Disk space: 0.5 MB: 1 save made by tests 0.2 MB, 1 failure save 10 bytes, "
+        "captures 0.3 MB\n"  # the failure capture weighs only a few bytes here
+    ) in content
+
+
+def test_saves_moved_by_the_guardian_are_counted(tmp_path):
+    moved = tmp_path / "autosave.ck3"
+    moved.write_bytes(b"x" * 10)
+    unfinished = tmp_path / "failure_test_001.ck3"
+    unfinished.write_bytes(b"x" * 3)
+    settings = tmp_path / "dlc_load.json"
+    settings.write_bytes(b"{}")
+    state = plugin._SessionState(guardian=Report(moved=[moved, moved, unfinished, settings]))
+    state.failure_save_names.add(unfinished.name)
+    usage = plugin._disk_usage(state)
+    assert (usage.test_saves_count, usage.test_saves_bytes) == (1, 10)
+    assert (usage.failure_saves_count, usage.failure_saves_bytes) == (1, 3)
+
+
+def test_version_read_from_the_install_when_the_game_does_not_start(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("no save")
+    pytester.makepyfile("def test_one(game):\n    pass\n")
+    run("--run-game", "--ck3-save", "s")
+    assert "- Game version: unknown\n" in _report(pytester)
+
+    sys.modules["puppetking.game"].installed_version = lambda: "1.21.1.1"
+    run("--run-game", "--ck3-save", "s")
+    assert "- Game version: 1.21.1.1\n" in _report(pytester)
+
+
+# --- Failure capture ----------------------------------------------------------
+
+FAILING_TEST = """
+def test_boom(game):
+    assert False
+"""
+
+
+def _captures_dir(pytester) -> Path:
+    return pytester.path / "puppetking-results" / "report-files" / "captures"
+
+
+def test_failure_capture_before_the_failure_save(pytester, run, fake_game):
+    pytester.makepyfile(test_a=FAILING_TEST)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    assert FakeGame.order == ["capture", "save"]
+    image = _captures_dir(pytester) / "test_a_test_boom_failure.webp"
+    assert image.read_text(encoding="utf-8") == "WEBP 80 1920x1080 image 1"
+    assert [p.name for p in _captures_dir(pytester).iterdir()] == [image.name]
+    section = _section(_report(pytester), "test_boom")
+    link = "report-files/captures/test_a_test_boom_failure.webp"
+    assert f"Failure capture: [test_a_test_boom_failure.webp](<{link}>)" in section
+    assert "#### Captures" not in section
+
+
+def test_failure_capture_with_no_failure_save(pytester, run, fake_game):
+    pytester.makepyfile(FAILING_TEST)
+    run("--run-game", "--ck3-save", "s", "--ck3-no-failure-save").assert_outcomes(failed=1)
+    assert FakeGame.order == ["capture"]
+    assert "Failure capture: [" in _report(pytester)
+
+
+def test_failure_capture_after_an_earlier_failure_save_failed(pytester, run, fake_game):
+    FakeGame.save_error = RuntimeError("disk full")
+    pytester.makepyfile("def test_a(game):\n    assert 0\n\ndef test_b(game):\n    assert 0\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=2)
+    assert FakeGame.order == ["capture", "save", "capture"]
+
+
+def test_failure_capture_option_off(pytester, run, fake_game):
+    pytester.makepyfile(FAILING_TEST)
+    run("--run-game", "--ck3-save", "s", "--ck3-no-failure-capture").assert_outcomes(failed=1)
+    assert FakeGame.order == ["save"]
+    assert "No failure capture: turned off with --ck3-no-failure-capture" in _report(pytester)
+
+
+@pytest.mark.parametrize("case", ["extra", "closed", "error", "no screen"])
+def test_no_failure_capture_gives_the_reason(pytester, run, fake_game, monkeypatch, case):
+    if case == "extra":
+        monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow"])
+        reason = 'the screen extra is not installed (pip install "puppetking[screen]")'
+    elif case == "closed":
+        FakeGame.process_returncode = 3
+        reason = "the game process had exited (code 3)"
+    elif case == "error":
+        FakeScreen.error = RuntimeError("no frame")
+        reason = "capture failed: RuntimeError: no frame"
+    else:
+        reason = "the game window was not found"
+    body = "    game.screen = None\n" if case == "no screen" else ""
+    pytester.makepyfile(f"def test_boom(game):\n{body}    assert 1 == 2\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    section = _section(_report(pytester), "test_boom")
+    assert f"No failure capture: {reason}" in section
+    assert "assert 1 == 2" in section
+    if case != "closed":
+        assert "Failure save: [" in section
+    assert not _captures_dir(pytester).exists()
+
+
+def test_failure_captures_of_look_alike_tests_have_their_own_file(pytester, run, fake_game):
+    pytester.makepyfile(
+        test_a="""
+import pytest
+
+@pytest.mark.parametrize("text", ["a b", "a/b", "A?b"])
+def test_x(game, text):
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=3)
+    assert sorted(p.name for p in _captures_dir(pytester).iterdir()) == [
+        "test_a_test_x_A_b_3_failure.webp",
+        "test_a_test_x_a_b_2_failure.webp",
+        "test_a_test_x_a_b_failure.webp",
+    ]
+
+
+def test_capture_left_by_a_text_wait_stays_under_captures(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_waits(game):  # what expect_text leaves behind on a timeout
+    path = game.output / "captures" / "failure_1.png"
+    game.screen.captures.append(types.SimpleNamespace(path=path, step=game.current_step))
+    raise AssertionError("text not found")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    section = _section(_report(pytester), "test_waits")
+    assert "Failure capture: [" in section
+    captures = section.split("#### Captures")[1]
+    assert "failure_1.png" in captures
+    assert "webp" not in captures
+
+
+def test_no_failure_capture_for_passed_setup_or_offline_failures(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def broken(game):
+    raise RuntimeError("setup")
+
+def test_passes(game):
+    pass
+
+def test_setup(broken):
+    pass
+
+def test_offline():
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1, errors=1)
+    assert FakeGame.order == []
+    assert "ailure capture" not in _report(pytester)
+
+
+# --- Steps of each test -------------------------------------------------------
+
+
+@pytest.fixture
+def reported(monkeypatch) -> dict:
+    """Test records given to the report, by test name."""
+    records: dict = {}
+    write = plugin.write_report
+
+    def _spy(path, run_info, tests):
+        records.clear()
+        records.update({t.nodeid.split("::")[-1]: t for t in tests})
+        records["run"] = run_info
+        return write(path, run_info, tests)
+
+    monkeypatch.setattr(plugin, "write_report", _spy)
+    return records
+
+
+def test_steps_in_order_with_names_and_one_entry_per_action(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_steps(game):
+    game.run("observe")
+    with game.step("outer"):
+        with game.step("inner"):
+            game.advance(3)
+        game.wait(2)
+    game.save("end")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    record = reported["test_steps"]
+    assert [(s.number, s.kind, s.steps, s.phase) for s in record.steps] == [
+        (1, "run", (), "body"),
+        (2, "advance", ("outer", "inner"), "body"),
+        (3, "wait", ("outer",), "body"),
+        (4, "save", (), "body"),
+    ]
+    advance, wait, save = record.steps[1:]
+    assert (advance.date_before, advance.date_after, advance.days) == ("1066.9.15", "1066.9.18", 3)
+    assert [c.text for c in wait.commands] == ["tick_day 1", "tick_day 1"]
+    assert save.saved_file == pytester.path / "puppetking-results" / "end.ck3"
+    assert save.saved_bytes == 10
+    assert (record.failed_step, record.failed_in_step, record.failed_phase) == (None, False, None)
+
+
+def test_failure_save_is_not_a_step(pytester, run, fake_game, reported):
+    pytester.makepyfile("def test_a(game):\n    game.run('observe')\n    assert 0\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    record = reported["test_a"]
+    assert [s.kind for s in record.steps] == ["run"]
+    assert (record.failed_step, record.failed_in_step, record.failed_phase) == (1, False, "body")
+
+
+def test_where_a_test_failed(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def cleaned(game):
+    game.run("prepare")
+    yield game
+    game.run("clean up")
+
+def test_in_step(cleaned):
+    cleaned.wait(1, error=RuntimeError("not found"))
+
+def test_wrapped(game):  # like expect_text: raise ... from None
+    try:
+        game.wait(1, error=RuntimeError("not found"))
+    except RuntimeError:
+        raise AssertionError("text not found") from None
+
+def test_after_expected_error(cleaned):
+    with pytest.raises(RuntimeError):
+        cleaned.wait(1, error=RuntimeError("expected"))
+    assert False
+
+def test_before_any_step(game):
+    assert False
+
+def test_in_teardown(game, request):
+    request.addfinalizer(lambda: game.wait(1, error=RuntimeError("late")))
+    game.run("observe")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=4, errors=1)
+
+    def where(name):
+        r = reported[name]
+        return (r.failed_step, r.failed_in_step, r.failed_phase)
+
+    assert where("test_in_step") == (2, True, "body")
+    assert [(s.kind, s.phase, s.ok) for s in reported["test_in_step"].steps] == [
+        ("run", "setup", True),
+        ("wait", "body", False),
+        ("run", "teardown", True),
+    ]
+    assert reported["test_in_step"].steps[1].error == "RuntimeError: not found"
+    assert where("test_wrapped") == (1, True, "body")
+    assert where("test_after_expected_error") == (2, False, "body")
+    assert where("test_before_any_step") == (None, False, "body")
+    assert where("test_in_teardown") == (2, True, "teardown")
+
+
+def test_failed_reload_is_the_step_that_failed(pytester, run, fake_game, reported):
+    FakeGame.reload_error = RuntimeError("menu not found")
+    pytester.makepyfile(FRESH_TESTS)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, errors=2)
+    fresh = reported["test_fresh"]
+    assert (fresh.failed_step, fresh.failed_in_step, fresh.failed_phase) == (1, True, "setup")
+    assert [(s.kind, s.steps, s.ok) for s in fresh.steps] == [("reload", (), False)]
+    assert fresh.uses_game
+    last = reported["test_last"]
+    assert (last.failed_step, last.failed_phase, last.uses_game) == (None, "setup", False)
+    assert last.steps == []
+
+
+def test_steps_of_the_fixtures_that_follow_the_launch(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture(scope="module")
+def prepared(game):
+    game.run("prepare")
+
+def test_first(prepared, game):
+    game.run("observe")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    assert [(s.label, s.phase) for s in reported["test_first"].steps] == [
+        ("prepare", "setup"),
+        ("observe", "body"),
+    ]
+
+
+def test_previous_game_test_and_skip_reason(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+def test_a(game):
+    pass
+
+def test_offline():
+    pass
+
+@pytest.mark.skip(reason="needs a count")
+def test_skipped(game):
+    pass
+
+@pytest.mark.xfail(reason="known bug")
+def test_expected(game):
+    assert False
+
+def test_b(game):
+    pytest.skip("not today")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2, skipped=2, xfailed=1)
+    nodeid = "test_previous_game_test_and_skip_reason.py::"
+    assert {k: (r.uses_game, r.previous_test) for k, r in reported.items() if k != "run"} == {
+        "test_a": (True, None),
+        "test_offline": (False, None),
+        "test_skipped": (False, None),
+        "test_expected": (True, nodeid + "test_a"),
+        "test_b": (True, nodeid + "test_expected"),
+    }
+    assert reported["test_skipped"].skip_reason == "needs a count"
+    assert reported["test_expected"].skip_reason == "known bug"
+    assert reported["test_expected"].failed_phase is None
+    assert reported["test_b"].skip_reason == "not today"
+    assert reported["test_a"].skip_reason is None
+
+
+def test_game_errors_go_to_the_step_that_saw_them(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("err:first")
+    game.run("quiet")
+    game.error_lines.append("after the last step")
+    assert False
+
+def test_b(game):
+    game.error_lines.append("late")
+    game.run("next")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1)
+    assert [s.game_errors for s in reported["test_a"].steps] == [["first"], []]
+    assert reported["test_a"].game_errors == ["first", "after the last step"]
+    assert [s.game_errors for s in reported["test_b"].steps] == [["late"]]
+
+
+def test_error_while_collecting_steps_changes_no_result(
+    pytester, run, fake_game, reported, monkeypatch
+):
+    def _broken(self, game):
+        raise RuntimeError("collector")
+
+    monkeypatch.setattr(plugin.StepCollector, "attach", _broken)
+    pytester.makepyfile("def test_a(game):\n    game.run('observe')\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    assert reported["test_a"].steps == []
+    assert "- `observe`" in _report(pytester)

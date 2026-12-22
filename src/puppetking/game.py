@@ -56,6 +56,10 @@ _SHORT_ADVANCE_DAYS = 10
 # silenced debug.log for 15 min, and tick_day with the console open left the date stuck).
 _STALL_AFTER = 90.0
 _MIN_PROBE_WAIT = 1.0
+# Version of the installed game, relative to the install folder. The path and the key are
+# those read by ck3-tiger; not checked on a real install by Puppet King yet [?].
+_LAUNCHER_SETTINGS = Path("launcher") / "launcher-settings.json"
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
@@ -218,6 +222,23 @@ def find_exe() -> Path:
     return DEFAULT_STEAM_EXE
 
 
+def installed_version(exe: Path | None = None) -> str | None:
+    """Return the version of the installed game (e.g. ``"1.21.1.1"``), or ``None``.
+
+    Reads ``rawVersion`` in ``launcher/launcher-settings.json`` of the install folder of
+    ``exe`` (default: ``find_exe()``). Never raises: an unreadable file or an unexpected
+    content gives ``None``.
+    """
+    try:
+        target = Path(exe) if exe is not None else find_exe()
+        settings = target.parent.parent / _LAUNCHER_SETTINGS
+        data = json.loads(settings.read_text(encoding="utf-8-sig"))
+        match = _VERSION_RE.search(str(data["rawVersion"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return match.group(0) if match else None
+
+
 def _known_documents_dir() -> Path:
     """Query Windows for the real Documents folder via ``SHGetKnownFolderPath``."""
     try:
@@ -348,6 +369,7 @@ class Game:
         self.date = date  # in-game date tracked by the pilot
         self.save_name: str | None = None
         self.save_date: str | None = None
+        self.game_version: str | None = None
         self._console_scancode = _validate_console_scancode(console_scancode)
         self.hwnd: int | None = None
         self._keys: keys.WindowMessages | None = None
@@ -370,6 +392,7 @@ class Game:
         self._listeners: list[object] = []
         self._mods_hash: str | None = None
         self._series: Series | None = None
+        self._saves_written: list[Path] = []
 
     # --- timings -------------------------------------------------------------
     @property
@@ -433,6 +456,7 @@ class Game:
                 series=series.name if series is not None else None,
                 run=series.run if series is not None else None,
                 scenario=series.current_scenario if series is not None else None,
+                game=self.game_version,
                 days=days,
                 seconds_per_day=seconds_per_day,
                 save=extra.get("save"),
@@ -460,17 +484,21 @@ class Game:
             return
         self._timing_depth = 1
         try:
+            self._notify("on_action_start", kind, label)  # before the clock starts
             token = self._begin(kind, label)
         except BaseException:
             self._timing_depth = 0
             raise
-        ok = False
+        error: BaseException | None = None
         try:
             yield extra
-            ok = True
+        except BaseException as exc:
+            error = exc
+            raise
         finally:
             self._timing_depth = 0
-            self._end(token, kind, ok, **extra)
+            record = self._end(token, kind, error is None, **extra)
+            self._notify("on_action_end", record, error, extra)
 
     # --- launch --------------------------------------------------------------
     @classmethod
@@ -614,12 +642,14 @@ class Game:
         )
         game.save_name = save
         game.save_date = initial_date
+        game.game_version = installed_version(exe)
         game._background = background
         game._previous_window = previous_window
         game._dlc_load_created = dlc_load if (mods and dlc_created) else None
         if series is not None:
             game._series = series
             series._log = game._log
+            series._game_version = game.game_version
             game._listeners.append(series)
         save_label = Path(save).name
         active_token: tuple[int, int | None, str, float] | None = None
@@ -900,8 +930,10 @@ class Game:
         line does not appear within ``timeout`` seconds, or ``PilotError`` if
         the probe command is not confirmed.
         """
-        with self._timed("response", command):
-            return self._response(command, timeout)
+        with self._timed("response", command) as extra:
+            reply = self._response(command, timeout)
+            extra["reply"] = reply
+            return reply
 
     def _response(self, command: str, timeout: float = 60) -> str:
         target = command.strip()
@@ -1282,6 +1314,7 @@ class Game:
                     time.sleep(0.5)
             else:
                 raise PilotError(f"could not move {target}")
+            self._saves_written.append(dest)
             extra["size_bytes"] = dest.stat().st_size
             return dest
 

@@ -63,6 +63,7 @@ Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`,
 | `date` | `str \| None` | In-game date (`YYYY.M.D`) tracked by the pilot. |
 | `save_name` | `str \| None` | Name of the starting save passed to `Game.launch()` (without `.ck3`), or `None` if not launched via `Game.launch()`. |
 | `save_date` | `str \| None` | Initial in-game date (`YYYY.M.D`) read from the starting save header on `Game.launch()`, or `None`. |
+| `game_version` | `str \| None` | Version of the installed game read on `Game.launch()` (see [measured facts](measured-facts.md#not-yet-measured-)), or `None` when it cannot be read. Also written in the `game` field of the timing journal. |
 | `hwnd` | `int \| None` | Win32 handle of the CK3 window. |
 | `screen` | `Screen \| None` | Screen capture and OCR helper (`output_dir` set to `output / "captures"`). |
 | `mouse` | `Mouse \| None` | Mouse loan coordinator initialized with `mouse_policy`. |
@@ -261,6 +262,18 @@ def close(self) -> Report
 ```
 
 Terminate CK3 and restore all player files through the guardian. Called automatically when exiting a `with` block (`__enter__` / `__exit__`). Idempotent: subsequent calls return the existing `self.report`.
+
+---
+
+### Steps in the report data
+
+With `--run-game`, the pytest plugin also builds the ordered list of what each test did, in `TestRecord.steps` (`puppetking.report`), as `TraceStep` objects (`puppetking.trace`). `report.md` does not show it; it is the data of the HTML report. Nothing more is sent to the game to collect it, and an error while collecting never changes a test result.
+
+- One entry per `reload`, `run`, `response`, `advance`, `wait` (`wait_until` and `expect_text`) or `save`, in the order they started, those of the test's fixtures included. An action called by another one belongs to the outer entry: the commands of an `advance` are in its `commands`. A `step(...)` block is not an entry; its name is in `TraceStep.steps`.
+- Each entry has its kind, label, phase (`setup`, `body` or `teardown`), duration, usual duration when known, result, error, in-game dates before and after as tracked by Puppet King, commands (with their probe mark), and the name and size of a file it saved.
+- `TestRecord.failed_step` is the last step started before the test failed, and `failed_in_step` says whether that step caused the failure. Steps sent later by the teardown of a fixture do not move it. The failure save is not a step.
+- `TraceStep.game_errors` holds the lines that appeared in `error.log` by the end of the step (at most 50). The game writes that file late `[T]`, so **a line can be attached to the step after the one that caused it**. Lines that arrive after the last step of a test are only in `TestRecord.game_errors`.
+- Folder paths are cleaned the same way as in `report.md`.
 
 ---
 
@@ -1123,7 +1136,7 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 pip install "puppetking[pytest]"
 ```
 
-The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and nine options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and these options:
 
 | Option | Meaning |
 |---|---|
@@ -1133,6 +1146,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
+| `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |
@@ -1170,13 +1184,13 @@ def test_gold_is_added(game):
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` give the option values.
 
-When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When a test that uses `game` fails, the plugin saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
+When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When the body of a test that uses `game` fails and the screen extra is installed, the plugin captures the screen to `report-files/captures/<test>_failure.webp` and links to it (pass `--ck3-no-failure-capture` to turn this off); without a capture, the report gives the reason. It then saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
 
 ### Loading and turning off the plugin
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
 
-- the nine options above, listed in `pytest --help`;
+- the options above, listed in `pytest --help`;
 - the `game` and `fresh_save` markers;
 - the `game`, `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` fixtures.
 

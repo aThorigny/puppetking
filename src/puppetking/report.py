@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
+from puppetking.trace import TraceStep
 
 
 @dataclass
@@ -49,7 +51,17 @@ class TestRecord:
     than ``commands`` or ``captures`` are accepted and render without a suffix.
     ``command_probes`` also aligns by index with ``commands``: ``True`` marks a
     probe or separator sent automatically by Puppet King, and a shorter list
-    treats missing entries as ``False``.
+    treats missing entries as ``False``. ``failure_capture`` is the screen at the
+    moment of failure (not repeated in ``captures``); ``failure_capture_note`` says why
+    there is none.
+
+    ``steps`` are the actions of the test on the game, including those of its fixtures.
+    ``failed_step`` is the number of the last step started before the test failed
+    (``None`` if it did not fail, or failed before any step), ``failed_in_step`` whether
+    that step caused the failure, and ``failed_phase`` ``"setup"``, ``"body"`` or
+    ``"teardown"``. ``uses_game`` is ``True`` when the test had the running game, and
+    ``previous_test`` is the test that used it just before. ``skip_reason`` is the
+    reason of a skipped or expected failure.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -68,11 +80,40 @@ class TestRecord:
     command_probes: list[bool] = field(default_factory=list)
     fresh_save: FreshSave | None = None
     timings: list[StepTiming] = field(default_factory=list)
+    failure_capture: Path | None = None
+    failure_capture_note: str | None = None
+    steps: list[TraceStep] = field(default_factory=list)
+    failed_step: int | None = None
+    failed_in_step: bool = False
+    failed_phase: str | None = None
+    uses_game: bool = False
+    previous_test: str | None = None
+    skip_reason: str | None = None
+
+
+@dataclass
+class DiskUsage:
+    """Files written by one run, in bytes. ``test_saves`` leaves the failure saves out."""
+
+    test_saves_count: int = 0
+    test_saves_bytes: int = 0
+    failure_saves_count: int = 0
+    failure_saves_bytes: int = 0
+    captures_count: int = 0
+    captures_bytes: int = 0
+
+    @property
+    def total_bytes(self) -> int:
+        return self.test_saves_bytes + self.failure_saves_bytes + self.captures_bytes
 
 
 @dataclass
 class RunInfo:
-    """Session-level metadata for a Puppet King test run."""
+    """Session-level metadata for a Puppet King test run.
+
+    ``started_at`` is the local start time with its UTC offset. ``game_version`` is
+    the version of the game that ran, ``None`` when it could not be read.
+    """
 
     puppetking_version: str
     save: str | None
@@ -91,6 +132,9 @@ class RunInfo:
     reload_seconds: float = 0.0
     total_seconds: float | None = None
     estimate: str | None = None
+    started_at: datetime | None = None
+    series: str | None = None
+    disk: DiskUsage | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -223,6 +267,40 @@ def format_duration(seconds: float) -> str:
     return f"{minutes} min {rest} s"
 
 
+def format_size(size: int) -> str:
+    """Format a file size in decimal units: ``0.4 MB``, ``167 MB`` or ``1.3 GB``."""
+    if size < 100_000:
+        return f"{size / 1000:.0f} kB" if size >= 1000 else f"{size} bytes"
+    if size < 9_950_000:
+        return f"{size / 1e6:.1f} MB"
+    if size < 999_500_000:
+        return f"{size / 1e6:.0f} MB"
+    return f"{size / 1e9:.1f} GB"
+
+
+def _format_started(started_at: datetime) -> str:
+    text = started_at.strftime("%Y-%m-%d %H:%M:%S")
+    offset = started_at.strftime("%z")
+    return f"{text} {offset[:3]}:{offset[3:5]}" if offset else text
+
+
+def _format_disk(disk: DiskUsage) -> str:
+    parts: list[str] = []
+    if disk.test_saves_count:
+        noun = "save" if disk.test_saves_count == 1 else "saves"
+        parts.append(
+            f"{disk.test_saves_count} {noun} made by tests {format_size(disk.test_saves_bytes)}"
+        )
+    if disk.failure_saves_count:
+        noun = "failure save" if disk.failure_saves_count == 1 else "failure saves"
+        parts.append(f"{disk.failure_saves_count} {noun} {format_size(disk.failure_saves_bytes)}")
+    if disk.captures_count:
+        parts.append(f"captures {format_size(disk.captures_bytes)}")
+    if not parts:
+        return "no save or capture written"
+    return f"{format_size(disk.total_bytes)}: {', '.join(parts)}"
+
+
 def _fresh_save_lines(fresh: FreshSave, output_dir: Path) -> list[str]:
     if fresh.status == "not needed":
         return ["", "Fresh save: not needed, the game had just loaded the starting save"]
@@ -285,8 +363,11 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         "",
         f"- Puppet King: {run.puppetking_version}",
     ]
-    if run.game_version:
-        lines.append(f"- Game version: {run.game_version}")
+    if run.started_at is not None:
+        lines.append(f"- Date: {_format_started(run.started_at)}")
+    if run.series:
+        lines.append(f"- Series: {run.series}")
+    lines.append(f"- Game version: {run.game_version or 'unknown'}")
     lines.extend(
         [
             f"- Save: {run.save or 'none'}",
@@ -306,6 +387,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 f" ({run.reload_count} {noun} reloaded, {format_duration(run.reload_seconds)})"
             )
         lines.append(isolation)
+    if run.disk is not None:
+        lines.append(f"- Disk space: {_format_disk(run.disk)}")
 
     if run.launch_error:
         launch_msg = " ".join(_sanitize(run.launch_error, output_dir).splitlines()).strip()
@@ -397,6 +480,16 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             )
             if test.fresh_save is not None:
                 lines.extend(_fresh_save_lines(test.fresh_save, output_dir))
+            if test.failure_capture is not None:
+                target = Path(test.failure_capture)
+                rel = _relative(target, output_dir)
+                lines.extend(["", f"Failure capture: {_markdown_link(target.name, rel)}"])
+            elif test.failure_capture_note:
+                note = " ".join(
+                    _sanitize(test.failure_capture_note, output_dir).splitlines()
+                ).strip()
+                if note:
+                    lines.extend(["", f"No failure capture: {note}"])
             if test.failure_save is not None:
                 target = Path(test.failure_save)
                 rel = _relative(target, output_dir)
