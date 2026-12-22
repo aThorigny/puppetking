@@ -36,3 +36,58 @@ jobs:
 
       - name: Coverage report
         run: python -m coverage report
+
+      # Only for Codecov (job below): a problem here must not fail the tests.
+      - name: Write coverage XML
+        if: matrix.python-version == '3.12'
+        continue-on-error: true
+        run: python -m coverage xml -o coverage.xml
+
+      - name: Upload coverage XML
+        if: matrix.python-version == '3.12'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 5
+
+  # Shows the coverage on Codecov. The check that blocks is "Coverage report" above.
+  # - No token is stored: the upload is signed with GitHub OIDC. Pull requests from forks get no OIDC token; the action then uploads without one.
+  # - Separate job, so the job that runs the code of a pull request never has "id-token: write". This one only reads files.
+  # - The report comes from the test job: it is unpacked outside the repository folder, so it cannot replace a file there.
+  # - A Codecov outage does not fail the CI (continue-on-error) or keep it waiting (timeout-minutes).
+  codecov:
+    if: github.repository == 'aThorigny/puppetking'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      # The action needs the list of files in the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download coverage XML
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-xml
+          path: ${{ runner.temp }}/coverage
+
+      - name: Upload to Codecov
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          files: ${{ runner.temp }}/coverage/coverage.xml
+          disable_search: true
+          plugins: noop
+          cleanup: true

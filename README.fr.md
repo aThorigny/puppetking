@@ -9,6 +9,7 @@
 **Écrivez en Python des tests de bout en bout et des expériences en jeu pour vos mods et outils CK3, sans risquer vos sauvegardes.**
 
 [![CI](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml/badge.svg)](https://github.com/aThorigny/puppetking/actions/workflows/ci.yml)
+[![Couverture des tests unitaires](https://codecov.io/gh/aThorigny/puppetking/graph/badge.svg "Tests unitaires seulement : les tests dans le vrai jeu ne sont pas comptés")](https://app.codecov.io/gh/aThorigny/puppetking)
 [![PyPI](https://img.shields.io/pypi/v/puppetking)](https://pypi.org/project/puppetking/)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/aThorigny/puppetking/badge)](https://scorecard.dev/viewer/?uri=github.com/aThorigny/puppetking)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18079/badge)](https://www.bestpractices.dev/projects/18079)

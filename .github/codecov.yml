@@ -1,0 +1,18 @@
+# Codecov only informs. The coverage floor that blocks a pull request is
+# "fail_under" in pyproject.toml, checked by the CI workflow.
+coverage:
+  status:
+    project: off
+    patch:
+      default:
+        informational: true
+
+# No inline marks in the "Files changed" tab: code that needs the real game would be marked everywhere.
+github_checks:
+  annotations: false
+
+# One short comment, only when there is something to look at.
+comment:
+  layout: "condensed_header, condensed_files, condensed_footer"
+  hide_project_coverage: true
+  require_changes: "coverage_drop OR uncovered_patch"

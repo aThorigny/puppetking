@@ -2417,6 +2417,23 @@ def test_reload_missing_save_closes_menus_until_clear(tmp_path, monkeypatch):
     assert game.date == "1067.3.1"
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Filename: pk_lab", "pk_lab"),
+        ("  filename :My Save 1066  ", "My Save 1066"),
+        ("Filename: a", "a"),
+        ("Filename: a : b", "a : b"),
+        ("Filename:", None),
+        ("Filename pk_lab", None),
+        ("Old Filename: pk_lab", None),
+    ],
+)
+def test_reload_filename_pattern(line, expected):
+    match = game_mod._RELOAD_FILENAME_RE.match(line)
+    assert (match and match.group(1)) == expected
+
+
 def test_reload_missing_filename_line_closes_menus(tmp_path, monkeypatch):
     game, _ = _game_for_reload(
         tmp_path,
