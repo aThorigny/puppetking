@@ -55,10 +55,10 @@ def _console_save_name(command: str) -> str | None:
 
     Return ``None`` for any other command.
     """
-    verb, _, rest = command.strip().partition(" ")
+    verb, *rest = command.split(None, 1) or [""]
     if verb.casefold() != "save":
         return None
-    return rest.strip().strip('"').strip()
+    return rest[0].strip().strip('"').strip() if rest else ""
 
 
 @dataclass
@@ -162,6 +162,34 @@ class Guardian:
         guardian._copies = {Path(k): Path(v) for k, v in snapshot["copies"].items()}
         guardian._absent = list(snapshot.get("absent", []))
         return guardian
+
+    def why_not_save(self, command: str, typed: Iterable[str] = ()) -> str | None:
+        """Return why a console ``save`` could destroy a player save, or ``None`` if it cannot.
+
+        Only the loaded save and the autosaves have a backup. ``typed`` are the console
+        commands already sent during the run, which may write their own saves again.
+        """
+        name = _console_save_name(command)
+        if name is None:
+            return None
+        if not name:
+            return "without a name, the game chooses the file and may overwrite one of your saves"
+        if any(char in name for char in '/\\:"'):
+            return "the name must not contain a path or quotes"
+        # How the game reads spaces or a typed extension is not known: check every reading.
+        readings = {name, name.split()[0]}
+        readings |= {reading[:-4] for reading in readings if reading.casefold().endswith(".ck3")}
+        safe = {path.name.casefold() for path in self._copies if path.parent == self.saves_dir}
+        safe |= {
+            f"{earlier}.ck3".casefold()
+            for earlier in map(_console_save_name, typed)
+            if earlier and f"{earlier}.ck3".casefold() not in {n.casefold() for n in self._snapshot}
+        }
+        for reading in sorted(readings):
+            target = self.saves_dir / f"{reading}.ck3"
+            if target.name.casefold() not in safe and target.exists():
+                return f"{target.name} already exists in 'save games' and has no backup"
+        return None
 
     def move_run_save(self, src: Path, dest: Path) -> Path | None:
         """Move a save written by the run to ``dest``; return the older file kept, if any."""

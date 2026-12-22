@@ -807,6 +807,9 @@ class Game:
         ``effect debug_log_date=yes`` when repeating that probe) so the command
         is confirmed through ``console_history.txt`` like any other. The
         separator is also recorded in ``self.history`` with ``probe=True``.
+
+        Refuses a ``save`` command that could overwrite a player save: without a name,
+        with a path, or with the name of a save that has no backup.
         """
         with self._timed("run", command):
             self._run(command, timeout, probe=False)
@@ -814,6 +817,12 @@ class Game:
     def _run(self, command: str, timeout: float = 15, probe: bool = False) -> None:
         if "\n" in command or not command.strip():
             raise ValueError("expected a single non-empty line command")
+        refusal = self.guardian.why_not_save(command, [entry.command for entry in self.history])
+        if refusal is not None:
+            raise PilotError(
+                f"command {command!r} not sent: {refusal}; "
+                'use game.save("<new name>") instead, which moves the save to the output folder'
+            )
         self._ensure_alive()
         target = command.strip()
         hist_path = self.guardian.user_dir / "console_history.txt"

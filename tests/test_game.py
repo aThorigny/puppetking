@@ -1573,6 +1573,21 @@ def test_save_works_when_the_output_is_on_another_drive(tmp_path, monkeypatch):
     assert list(game.guardian.saves_dir.iterdir()) == []
 
 
+@pytest.mark.parametrize("command", ["save", "save campaign"])
+def test_run_does_not_type_a_save_that_may_hit_a_player_save(tmp_path, monkeypatch, command):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guardian.saves_dir / "campaign.ck3", "player")
+    guardian.protect()
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    typed: list[str] = []
+    monkeypatch.setattr(game, "_type_command", typed.append)
+    with pytest.raises(PilotError, match="not sent"):
+        game.run(command, timeout=0)
+    assert typed == []
+
+
 # --- Error log ---------------------------------------------------------------
 
 

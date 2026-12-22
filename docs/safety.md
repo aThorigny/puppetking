@@ -12,6 +12,12 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
 5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup.
 
+## Console `save` Commands
+
+`Guardian` backs up only the loaded save and the autosaves, because copying every save could take many gigabytes. So `game.run("save ...")` is refused when it could overwrite another of your saves: without a name, with a path, or with the name of a save that is already in `save games`. Use `game.save("<name>")`, which checks the name and moves the save to `output`.
+
+This check covers the commands typed by Puppet King. It cannot see a save made with the mouse or the keyboard in the pause menu, or a `save` line inside a file run by the game with the console command `run <file>.txt`.
+
 ## Files Already in the Output Folder
 
 The output folder can hold one of your own saves: `Guardian` moves every save that appeared in `save games` during a run there, whoever wrote it. So Puppet King never replaces a file it does not recognise:

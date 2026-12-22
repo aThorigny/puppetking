@@ -100,6 +100,8 @@ Confirmation always comes from `console_history.txt` (flushed immediately). If `
 
 Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
 
+A console `save` that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), a name with a path, or the name of a save that already exists in `save games` without a backup. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
+
 #### `Game.response`
 
 ```python

@@ -280,3 +280,51 @@ def test_guardian_keeps_a_different_dlc_load_already_in_the_output(tmp_path):
     kept = [p.name for p in output.iterdir() if "_kept" in p.name]
     assert kept == ["dlc_load.created_kept1.json"]
     assert (output / kept[0]).read_text(encoding="utf-8") == "{mine}"
+
+
+# --- console `save` commands ----------------------------------------------------
+@pytest.fixture
+def protected(tmp_path) -> Guardian:
+    saves = tmp_path / "ck3" / "save games"
+    for name in ("loaded", "autosave_1", "My_Campaign", "old game", "My"):
+        _write(saves / f"{name}.ck3", "player")
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect(loaded_save=saves / "loaded.ck3")
+    return guardian
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "save",
+        " SAVE ",
+        "save\tMy_Campaign",
+        'save ""',
+        "save My_Campaign",
+        "save  My_Campaign ",
+        "save My_Campaign.ck3",
+        'save "My_Campaign"',
+        "save old game",
+        "save My other name",
+        "save ../last_save",
+        "save ..\\last_save",
+        "save C:last_save",
+    ],
+)
+def test_a_console_save_that_may_hit_a_player_save_is_refused(protected, command):
+    assert protected.why_not_save(command)
+    assert protected.why_not_save(command, [command])  # typed before: still not the run's own
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["save checkpoint", "save loaded", "save autosave_1", "observe", "save_all", "run save.txt"],
+)
+def test_other_commands_are_allowed(protected, command):
+    assert protected.why_not_save(command) is None
+
+
+def test_a_run_may_write_its_own_save_again(protected):
+    _write(protected.saves_dir / "checkpoint.ck3", "run")
+    assert protected.why_not_save("save checkpoint") is not None
+    assert protected.why_not_save("save checkpoint", ["observe", "save checkpoint"]) is None
