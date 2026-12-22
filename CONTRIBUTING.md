@@ -28,6 +28,8 @@ python -m coverage run -m pytest -q
 python -m coverage report
 ```
 
+CI also sends the result to [Codecov](https://app.codecov.io/gh/aThorigny/puppetking), which feeds the README badge and may comment on a pull request when new lines are not covered. Codecov never blocks a pull request: only `fail_under` does. The figure counts unit tests only, not the [in-game tests](#in-game-tests), so an uncovered line may still be exercised in the real game.
+
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
 ### In-game tests
