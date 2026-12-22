@@ -135,6 +135,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
 | Chronométrage des séries, estimation de durée, fichier de progression et alertes Discord en option ([Chronométrage](docs/timing.md)) | — |
 | Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
+| Ménage des anciens essais en option, avec aperçu, limite de taille et sauvegardes compressées ([Espace disque](docs/disk-space.md)) | — |
 | Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
 | Tests sans code, dans un petit fichier TOML : `python -m puppetking run` ([Scénarios](docs/scenarios.md), en anglais) | — |
 | Enregistrer un test : tapez vos commandes dans la console du jeu et obtenez le fichier de scénario, `python -m puppetking record` ([Enregistrement](docs/recording.md), en anglais) | — |

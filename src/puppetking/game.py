@@ -31,7 +31,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
-from . import dates, keys, timing
+from . import dates, keys, output_files, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
 from .save import _HEADER_RE
@@ -39,6 +39,7 @@ from .console_rules import can_be_typed
 from .system_tool import system_tool
 
 if TYPE_CHECKING:
+    from .cleanup import CleanupPolicy
     from .series import Series
 
 DEFAULT_STEAM_EXE = Path(
@@ -336,6 +337,21 @@ def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
     return missing
 
 
+def _clean_output(output: Path, policy: CleanupPolicy) -> None:
+    """Clean ``output`` before a launch; a problem is logged and never raised."""
+    from .cleanup import run_cleanup
+    from .status import _append_log
+
+    if not output.is_dir():
+        return
+    try:
+        blocked = run_cleanup(output, policy).blocked
+    except Exception as exc:  # noqa: BLE001
+        blocked = f"{type(exc).__name__}: {exc}"
+    if blocked is not None:
+        _append_log(output, f"cleanup skipped: {blocked}")
+
+
 def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
@@ -520,6 +536,7 @@ class Game:
         console_scancode: int = keys.SC_CONSOLE,
         ocr_language: str = "auto",
         series: Series | None = None,
+        cleanup: CleanupPolicy | None = None,
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
 
@@ -529,6 +546,9 @@ class Game:
 
         When ``series`` is given, every completed timing record for this session
         is tagged with the series metadata and appended to ``series.journal``.
+
+        When ``cleanup`` is given, files of old runs are deleted from ``output``
+        before the launch. A cleanup that fails is logged and never stops the run.
         """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
@@ -575,6 +595,8 @@ class Game:
             raise PilotError(
                 f"output directory cannot be inside 'save games': {output_path}"
             )
+        if cleanup is not None and cleanup.active:
+            _clean_output(output_path, cleanup)
         guardian = Guardian(user_dir, output_path / "_guardian_backup")
         total_bytes = sum(
             path.stat().st_size for path in guardian.files_to_copy(loaded_save=save_file)
@@ -727,6 +749,14 @@ class Game:
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with (self.output / "pilot_log.txt").open("a", encoding="utf-8") as f:
             f.write(f"[{timestamp}] {msg}\n")
+
+    def _record_output(self, path: Path, kind: str) -> None:
+        """Record a file written by this run, so that a later cleanup recognises it."""
+        try:
+            output_files.record_file(self.output, path, kind)
+        except Exception as exc:  # noqa: BLE001
+            with suppress(Exception):
+                self._log(f"{path.name} not recorded: {type(exc).__name__}: {exc}")
 
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
@@ -1330,6 +1360,7 @@ class Game:
                 raise PilotError(f"could not move {target}")
             self._saves_written.append(dest)
             extra["size_bytes"] = dest.stat().st_size
+            self._record_output(dest, "save")
             return dest
 
     def _open_pause_menu(self, menu_timeout: float) -> tuple[int, int]:
@@ -1586,6 +1617,8 @@ class Game:
         if self.screen is not None:
             with suppress(Exception):
                 self.screen.close()
+            for capture in getattr(self.screen, "captures", ()):
+                self._record_output(Path(capture.path), "capture")
         if self.process.poll() is None:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.

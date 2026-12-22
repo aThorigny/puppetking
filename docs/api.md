@@ -30,6 +30,7 @@ def launch(
     console_scancode: int = 0x29,
     ocr_language: str = "auto",
     series: Series | None = None,
+    cleanup: CleanupPolicy | None = None,
 ) -> Game
 ```
 
@@ -48,6 +49,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
+| `cleanup` | `None` | A [`CleanupPolicy`](#cleanup): delete or compress files of old runs in `output` before the launch. A cleanup that fails is written to `pilot_log.txt` and never stops the run. |
 
 Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
@@ -341,6 +343,42 @@ def read_status(folder: str | Path) -> dict[str, Any] | None
 ```
 
 Return the content of `status.json` in `folder` plus a `stale` flag (true when the file says `running` or `stalled` but the process that wrote it is gone, or its process id now belongs to another program), or `None` when there is no readable `status.json`. Fields: [Following a Running Series](timing.md#following-a-running-series).
+
+## Cleanup
+
+Delete or compress the files of old runs in an output folder. What is concerned and what is never touched: [Disk Space and Old Runs](disk-space.md).
+
+### `CleanupPolicy`
+
+```python
+CleanupPolicy(
+    max_runs: int | None = None,
+    max_age_days: float | None = None,
+    max_size: int | str | None = None,
+    compress: bool = False,
+    keep: tuple[str, ...] = (),
+)
+```
+
+`max_size` is a number of bytes or a text such as `"5GB"`; `keep` holds file name patterns. Raises `ValueError` or `TypeError` for an invalid limit. A policy without any limit does nothing.
+
+### `plan_cleanup`
+
+```python
+def plan_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupPlan
+```
+
+Return what a cleanup would do, without changing anything. `CleanupPlan` has `folder`, `blocked` (why nothing can be cleaned, or `None`), the lists `delete`, `compress`, `over_size`, `kept` and `unknown`, `recorded_size`, and `excess` (bytes over `max_size` that cannot be freed). Each item has `path`, `size` and `reason`.
+
+### `run_cleanup`
+
+```python
+def run_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupResult
+```
+
+Make the plan again and apply it, checking each file again just before touching it. `CleanupResult` has `folder`, `blocked`, the lists `deleted`, `compressed` and `kept`, and `freed` (bytes). Raises `ValueError` when the policy has no limit or the folder cannot be an output folder, and `OSError` when it cannot be read.
+
+---
 
 ## `check_load` and `LoadCheckResult`
 
@@ -1248,6 +1286,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore the player files and end the run. See [Testing a Mod with pytest](pytest.md#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-update-snapshots` | Write the reference files of [`ck3_snapshot`](#reference-files-ck3_snapshot) that are missing or different, instead of failing. |
+| `--ck3-max-runs N`, `--ck3-max-age-days DAYS`, `--ck3-max-size SIZE`, `--ck3-compress` | Before the launch, clean the output folder with this [`CleanupPolicy`](#cleanup). Off by default. |
 
 ```python
 def test_console_answers(game):
@@ -1364,3 +1403,15 @@ python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output DI
 ```
 
 Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).
+
+```bash
+python -m puppetking clean FOLDER [--max-runs N] [--max-age-days DAYS] [--max-size SIZE] [--compress] [--keep PATTERN ...] [--apply]
+```
+
+Show which files of old runs a cleanup of `FOLDER` would delete or compress, or do it with `--apply`. See [Disk Space and Old Runs](disk-space.md).
+
+```bash
+python -m puppetking unpack ARCHIVE [--output FILE]
+```
+
+Write back the save held in a `.ck3.gz` archive. Never replaces a file, and keeps the archive.
