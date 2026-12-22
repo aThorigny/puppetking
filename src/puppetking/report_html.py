@@ -1,0 +1,244 @@
+"""HTML report generator for Puppet King pytest runs.
+
+Writes ``report.html``: one page with its style, script, logo and data inside, which
+opens by double-click without a server. It uses the same :class:`RunInfo` and
+:class:`TestRecord` objects as ``report.md``.
+
+Names, commands, errors and log lines come from tests, mods and the game, so none of
+them is trusted. They reach the page as JSON in a data block with ``<``, ``>`` and ``&``
+escaped, the script only ever turns them into text nodes, and a Content-Security-Policy
+allows nothing but this page's own script and style: no network request is possible.
+
+This module is pure Python (no pytest, ``puppetking.game``, or Windows imports)
+so it can be tested and used independently.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import re
+from collections.abc import Callable
+from importlib import resources
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from puppetking.report import RunInfo, TestRecord, _sanitize
+
+_SCRIPTS = ("texts.js", "list.js", "main.js")
+_ERROR_LINES_MAX = 50
+_TEXT_MAX = 4000
+
+_Clean = Callable[[str], str]
+
+
+def _cleaner(output_dir: Path) -> _Clean:
+    """Return the path cleaning of ``report.md``, remembering texts already seen."""
+    seen: dict[str, str] = {}
+
+    def clean(text: str) -> str:
+        text = str(text)
+        if "/" not in text and "\\" not in text:
+            return text
+        if text not in seen:
+            seen[text] = _sanitize(text, output_dir)
+        return seen[text]
+
+    return clean
+
+
+def _shorten(text: str) -> str:
+    if len(text) <= _TEXT_MAX:
+        return text
+    return f"{text[:_TEXT_MAX]}... ({len(text) - _TEXT_MAX} more characters)"
+
+
+def _text(value: object, clean: _Clean) -> str | None:
+    """Cleaned and shortened text, or ``None`` when there is nothing to show."""
+    if value is None:
+        return None
+    return _shorten(clean(str(value)).strip()) or None
+
+
+def _number(value: float | None) -> float | None:
+    if value is None or not math.isfinite(value):
+        return None
+    return round(float(value), 3)
+
+
+def _lines(lines: list[str], clean: _Clean) -> dict[str, Any]:
+    return {
+        "shown": [_shorten(clean(line)) for line in lines[:_ERROR_LINES_MAX]],
+        "more": max(0, len(lines) - _ERROR_LINES_MAX),
+    }
+
+
+def _file(path: Path | None, output_dir: Path) -> dict[str, str | None] | None:
+    """Name and relative link of a file; no link when it is outside ``output_dir``."""
+    if path is None:
+        return None
+    target = Path(path)
+    try:
+        inside = target.relative_to(output_dir)
+        if ".." in inside.parts:
+            raise ValueError("leaves the output folder")
+    except ValueError:
+        try:
+            inside = target.resolve().relative_to(Path(output_dir).resolve())
+        except (OSError, ValueError):
+            return {"name": target.name, "href": None}
+    relative = inside.as_posix()
+    return {"name": target.name, "href": quote(relative, safe="/", errors="replace")}
+
+
+def _image(path: Path | None, output_dir: Path) -> dict[str, str | None] | None:
+    """Like :func:`_file`, or ``None`` for a file that the page could not show."""
+    file = _file(path, output_dir)
+    return file if file is not None and file["href"] else None
+
+
+def _disk(run: RunInfo) -> list[dict[str, Any]] | None:
+    disk = run.disk
+    if disk is None:
+        return None
+    parts = [
+        {"key": "saves", "count": disk.test_saves_count, "bytes": disk.test_saves_bytes},
+        {
+            "key": "failureSaves",
+            "count": disk.failure_saves_count,
+            "bytes": disk.failure_saves_bytes,
+        },
+        {"key": "captures", "count": disk.captures_count, "bytes": disk.captures_bytes},
+    ]
+    return [part for part in parts if part["bytes"]]
+
+
+def _guardian(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
+    report = run.guardian
+    if report is None:
+        return {
+            "note": _text(run.guardian_unavailable, clean),
+            "restored": [],
+            "removed": [],
+            "moved": [],
+            "anomalies": [],
+        }
+    return {
+        "note": None,
+        "restored": [clean(name) for name in report.restored],
+        "removed": [clean(name) for name in report.removed],
+        "moved": [Path(path).name for path in report.moved],
+        "anomalies": [_shorten(clean(text)) for text in report.anomalies],
+    }
+
+
+def _run_data(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
+    started = run.started_at
+    return {
+        "puppetking_version": run.puppetking_version,
+        "series": _text(run.series, clean),
+        "started_at": started.isoformat(timespec="seconds") if started is not None else None,
+        "save": _text(run.save, clean),
+        "start_date": run.start_date,
+        "end_date": run.end_date,
+        "game_version": _text(run.game_version, clean),
+        "seconds": _number(run.total_seconds),
+        "estimate": run.estimate,
+        "disk": _disk(run),
+        "isolation": run.isolation,
+        "reload_count": run.reload_count,
+        "reload_seconds": _number(run.reload_seconds),
+        "launch_error": _text(run.launch_error, clean),
+        "guardian": _guardian(run, output_dir, clean),
+        "loading_errors": _lines(run.loading_errors, clean),
+        "mod_loading_errors": _lines(run.mod_loading_errors, clean),
+        "mod_problems": [_shorten(clean(text)) for text in run.mod_problems],
+        "shutdown_errors": _lines(run.shutdown_errors, clean),
+    }
+
+
+def _test_data(test: TestRecord, output_dir: Path, clean: _Clean) -> dict[str, Any]:
+    file, separator, name = test.nodeid.partition("::")
+    failed = next((step for step in test.steps if step.number == test.failed_step), None)
+    slow = any(step.slow for step in test.steps) or any(timing.slow for timing in test.timings)
+    return {
+        "name": clean(name if separator else test.nodeid),
+        "file": clean(file) if separator else "",
+        "outcome": test.outcome,
+        "seconds": _number(test.duration) or 0.0,
+        "slow": slow,
+        "uses_game": test.uses_game,
+        "fresh_save": test.fresh_save is not None and test.fresh_save.status != "failed",
+        "skip_reason": _text(test.skip_reason, clean),
+        "error": _text(test.error, clean),
+        "step_count": len(test.steps),
+        "failed_step": failed.number if failed is not None else None,
+        "failed_in_step": failed is not None and test.failed_in_step,
+        "failed_label": _shorten(failed.label or failed.kind) if failed is not None else None,
+        "failure_capture": _image(test.failure_capture, output_dir),
+        "failure_capture_note": _text(test.failure_capture_note, clean),
+        "failure_save": Path(test.failure_save).name if test.failure_save is not None else None,
+        "failure_save_note": _text(test.failure_save_note, clean),
+        "captures": [_file(path, output_dir) for path in test.captures],
+    }
+
+
+def report_data(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> dict[str, Any]:
+    """Return the data shown by the page: plain values, with cleaned paths."""
+    clean = _cleaner(Path(output_dir))
+    return {
+        "run": _run_data(run, Path(output_dir), clean),
+        "tests": [_test_data(test, Path(output_dir), clean) for test in tests],
+    }
+
+
+def _embed_json(data: object) -> str:
+    """JSON for a ``<script>`` data block: no character of it can end or open a tag."""
+    text = json.dumps(data, separators=(",", ":"), allow_nan=False)
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _page_file(name: str) -> str:
+    return (resources.files("puppetking") / "report_page" / name).read_text(encoding="utf-8")
+
+
+def _source_hash(source: str) -> str:
+    digest = hashlib.sha256(source.encode("utf-8")).digest()
+    return f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
+
+
+def render_html(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
+    """Render the HTML report for a Puppet King test run."""
+    style = _page_file("style.css")
+    script = '"use strict";\n{\n' + "\n".join(_page_file(name) for name in _SCRIPTS) + "}\n"
+    policy = "; ".join(
+        (
+            "default-src 'none'",
+            f"script-src {_source_hash(script)}",
+            f"style-src {_source_hash(style)}",
+            "img-src 'self' file: data:",
+            "base-uri 'none'",
+            "form-action 'none'",
+        )
+    )
+    parts = {
+        "CSP": policy,
+        "STYLE": style,
+        "SCRIPT": script,
+        "DATA": _embed_json(report_data(run, tests, output_dir)),
+    }
+    # One pass: a "{{...}}" inside the data is never replaced.
+    return re.sub(r"\{\{([A-Z]+)\}\}", lambda match: parts[match[1]], _page_file("page.html"))
+
+
+def write_html_report(path: Path, run: RunInfo, tests: list[TestRecord]) -> Path:
+    """Render and write the HTML report to ``path`` in UTF-8."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = render_html(run, tests, output_dir=target.parent)
+    # Line endings must stay as they are: the policy holds the hash of the script and style.
+    target.write_text(content, encoding="utf-8", newline="\n")
+    return target

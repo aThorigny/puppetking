@@ -1,0 +1,169 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #1b1215);
+  --panel: light-dark(#f5f1f2, #261a1e);
+  --ink: light-dark(#22161a, #f3eaec);
+  --soft: light-dark(#68575c, #c8b8bd);
+  --line: light-dark(#ddd2d5, #44333a);
+  --edge: light-dark(#8a767c, #85717a);
+  --wine: #7a1424;
+  --gold: #e3b53b;
+  --focus: light-dark(#8a5a00, #e3b53b);
+  --pick: light-dark(#f8e8ba, #54421a);
+  --bar: light-dark(#a07d86, #8f6f78);
+  --bad: light-dark(#a8220d, #ff9a83);
+  --badbg: light-dark(#fdebe6, #43201a);
+  --ok: light-dark(#14694f, #74cfae);
+  --slow: light-dark(#7a4d00, #f0bd55);
+  --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  overflow-x: clip;
+}
+h1, h2, h3, p, dl, dd, ul, ol, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.08; font-weight: 650; letter-spacing: -.02em; }
+h2 { font-size: 21px; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
+h3 { font-size: 16px; font-weight: 650; }
+a { color: inherit; text-underline-offset: 3px; }
+code, pre { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; background: var(--panel); padding: 10px 12px; border-radius: 4px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--bg);
+  text-decoration: none;
+  cursor: pointer;
+}
+button:hover, .button:hover { border-color: var(--ink); }
+.button.go { background: var(--wine); color: #fff; border-color: var(--wine); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.wrap { max-width: 1320px; margin: auto; padding-inline: max(16px, 3vw); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row:empty { display: none; }
+.soft { color: var(--soft); }
+.small { font-size: 14px; }
+.bad { color: var(--bad); }
+.slow { color: var(--slow); font-weight: 600; }
+.notice { padding-block: 20px; }
+.status { font-weight: 600; white-space: nowrap; }
+.status.passed { color: var(--ok); }
+.status.failed, .status.error { color: var(--bad); }
+.status.skipped, .status.xfailed, .status.xpassed { color: var(--soft); }
+
+/* Header */
+header { background: var(--wine); color: #fff; }
+header :focus-visible { outline-color: var(--gold); }
+header .wrap {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 20px;
+  align-items: center;
+  padding-block: 26px 24px;
+}
+.logo { width: 72px; height: 72px; grid-row: span 2; }
+header p, header dt { color: #f3d9de; }
+header p { overflow-wrap: anywhere; }
+header dl {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px 24px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #a54a59;
+}
+header dt { font-size: 14px; }
+header dd { font-weight: 600; overflow-wrap: anywhere; }
+main { padding-block: 24px 56px; }
+
+/* List of tests */
+.tests > li { border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.test {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 150px 100px;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 11px 8px;
+  text-decoration: none;
+}
+.test code { font-size: 15px; }
+.test .time { text-align: end; font-variant-numeric: tabular-nums; }
+.track { display: block; height: 7px; }
+.track i { display: block; height: 100%; min-width: 2px; background: var(--bar); border-radius: 2px; }
+.track.is-slow i { background: var(--slow); }
+.failure {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+  margin-block: 0 14px;
+  padding: 18px;
+  background: var(--badbg);
+  border-radius: 6px;
+}
+.failure.is-text { grid-template-columns: minmax(0, 1fr); }
+.failure > div { display: grid; gap: 10px; align-content: start; }
+.failure pre, .error-box pre { background: none; padding: 0; }
+.failure pre { max-height: 22em; overflow: auto; }
+.links li { overflow-wrap: anywhere; }
+.error-box { background: var(--badbg); padding: 12px 14px; border-radius: 6px; margin-block: 0 16px; }
+.error-box b { color: var(--bad); }
+.shot { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; background: #141012; border-radius: 3px; }
+.shot-missing {
+  display: grid;
+  place-content: center;
+  aspect-ratio: 16 / 9;
+  padding: 12px;
+  border: 1px dashed var(--edge);
+  border-radius: 3px;
+  text-align: center;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#sections { margin-top: 28px; }
+details { border-top: 1px solid var(--line); padding-block: 12px; }
+summary { cursor: pointer; font-weight: 650; min-height: 32px; }
+details[open] > :not(summary) { margin-top: 8px; }
+.disk { display: grid; grid-template-columns: minmax(120px, 260px) 1fr 90px; gap: 6px 14px; align-items: center; max-width: 760px; }
+.disk b { text-align: end; font-weight: 600; }
+
+/* Dialogs */
+dialog {
+  width: min(620px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+dialog::backdrop { background: #0009; }
+dialog > * + * { margin-top: 12px; }
+dialog ol { list-style: decimal; padding-inline-start: 24px; }
+
+@media (max-width: 900px) {
+  .failure { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+}
+@media (max-width: 640px) {
+  .test { grid-template-columns: minmax(0, 1fr) auto; }
+  .test > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+  .test .track { display: none; }
+  .logo { width: 48px; height: 48px; }
+  .disk { grid-template-columns: 1fr 90px; }
+  .disk .track { grid-column: 1 / -1; }
+}
+@media (forced-colors: active) {
+  .track i { background: CanvasText; }
+}
