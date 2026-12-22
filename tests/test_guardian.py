@@ -184,7 +184,7 @@ def test_guardian_reports_anomaly_when_moving_created_dlc_load_fails(tmp_path, m
     def _fail_move(*_args, **_kwargs):
         raise OSError("permission denied")
 
-    monkeypatch.setattr(guardian_mod.shutil, "move", _fail_move)
+    monkeypatch.setattr(guardian_mod, "move_file", _fail_move)
 
     report = guardian.restore(output)
     assert report.removed == []
@@ -209,3 +209,74 @@ def test_guardian_same_instance_moves_created_dlc_load(tmp_path):
     assert (output / "dlc_load.created.json").read_text(encoding="utf-8") == content
     assert report.removed == ["dlc_load.json"]
     assert report.anomalies == []
+
+
+# --- files already in the output directory ------------------------------------
+def test_guardian_keeps_a_file_already_in_the_output(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    saves = user_dir / "save games"
+    saves.mkdir(parents=True)
+    _write(output / "campaign.ck3", "player save moved here after a crash")
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(saves / "campaign.ck3", "another save")
+
+    report = guardian.restore(output)
+    assert (output / "campaign.ck3").read_text(encoding="utf-8") == "another save"
+    kept = output / "campaign_kept1.ck3"
+    assert kept.read_text(encoding="utf-8") == "player save moved here after a crash"
+    assert report.moved == [output / "campaign.ck3"]
+    assert report.kept == [kept]
+    assert report.anomalies == []
+
+
+def test_guardian_replaces_a_save_typed_by_an_earlier_run(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    (user_dir / "save games").mkdir(parents=True)
+    for run in ("first", "second", "third"):
+        guardian = Guardian(user_dir, tmp_path / f"backups_{run}")
+        guardian.protect()
+        _write(user_dir / "save games" / "Typed.ck3", f"{run} run")
+        report = guardian.restore(output, commands=["observe", "save Typed"])
+        assert report.kept == []
+    assert (output / "Typed.ck3").read_text(encoding="utf-8") == "third run"
+    assert [p.name for p in output.glob("*.ck3")] == ["Typed.ck3"]
+
+
+def test_guardian_restores_the_rest_when_a_new_save_cannot_be_moved(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(autosave, "overwritten by run")
+    _write(user_dir / "save games" / "locked.ck3", "run save")
+
+    def _locked(*_args):
+        raise PermissionError("open in another program")
+
+    monkeypatch.setattr(guardian_mod, "move_file", _locked)
+    report = guardian.restore(tmp_path / "output")
+    assert autosave.read_text(encoding="utf-8") == "player"
+    assert report.moved == []
+    assert len(report.anomalies) == 1
+    assert "could not move new save locked.ck3" in report.anomalies[0]
+
+
+def test_guardian_keeps_a_different_dlc_load_already_in_the_output(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    user_dir.mkdir()
+    for run, content in enumerate(["{mine}", "{run}", "{run}"]):
+        guardian = Guardian(user_dir, tmp_path / f"backups_{run}")
+        guardian.protect()
+        _write(user_dir / "dlc_load.json", content)
+        report = guardian.restore(output)
+        assert report.removed == ["dlc_load.json"]
+    assert (output / "dlc_load.created.json").read_text(encoding="utf-8") == "{run}"
+    kept = [p.name for p in output.iterdir() if "_kept" in p.name]
+    assert kept == ["dlc_load.created_kept1.json"]
+    assert (output / kept[0]).read_text(encoding="utf-8") == "{mine}"

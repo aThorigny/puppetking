@@ -108,7 +108,8 @@ What happens automatically during the run:
 
 Everything written by the session is collected inside your `output` directory (for example `results/`):
 
-- **`results/<name>.ck3`**: saves created with `game.save("<name>")` (and any other new saves written to `save games` during the run, moved out by `Guardian`).
+- **`results/<name>.ck3`**: saves created with `game.save("<name>")` (and any other new saves written to `save games` during the run, moved out by `Guardian`). A file of the same name that no earlier run wrote is renamed to `<name>_kept1.ck3`, never overwritten.
+- **`results/puppetking-saves.json`**: list of the saves written by your runs, so that running a script again can replace them.
 - **`results/pilot_log.txt`**: timestamped log of operational events (foreground restoration, OCR service restarts, and mouse loans).
 - **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
 - **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).

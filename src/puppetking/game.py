@@ -1227,7 +1227,11 @@ class Game:
             raise WaitTimeout(f"{exc}; read lines: {lines}{image_detail}") from None
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
-        """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""
+        """Write save ``name``, wait for completion, verify its date, and move it to ``output``.
+
+        A ``<name>.ck3`` already in ``output`` is replaced only if it was written by this
+        method; any other file is renamed to ``<name>_kept<N>.ck3``.
+        """
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
             raise ValueError("save name must contain only letters, digits, _ and -")
         target = self.guardian.saves_dir / f"{name}.ck3"
@@ -1260,7 +1264,10 @@ class Game:
             dest = self.output / target.name
             for _ in range(20):  # the game may keep the handle open briefly
                 try:
-                    os.replace(target, dest)
+                    kept = self.guardian.move_run_save(target, dest)
+                    if kept is not None:
+                        with suppress(OSError):
+                            self._log(f"{dest.name} already existed: kept as {kept.name}")
                     break
                 except PermissionError:
                     time.sleep(0.5)
@@ -1542,7 +1549,12 @@ class Game:
                 "close CK3, then follow the recovery guide in docs/safety.md "
                 f"(backups in {self.guardian.backup_dir})."
             )
-        self.report = self.guardian.restore(self.output)
+        self.report = self.guardian.restore(
+            self.output, commands=[entry.command for entry in self.history]
+        )
+        for path in self.report.kept:
+            with suppress(OSError):
+                self._log(f"a file of the output folder had the same name: kept as {path.name}")
         if self._dlc_load_created is not None and self._dlc_load_created.exists():
             try:
                 self._dlc_load_created.unlink(missing_ok=True)

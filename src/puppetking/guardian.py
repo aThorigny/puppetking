@@ -12,18 +12,25 @@ After the game exits, it:
 - moves a newly created ``dlc_load.json`` out of the user directory into the
   output directory (rather than deleting it) if it did not exist before launch;
 - moves newly created saves out of ``save games`` into an output directory so
-  they do not clutter the player's saves or sync to Steam Cloud;
+  they do not clutter the player's saves or sync to Steam Cloud. A file of the same
+  name already there is renamed, unless it is a save written by an earlier run;
 - reports any other pre-existing save that was unexpectedly modified or removed.
 """
 
 from __future__ import annotations
 
+import filecmp
 import fnmatch
 import json
 import shutil
 import time
+from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .safe_move import fingerprint as _fingerprint
+from .safe_move import move_file, record_run_save
 
 # Root user-directory files that the game may rewrite during a session.
 ROOT_FILES = (
@@ -43,9 +50,15 @@ CREATED_IF_ABSENT = ("dlc_load.json",)
 AUTOSAVE_PATTERNS = ("autosave*.ck3",)
 
 
-def _fingerprint(path: Path) -> tuple[int, int]:
-    st = path.stat()
-    return (st.st_size, st.st_mtime_ns)
+def _console_save_name(command: str) -> str | None:
+    """Return the name in a console ``save <name>`` command, ``""`` without a name.
+
+    Return ``None`` for any other command.
+    """
+    verb, _, rest = command.strip().partition(" ")
+    if verb.casefold() != "save":
+        return None
+    return rest.strip().strip('"').strip()
 
 
 @dataclass
@@ -60,12 +73,15 @@ class Report:
         removed: Names of files absent before launch, created during the
             session, and moved out of the user directory into the output
             directory.
+        kept: New paths of older files of the output directory, renamed because a
+            file of the same name was moved there.
     """
 
     restored: list[str] = field(default_factory=list)
     moved: list[Path] = field(default_factory=list)
     anomalies: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    kept: list[Path] = field(default_factory=list)
 
 
 class Guardian:
@@ -147,10 +163,24 @@ class Guardian:
         guardian._absent = list(snapshot.get("absent", []))
         return guardian
 
-    def restore(self, output_dir: Path) -> Report:
-        """Restore player files and move newly produced saves. Call while CK3 is closed."""
+    def move_run_save(self, src: Path, dest: Path) -> Path | None:
+        """Move a save written by the run to ``dest``; return the older file kept, if any."""
+        kept = move_file(src, dest)
+        with suppress(OSError):  # unrecorded: the next run keeps this save instead
+            record_run_save(dest)
+        return kept
+
+    def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report:
+        """Restore player files and move newly produced saves. Call while CK3 is closed.
+
+        ``commands`` are the console commands typed during the run: a save written by one
+        of them is recorded, so that the next run can replace it.
+        """
         report = Report()
         output_dir = Path(output_dir)
+        run_saves = {
+            f"{name}.ck3".casefold() for name in map(_console_save_name, commands) if name
+        }
 
         # 1. New saves produced during the session: move out of `save games`.
         if self.saves_dir.is_dir():
@@ -158,7 +188,18 @@ class Guardian:
                 if entry.is_file() and entry.name not in self._snapshot:
                     output_dir.mkdir(parents=True, exist_ok=True)
                     dest = output_dir / entry.name
-                    shutil.move(str(entry), dest)
+                    try:
+                        if entry.name.casefold() in run_saves:
+                            kept = self.move_run_save(entry, dest)
+                        else:
+                            kept = move_file(entry, dest)
+                    except OSError as exc:
+                        report.anomalies.append(
+                            f"could not move new save {entry.name} to {output_dir}: {exc}"
+                        )
+                        continue
+                    if kept is not None:
+                        report.kept.append(kept)
                     report.moved.append(dest)
 
         # 2. Backed-up files: restore if modified or missing.
@@ -176,13 +217,15 @@ class Guardian:
             dest = output_dir / f"{parsed.stem}.created{parsed.suffix}"
             try:
                 output_dir.mkdir(parents=True, exist_ok=True)
-                if dest.exists():
+                if dest.is_file() and filecmp.cmp(created, dest, shallow=False):
                     dest.unlink()
-                shutil.move(str(created), dest)
+                kept = move_file(created, dest)
             except OSError as exc:
                 report.anomalies.append(f"could not move created {name} to {output_dir}: {exc}")
             else:
                 report.removed.append(name)
+                if kept is not None:
+                    report.kept.append(kept)
 
         # 4. Other pre-existing saves: should never be touched.
         for name, fp in self._snapshot.items():
