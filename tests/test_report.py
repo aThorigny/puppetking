@@ -843,3 +843,14 @@ def test_render_disk_space_leaves_out_what_was_not_written(tmp_path: Path):
 )
 def test_format_size(size: int, text: str):
     assert format_size(size) == text
+
+
+def test_render_failure_capture_or_reason(tmp_path: Path):
+    path = tmp_path / "report-files" / "captures" / "a_failure.webp"
+    with_image = TestRecord("t::a", "failed", 1.0, failure_capture=path)
+    without = TestRecord("t::b", "failed", 1.0, failure_capture_note=f"failed in\n{tmp_path}/x")
+    md = render(_run(), [with_image, without], tmp_path)
+    link = "[a_failure.webp](<report-files/captures/a_failure.webp>)"
+    assert f"Failure capture: {link}" in md
+    assert "No failure capture: failed in x" in md
+    assert "#### Captures" not in md

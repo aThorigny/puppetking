@@ -50,7 +50,9 @@ class TestRecord:
     than ``commands`` or ``captures`` are accepted and render without a suffix.
     ``command_probes`` also aligns by index with ``commands``: ``True`` marks a
     probe or separator sent automatically by Puppet King, and a shorter list
-    treats missing entries as ``False``.
+    treats missing entries as ``False``. ``failure_capture`` is the screen at the
+    moment of failure (not repeated in ``captures``); ``failure_capture_note`` says why
+    there is none.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -69,6 +71,8 @@ class TestRecord:
     command_probes: list[bool] = field(default_factory=list)
     fresh_save: FreshSave | None = None
     timings: list[StepTiming] = field(default_factory=list)
+    failure_capture: Path | None = None
+    failure_capture_note: str | None = None
 
 
 @dataclass
@@ -460,6 +464,16 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             )
             if test.fresh_save is not None:
                 lines.extend(_fresh_save_lines(test.fresh_save, output_dir))
+            if test.failure_capture is not None:
+                target = Path(test.failure_capture)
+                rel = _relative(target, output_dir)
+                lines.extend(["", f"Failure capture: {_markdown_link(target.name, rel)}"])
+            elif test.failure_capture_note:
+                note = " ".join(
+                    _sanitize(test.failure_capture_note, output_dir).splitlines()
+                ).strip()
+                if note:
+                    lines.extend(["", f"No failure capture: {note}"])
             if test.failure_save is not None:
                 target = Path(test.failure_save)
                 rel = _relative(target, output_dir)

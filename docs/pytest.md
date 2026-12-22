@@ -84,6 +84,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
+| `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
@@ -195,7 +196,7 @@ Without `--run-game`, nothing is timed and no journal, status file or extra line
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
-The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), links to any screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), the screen at the moment of failure, links to any other screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
@@ -209,7 +210,7 @@ The report lists the Puppet King version, the start time of the run, the series 
 - Results: 1 passed, 1 failed, 0 skipped, 0 error
 - Duration: 3 min 12 s, estimated about 3 min
 - Isolation: none
-- Disk space: 167 MB: 1 failure save 167 MB
+- Disk space: 167 MB: 1 failure save 167 MB, captures 0.3 MB
 
 ## Guardian
 
@@ -240,6 +241,8 @@ Status: failed (31.20 s)
 - `one month` (step): 14 s
 - `wait` (step): 14 s
 
+Failure capture: [test_my_mod_test_event_fires_failure.webp](<report-files/captures/test_my_mod_test_event_fires_failure.webp>)
+
 Failure save: [failure_tests_test_my_mod_py_test_event_fires_001.ck3](<failure_tests_test_my_mod_py_test_event_fires_001.ck3>)
 
 #### Commands
@@ -255,6 +258,12 @@ Failure save: [failure_tests_test_my_mod_py_test_event_fires_001.ck3](<failure_t
 AssertionError: expected text not found after 10 s: 'My event'
 ```
 ````
+
+### See the Screen at the Point of Failure
+
+When the body of a test that uses `game` fails and the screen extra is installed (`pip install "puppetking[screen]"`), Puppet King captures the game window before it writes the failure save, into `report-files/captures/` in the output folder (WebP, at most 1920 pixels wide). `report.md` links it as `Failure capture`, or says why there is none: extra not installed, game closed, or capture failed. A failed capture never changes the test result. The next run replaces the image of a test that fails again. Pass `--ck3-no-failure-capture` to turn this off.
+
+A capture is an image of the game: look at it before you share the report.
 
 ### Reopen the Game at the Point of Failure
 

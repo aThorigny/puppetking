@@ -21,6 +21,8 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Write it with ``=``: ``--ck3-option=-userdir=<folder>/``.
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
+``--ck3-no-failure-capture``
+    Do not capture the screen when a test fails (needs the ``[screen]`` extra).
 ``--ck3-fail-on-errors``
     Fail a test that adds lines to the game's ``error.log``.
 ``--ck3-fail-on-mod-loading-errors``
@@ -72,6 +74,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from puppetking import __version__
+from puppetking.capture_files import CaptureFiles
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
 from puppetking.report import (
@@ -128,6 +131,7 @@ class _SessionState:
     started_at: datetime = field(default_factory=lambda: datetime.now().astimezone())
     game_version: str | None = None
     failure_save_names: set[str] = field(default_factory=set)
+    capture_files: CaptureFiles | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -461,6 +465,7 @@ class _RunCollector:
         outcome = yield
         report = outcome.get_result()
         self._apply_game_errors(item, report)
+        self._maybe_capture_on_failure(item, report)
         self._maybe_save_on_failure(item, report)
         self._collect_post_save_errors(item)
 
@@ -483,6 +488,39 @@ class _RunCollector:
             record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
             state.records[item.nodeid] = record
         record.game_errors.extend(new)
+
+    def _maybe_capture_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        """Capture the screen when the body of a game test fails. Never raises."""
+        if report.when != "call" or not report.failed or not _uses_plugin_game(item):
+            return
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.game is None:
+            return
+        record = _record_for(state, item.nodeid)
+        if self.config.getoption("--ck3-no-failure-capture"):
+            record.failure_capture_note = "turned off with --ck3-no-failure-capture"
+            return
+        try:
+            returncode = state.game.process.poll()
+            if returncode is not None:
+                record.failure_capture_note = (
+                    f"the game process had exited (code {returncode})"
+                )
+                return
+            if missing_screen_modules():
+                record.failure_capture_note = (
+                    f"the screen extra is not installed ({SCREEN_INSTALL})"
+                )
+                return
+            screen = state.game.screen
+            if screen is None:
+                record.failure_capture_note = "the game window was not found"
+                return
+            files = _capture_files(state, state.game)
+            name = f"{files.name_for(item.nodeid)}_failure.webp"
+            record.failure_capture = files.write(screen.capture(), name)
+        except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
+            record.failure_capture_note = f"capture failed: {type(exc).__name__}: {exc}"
 
     def _maybe_save_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
         if (
@@ -686,6 +724,12 @@ class _RunCollector:
             tr.write_line(f"Puppet King report: {display}")
 
 
+def _capture_files(state: _SessionState, game: Game) -> CaptureFiles:
+    if state.capture_files is None:
+        state.capture_files = CaptureFiles(Path(game.output))
+    return state.capture_files
+
+
 def _count_files(paths: Iterable[Path], seen: set[str]) -> tuple[int, int]:
     """Number and total size of ``paths``, skipping missing files and those in ``seen``."""
     count = total = 0
@@ -712,6 +756,8 @@ def _disk_usage(state: _SessionState) -> DiskUsage:
     captures = [
         Path(entry.path) for entry in getattr(getattr(state.game, "screen", None), "captures", ())
     ]
+    if state.capture_files is not None:
+        captures += state.capture_files.written
     seen: set[str] = set()
     usage = DiskUsage()
     usage.failure_saves_count, usage.failure_saves_bytes = _count_files(failure_saves, seen)
@@ -797,6 +843,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="do not save the game when a test fails",
+    )
+    group.addoption(
+        "--ck3-no-failure-capture",
+        action="store_true",
+        default=False,
+        help="do not capture the screen when a test fails",
     )
     group.addoption(
         "--ck3-fail-on-errors",

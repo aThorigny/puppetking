@@ -1124,7 +1124,7 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 pip install "puppetking[pytest]"
 ```
 
-The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and nine options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and these options:
 
 | Option | Meaning |
 |---|---|
@@ -1134,6 +1134,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
+| `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |
@@ -1171,13 +1172,13 @@ def test_gold_is_added(game):
 
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` give the option values.
 
-When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When a test that uses `game` fails, the plugin saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
+When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. When the body of a test that uses `game` fails and the screen extra is installed, the plugin captures the screen to `report-files/captures/<test>_failure.webp` and links to it (pass `--ck3-no-failure-capture` to turn this off); without a capture, the report gives the reason. It then saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
 
 ### Loading and turning off the plugin
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
 
-- the nine options above, listed in `pytest --help`;
+- the options above, listed in `pytest --help`;
 - the `game` and `fresh_save` markers;
 - the `game`, `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` fixtures.
 

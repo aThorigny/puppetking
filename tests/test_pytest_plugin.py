@@ -26,6 +26,40 @@ class _FakeProcess:
         return self.returncode
 
 
+class FakeImage:
+    """The part of a Pillow image that Puppet King uses, saved as a few text bytes."""
+
+    def __init__(self, content: str, width: int = 1920, height: int = 1080) -> None:
+        self.content = content
+        self.width = width
+        self.height = height
+
+    def resize(self, size: tuple[int, int]) -> FakeImage:
+        return FakeImage(self.content, *size)
+
+    def save(self, path, *, format: str, quality: int) -> None:
+        Path(path).write_text(
+            f"{format} {quality} {self.width}x{self.height} {self.content}", encoding="utf-8"
+        )
+
+
+class FakeScreen:
+    """Stands for puppetking.screen.Screen: numbered synthetic images."""
+
+    error: ClassVar[Exception | None] = None
+    taken: ClassVar[int] = 0
+
+    def __init__(self) -> None:
+        self.captures: list = []
+
+    def capture(self) -> FakeImage:
+        FakeGame.order.append("capture")
+        if FakeScreen.error is not None:
+            raise FakeScreen.error
+        FakeScreen.taken += 1
+        return FakeImage(f"image {FakeScreen.taken}")
+
+
 class FakeGame:
     """Stands for puppetking.game.Game: records launches, steps, commands and closes."""
 
@@ -43,6 +77,7 @@ class FakeGame:
     series: ClassVar[object | None] = None
     timing_records: ClassVar[list] = []
     timing_events: ClassVar[list[tuple]] = []
+    order: ClassVar[list[str]] = []
 
     def __init__(self, output: Path):
         self.output = Path(output)
@@ -52,7 +87,7 @@ class FakeGame:
         self._saves_written: list[Path] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
-        self.screen = types.SimpleNamespace(captures=[])
+        self.screen = FakeScreen()
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
             saves_dir=FakeGame.saves_dir or (self.output / "_fake_saves"),
@@ -121,6 +156,7 @@ class FakeGame:
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         FakeGame.calls.append(("save", name, timeout, check_date))
+        FakeGame.order.append("save")
         self.run(f"save {name}")
         if FakeGame.save_error is not None:
             raise FakeGame.save_error
@@ -158,6 +194,9 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.series = None
     FakeGame.timing_records = []
     FakeGame.timing_events = []
+    FakeGame.order = []
+    FakeScreen.error = None
+    FakeScreen.taken = 0
     monkeypatch.setattr(plugin, "missing_screen_modules", list)
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
@@ -1769,7 +1808,7 @@ def test_fails(game):
     assert "- Game version: 1.21.1.1\n" in content
     assert (
         "- Disk space: 0.5 MB: 1 save made by tests 0.2 MB, 1 failure save 10 bytes, "
-        "captures 0.3 MB\n"
+        "captures 0.3 MB\n"  # the failure capture weighs only a few bytes here
     ) in content
 
 
@@ -1796,3 +1835,134 @@ def test_version_read_from_the_install_when_the_game_does_not_start(pytester, ru
     sys.modules["puppetking.game"].installed_version = lambda: "1.21.1.1"
     run("--run-game", "--ck3-save", "s")
     assert "- Game version: 1.21.1.1\n" in _report(pytester)
+
+
+# --- Failure capture ----------------------------------------------------------
+
+FAILING_TEST = """
+def test_boom(game):
+    assert False
+"""
+
+
+def _captures_dir(pytester) -> Path:
+    return pytester.path / "puppetking-results" / "report-files" / "captures"
+
+
+def test_failure_capture_before_the_failure_save(pytester, run, fake_game):
+    pytester.makepyfile(test_a=FAILING_TEST)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    assert FakeGame.order == ["capture", "save"]
+    image = _captures_dir(pytester) / "test_a_test_boom_failure.webp"
+    assert image.read_text(encoding="utf-8") == "WEBP 80 1920x1080 image 1"
+    assert [p.name for p in _captures_dir(pytester).iterdir()] == [image.name]
+    section = _section(_report(pytester), "test_boom")
+    link = "report-files/captures/test_a_test_boom_failure.webp"
+    assert f"Failure capture: [test_a_test_boom_failure.webp](<{link}>)" in section
+    assert "#### Captures" not in section
+
+
+def test_failure_capture_with_no_failure_save(pytester, run, fake_game):
+    pytester.makepyfile(FAILING_TEST)
+    run("--run-game", "--ck3-save", "s", "--ck3-no-failure-save").assert_outcomes(failed=1)
+    assert FakeGame.order == ["capture"]
+    assert "Failure capture: [" in _report(pytester)
+
+
+def test_failure_capture_after_an_earlier_failure_save_failed(pytester, run, fake_game):
+    FakeGame.save_error = RuntimeError("disk full")
+    pytester.makepyfile("def test_a(game):\n    assert 0\n\ndef test_b(game):\n    assert 0\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=2)
+    assert FakeGame.order == ["capture", "save", "capture"]
+
+
+def test_failure_capture_option_off(pytester, run, fake_game):
+    pytester.makepyfile(FAILING_TEST)
+    run("--run-game", "--ck3-save", "s", "--ck3-no-failure-capture").assert_outcomes(failed=1)
+    assert FakeGame.order == ["save"]
+    assert "No failure capture: turned off with --ck3-no-failure-capture" in _report(pytester)
+
+
+@pytest.mark.parametrize("case", ["extra", "closed", "error", "no screen"])
+def test_no_failure_capture_gives_the_reason(pytester, run, fake_game, monkeypatch, case):
+    if case == "extra":
+        monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow"])
+        reason = 'the screen extra is not installed (pip install "puppetking[screen]")'
+    elif case == "closed":
+        FakeGame.process_returncode = 3
+        reason = "the game process had exited (code 3)"
+    elif case == "error":
+        FakeScreen.error = RuntimeError("no frame")
+        reason = "capture failed: RuntimeError: no frame"
+    else:
+        reason = "the game window was not found"
+    body = "    game.screen = None\n" if case == "no screen" else ""
+    pytester.makepyfile(f"def test_boom(game):\n{body}    assert 1 == 2\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    section = _section(_report(pytester), "test_boom")
+    assert f"No failure capture: {reason}" in section
+    assert "assert 1 == 2" in section
+    if case != "closed":
+        assert "Failure save: [" in section
+    assert not _captures_dir(pytester).exists()
+
+
+def test_failure_captures_of_look_alike_tests_have_their_own_file(pytester, run, fake_game):
+    pytester.makepyfile(
+        test_a="""
+import pytest
+
+@pytest.mark.parametrize("text", ["a b", "a/b", "A?b"])
+def test_x(game, text):
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=3)
+    assert sorted(p.name for p in _captures_dir(pytester).iterdir()) == [
+        "test_a_test_x_A_b_3_failure.webp",
+        "test_a_test_x_a_b_2_failure.webp",
+        "test_a_test_x_a_b_failure.webp",
+    ]
+
+
+def test_capture_left_by_a_text_wait_stays_under_captures(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import types
+
+def test_waits(game):  # what expect_text leaves behind on a timeout
+    path = game.output / "captures" / "failure_1.png"
+    game.screen.captures.append(types.SimpleNamespace(path=path, step=game.current_step))
+    raise AssertionError("text not found")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    section = _section(_report(pytester), "test_waits")
+    assert "Failure capture: [" in section
+    captures = section.split("#### Captures")[1]
+    assert "failure_1.png" in captures
+    assert "webp" not in captures
+
+
+def test_no_failure_capture_for_passed_setup_or_offline_failures(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def broken(game):
+    raise RuntimeError("setup")
+
+def test_passes(game):
+    pass
+
+def test_setup(broken):
+    pass
+
+def test_offline():
+    assert False
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1, errors=1)
+    assert FakeGame.order == []
+    assert "ailure capture" not in _report(pytester)
