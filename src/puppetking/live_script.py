@@ -348,8 +348,8 @@ def answers(script: Script, log_lines: Iterable[str]) -> list[dict[str, str]]:
     prefix = f"{MARK}|{script.token}|"
     for line in log_lines:
         _, mark, rest = line.partition(prefix)
-        if not mark:
-            continue
+        if not mark or script.error_mark in line:
+            continue  # the game copies the lines of error.log into debug.log [T]
         number, _, text = rest.strip().partition("|")
         word, equals, value = text.partition("=")
         if not number.isdecimal() or int(number) >= len(found) or not equals:

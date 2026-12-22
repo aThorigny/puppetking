@@ -243,6 +243,13 @@ def test_unreadable_marked_line_is_an_error(line):
         answers(build("ab12", [Condition("a = yes")]), [line])
 
 
+def test_error_mark_copied_into_debug_log_is_ignored():
+    script = build("ab12", [Condition("a = yes")])
+    mark = "[14:56:43][E][jomini_effect_impl.cpp:444]: file: run/x.txt line: 15: "
+    lines = [mark + script.error_mark] * 2
+    assert answers(script, ["PUPPETKING|ab12|1|is=yes", *lines]) == [{}, {"is": "yes"}]
+
+
 def test_answer_given_twice_is_an_error():
     script = build("ab12", [Condition("a = yes")])
     with pytest.raises(AnswerError, match="twice"):

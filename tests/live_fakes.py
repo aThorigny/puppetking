@@ -59,6 +59,7 @@ class FakeScriptEngine:
                 for n, line in enumerate(self.lines, start=1)
                 if trigger in line
             ]
+        self.debug += self.errors  # the game copies them into debug.log
         self._effects(parse(text.encode()), PLAYER)
         return self.debug, self.errors
 
@@ -91,7 +92,9 @@ class FakeScriptEngine:
                 )
                 self.debug.append(f"[12:00:00][D][effectimpl.cpp:1]: {text}")
             elif key == "error_log":
-                self.errors.append(f"[12:00:00][E][effectimpl.cpp:2]: {value}")
+                line = f"[12:00:00][E][effectimpl.cpp:2]: {value}"
+                self.errors.append(line)
+                self.debug.append(line)
             elif key == "set_global_variable":
                 number = self.numbers.get(script_text(value["value"]))
                 if number is not None:
