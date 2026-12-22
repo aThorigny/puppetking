@@ -247,7 +247,9 @@ class AgentSession:
         return self.game
 
     def launch(self, save: str, ai: bool, mods: tuple[str, ...]) -> Operation:
-        """Start a session from ``save`` (already checked against the policy)."""
+        """Start a session from ``save``; raise :class:`PolicyError` if it is not allowed."""
+        if not self.policy.allows_save(save):
+            raise PolicyError(f"the save {save[:80]!r} is not allowed")
         with self._lock:
             if self.game is not None:
                 raise SessionError("a game is already running: call close_game first")
