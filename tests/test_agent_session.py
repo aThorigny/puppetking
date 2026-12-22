@@ -1,0 +1,206 @@
+"""Tests for the single game session: queue, cancellation, limits, closing."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+import pytest
+from agent_fakes import RUNNING, START, FakeBackend, make_user_dir, player_files
+
+from puppetking.agent import keeper
+from puppetking.agent import session as session_mod
+from puppetking.agent.policy import Policy, PolicyError
+from puppetking.agent.session import AgentSession, SessionError
+
+
+@pytest.fixture
+def user_dir(tmp_path):
+    return make_user_dir(tmp_path)
+
+
+@pytest.fixture
+def session(tmp_path, user_dir):
+    before = player_files(user_dir)
+    policy = Policy(output=tmp_path / "out", saves=("PK_*",), max_saves=2)
+    session = AgentSession(policy, FakeBackend(user_dir))
+    session.start()
+    yield session
+    session.backend.close_error = ""
+    session.shutdown(10)
+    if not getattr(session, "leave_files", False):
+        assert player_files(user_dir) == before
+
+
+def finish(op, seconds=20):
+    assert op.finished.wait(seconds), op.detail
+    if op.error is not None:
+        raise op.error
+    return op.result
+
+
+def launch(session):
+    return finish(session.launch(START, False, ()))
+
+
+def test_launch_then_close_restores_the_player_files(session, user_dir):
+    before = player_files(user_dir)
+    result = launch(session)
+    assert result["date"] == "1066.9.15" and session.folder.name == result["session"]
+    assert player_files(user_dir) != before
+    summary = finish(session.close("test"))
+    assert player_files(user_dir) == before
+    assert set(summary["files_restored"]) == {"autosave.ck3", "continue_game.json"}
+    assert session.game is None and session.last_session == summary
+    with pytest.raises(SessionError, match="no game is running"):
+        session.close("again")
+
+
+def test_one_operation_at_a_time(session):
+    launch(session)
+    with pytest.raises(SessionError, match="already running"):
+        session.launch(START, False, ())
+    session.backend.day_seconds = 1
+    op = session.submit("advance_days", "advance 100 days", lambda: session.game.advance(100))
+    with pytest.raises(SessionError, match="still running"):
+        session.submit("other", "other", lambda: None)
+    assert session.running() is op
+    session.cancel()
+    assert op.finished.wait(5) and op.state == "cancelled"
+    assert session.game is not None  # the game goes on
+    assert finish(session.submit("other", "other", lambda: 5)) == 5
+
+
+def test_close_stops_a_running_operation(session):
+    launch(session)
+    inside = threading.Event()
+
+    def held():
+        with session.control.hold():  # an ordinary cancellation would wait
+            inside.set()
+            session.game.pause(60)
+
+    op = session.submit("reload_save", "reload", held)
+    assert inside.wait(5)
+    session.cancel()
+    assert not op.finished.wait(0.3)
+    closing = session.close("test")
+    assert session.close("twice") is closing
+    finish(closing)
+    assert op.state == "cancelled" and session.game is None
+
+
+@pytest.mark.parametrize("how", ["cancel", "close"])
+def test_stopping_a_launch_restores_the_files(session, user_dir, how):
+    before = player_files(user_dir)
+    session.backend.load_seconds = 60
+    op = session.launch(START, False, ())
+    while not (user_dir / RUNNING).exists():
+        time.sleep(0.01)
+    if how == "cancel":
+        session.cancel()
+    else:
+        finish(session.close("test"))
+    assert op.finished.wait(10) and op.state == "cancelled"
+    assert player_files(user_dir) == before and session.game is None
+
+
+def test_a_game_of_the_player_is_never_touched(session, user_dir):
+    (user_dir / RUNNING).touch()
+    with pytest.raises(SessionError, match="already running"):
+        launch(session)
+    assert session.backend.launches == [] and not list(session.policy.output.glob("session-*"))
+    (user_dir / RUNNING).unlink()
+
+
+def test_a_failed_close_can_be_tried_again(session):
+    launch(session)
+    session.backend.close_error = "game did not exit"
+    with pytest.raises(RuntimeError, match="did not exit"):
+        finish(session.close("test"))
+    assert session.game is not None and session.keeper is not None
+    session.backend.close_error = ""
+    finish(session.close("test"))
+
+
+def test_launch_is_refused_until_an_old_session_is_repaired(session, user_dir):
+    launch(session)
+    folder = session.folder
+    session.backend.close_error = "stuck"
+    session.leave_files = True
+    session.shutdown(10)  # the keeper takes over: it ends the game and restores
+    deadline = time.monotonic() + 20
+    while (folder / keeper.BACKUP_NAME).exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert not (user_dir / RUNNING).exists()
+
+    # Same story, but the keeper was killed too and the player has played since.
+    other = AgentSession(session.policy, FakeBackend(user_dir))
+    broken = other.policy.output / "session-20260101-000000"
+    broken.mkdir()
+    keeper.Guardian(user_dir, broken / keeper.BACKUP_NAME).protect()
+    keeper.write_record(broken, user_dir, now=time.time() - 3600)
+    (user_dir / "save games" / "autosave.ck3").write_text("played since", encoding="utf-8")
+    other.start()
+    assert "changed" in finish(other.current or other.last)[broken.name]
+    with pytest.raises(SessionError, match="A person must do it"):
+        launch(other)
+    keeper.write_record(broken, user_dir)
+    with pytest.raises(SessionError, match="try again in"):
+        launch(other)
+    other.shutdown(10)
+    with pytest.raises(SessionError, match="stopping"):
+        other.submit("x", "x", lambda: None)
+
+
+@pytest.mark.parametrize("case", ["time limit", "exited by itself", "no request"])
+def test_the_session_closes_by_itself(session, case):
+    launch(session)
+    session.tick()
+    assert session.running() is None
+    if case == "time limit":
+        session.backend.day_seconds = 1
+        session.submit("advance_days", "advance", lambda: session.game.advance(100))
+        session._opened -= session.policy.max_session_minutes * 60 + 1
+    elif case == "no request":
+        session._last_use -= session.policy.idle_minutes * 60 + 1
+    else:
+        session.game.exit_code = 1
+    session.tick()
+    finish(session.running() or session.last)
+    assert session.game is None and case in session.last_session["reason"]
+    session.tick()
+
+
+def test_new_saves_are_limited(session, monkeypatch):
+    with pytest.raises(SessionError):
+        session.check_new_save("a")
+    launch(session)
+    session.game.save("a")
+    with pytest.raises(PolicyError, match="already has"):
+        session.check_new_save("a")
+    assert session.check_new_save("b") == "b"
+    monkeypatch.setattr(session_mod, "MIN_FREE_BYTES", 10**30)
+    with pytest.raises(SessionError, match="2 GB"):
+        session.check_new_save("b")
+    session.saves_written = 2
+    with pytest.raises(PolicyError, match="its limit"):
+        session.check_new_save("b")
+
+
+def test_reports_go_through_the_cleaner(session, user_dir, monkeypatch):
+    session.clean = lambda text: text.replace(str(user_dir), "<ck3 user directory>")
+    launch(session)
+    restore = session.game.guardian.restore
+
+    def restore_with_a_path(folder):
+        report = restore(folder)
+        report.anomalies.append(f"could not move {user_dir / 'x.ck3'}")
+        return report
+
+    monkeypatch.setattr(session.game.guardian, "restore", restore_with_a_path)
+    summary = finish(session.close("test"))
+    assert summary["anomalies"] == [f"could not move <ck3 user directory>{os.sep}x.ck3"]
+    assert str(user_dir) not in str(session.last_session)
