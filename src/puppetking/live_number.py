@@ -1,8 +1,8 @@
 """Read a number from the running game, and make sure it is the right one.
 
 The game can only write a number through a global variable, as text made for a
-player to read. How it writes large, negative, or decimal numbers is not measured
-yet [?]: ``1,234`` could be read in two ways, and digits could be missing. So each
+player to read. In English it wrote ``-1234.5`` and ``1234567`` [T]; other languages are
+not measured [?]: ``1,234`` could be read in two ways, and digits could be missing. So each
 question writes three things, which must agree: the number, the same number times
 1000, and whether it is below zero.
 """

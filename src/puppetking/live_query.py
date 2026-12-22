@@ -185,9 +185,7 @@ class LiveQueries:
         details = [f"last console reply: {reply.split(']: ')[-1]!r}"] if reply else []
         details += [f"game error: {' '.join(errors[0].split())}"] if errors else []
         if not started:
-            details.append(
-                "the game may be in observe mode, or waiting on event windows"
-            )
+            details.append("the game may be waiting on event windows")
         return (
             f"{_labels(script.questions)}: the game {what} the question file "
             f"within {timeout:.0f} s ({'; '.join(details) or 'no game error'})"

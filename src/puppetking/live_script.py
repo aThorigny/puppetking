@@ -182,7 +182,7 @@ class Writer:
 class Condition:
     """Is this list of triggers true in this scope?
 
-    The game may drop a trigger it does not understand [?]. So each trigger is asked
+    The game drops a trigger it does not understand [T]. So each trigger is asked
     twice, after the triggers before it: once after ``always = yes``, once inside
     ``OR = { always = no ... }``. Once it is dropped, the first is true and the second
     false, whatever an empty block is worth: two different answers mean that it was
@@ -245,6 +245,12 @@ class Condition:
         return result == "yes"
 
 
+def _about_player(question) -> bool:
+    """Does the answer depend on ``root``, which only the played character may be?"""
+    first = (question.scope or "root").split(".")[0]
+    return first in ("root", "this") or re.search(r"\broot\b", question.text) is not None
+
+
 # --- The file -----------------------------------------------------------------
 
 
@@ -286,7 +292,8 @@ def build(token: str, questions: Iterable) -> Script:
         "# Question asked by Puppet King. Safe to delete once the game is closed.",
         frame.say("start=yes"),
         "if = {",
-        "\tlimit = { exists = this is_alive = yes }",
+        # In observe mode, "this" is a character led by the AI [T], so ask for more.
+        "\tlimit = { exists = this is_alive = yes is_ai = no }",
         f"\t{frame.say('player=yes')}",
         "}",
     ]
@@ -393,10 +400,10 @@ def read(script: Script, log_lines: Iterable[str], entries: Iterable[str]) -> li
                 raise AnswerError(f"scope not found in the game: {question.scope}{detail}")
             if number in errors:
                 raise AnswerError(f"game error: {errors[number][0]}")
-            if question.scope is None and "player" not in words[0]:
+            if "player" not in words[0] and _about_player(question):
                 raise AnswerError(
                     "the game has no played character (observe mode?): "
-                    "give a scope, such as 'title:k_poland.holder'"
+                    "give a scope, such as 'title:k_poland.holder', and do not use root"
                 )
             if question.scope is not None and "scope" not in words[number]:
                 raise AnswerError(f"the game never reached the scope {question.scope}")

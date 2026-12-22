@@ -173,7 +173,6 @@ def test_observe_mode_has_no_played_character(game):
     with pytest.raises(LiveQueryError) as caught:
         game.is_true("is_alive = yes")
     print(caught.value)
-    try:
-        print("titles still work:", game.is_true("exists = holder", scope="title:e_hre"))
-    except LiveQueryError as exc:
-        print("titles do not work either:", exc)
+    with pytest.raises(LiveQueryError):
+        game.is_true("is_alive = yes", scope="primary_title.holder")
+    assert game.is_true("exists = holder", scope="title:e_hre") is True

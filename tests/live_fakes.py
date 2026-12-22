@@ -121,11 +121,13 @@ class FakeScriptEngine:
         if key == "OR":
             return any(self._trigger(k, v, scope) for k, v in self._known(value))
         if key == "exists" and value == "this":
-            return self.has_player
+            return True  # in observe mode, a character led by the AI [T]
         if key == "exists" and entry_text(key, value) not in self.truth:
             return value not in self.missing_scopes
         if key == "is_alive" and scope == PLAYER and "is_alive = yes" not in self.truth:
-            return self.has_player
+            return True
+        if key == "is_ai" and scope == PLAYER:
+            return value is not self.has_player
         if key == "has_global_variable":
             return value in self.variables
         if key.startswith("global_var:"):
