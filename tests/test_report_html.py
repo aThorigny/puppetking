@@ -176,7 +176,7 @@ def test_paths_are_cleaned(tmp_path: Path):
     assert str(Path.home()) not in page
     assert json.dumps(str(Path.home()))[1:-1] not in page
     assert str(tmp_path) not in page
-    assert data["tests"][0]["error"].startswith("see captures/shot.png and ~")
+    assert data["tests"][0]["error"].startswith(f"see {Path('captures', 'shot.png')} and ~")
     assert data["tests"][0]["captures"] == [
         {"name": "shot.png", "href": "captures/shot.png"},
         {"name": "shot.png", "href": None},
