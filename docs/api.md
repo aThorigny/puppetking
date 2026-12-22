@@ -265,6 +265,18 @@ Terminate CK3 and restore all player files through the guardian. Called automati
 
 ---
 
+### Steps in the report data
+
+With `--run-game`, the pytest plugin also builds the ordered list of what each test did, in `TestRecord.steps` (`puppetking.report`), as `TraceStep` objects (`puppetking.trace`). `report.md` does not show it; it is the data of the HTML report. Nothing more is sent to the game to collect it, and an error while collecting never changes a test result.
+
+- One entry per `reload`, `run`, `response`, `advance`, `wait` (`wait_until` and `expect_text`) or `save`, in the order they started, those of the test's fixtures included. An action called by another one belongs to the outer entry: the commands of an `advance` are in its `commands`. A `step(...)` block is not an entry; its name is in `TraceStep.steps`.
+- Each entry has its kind, label, phase (`setup`, `body` or `teardown`), duration, usual duration when known, result, error, in-game dates before and after as tracked by Puppet King, commands (with their probe mark), and the name and size of a file it saved.
+- `TestRecord.failed_step` is the last step started before the test failed, and `failed_in_step` says whether that step caused the failure. Steps sent later by the teardown of a fixture do not move it. The failure save is not a step.
+- `TraceStep.game_errors` holds the lines that appeared in `error.log` by the end of the step (at most 50). The game writes that file late `[T]`, so **a line can be attached to the step after the one that caused it**. Lines that arrive after the last step of a test are only in `TestRecord.game_errors`.
+- Folder paths are cleaned the same way as in `report.md`.
+
+---
+
 ## `Series`
 
 ```python

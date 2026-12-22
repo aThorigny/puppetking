@@ -4169,3 +4169,64 @@ def test_launch_writes_the_game_version_in_every_timing_record(tmp_path, monkeyp
     records = series.journal.read()
     assert [r.kind for r in records] == ["launch", "load", "close", "scenario", "series"]
     assert {r.game for r in records} == {expected}
+
+
+# --- Listening to actions (report steps) --------------------------------------
+
+
+class _ActionSpy:
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+
+    def on_action_start(self, kind, label):
+        self.events.append(("start", kind, label))
+
+    def on_action_end(self, record, error, extra):
+        self.events.append(("end", record.kind, type(error).__name__, dict(extra)))
+
+
+def test_listeners_see_outer_actions_with_their_error_and_reply(tmp_path, monkeypatch):
+    game, _ = _game_with_log(
+        tmp_path,
+        monkeypatch,
+        "[00:00:01][C][console.cpp:1]: Running console command: AI.Enabled\n"
+        "[00:00:01][C][console.cpp:2]: console_success: Disabled\n",
+    )
+    spy = _ActionSpy()
+    game._listeners.append(spy)
+    assert game.response("AI.Enabled") == "Disabled"
+    with pytest.raises(ValueError, match="single non-empty line"):
+        game.run(" ")
+
+    def _nested(*args, **kwargs):
+        with game._timed("run", "inner"):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), game._timed("advance", "advance 1"):
+        _nested()
+    assert spy.events == [
+        ("start", "response", "AI.Enabled"),
+        ("end", "response", "NoneType", {"reply": "Disabled"}),
+        ("start", "run", " "),
+        ("end", "run", "ValueError", {}),
+        ("start", "advance", "advance 1"),
+        ("end", "advance", "KeyboardInterrupt", {}),
+    ]
+
+
+def test_a_broken_listener_never_breaks_an_action(tmp_path, monkeypatch):
+    game, _ = _game_with_log(tmp_path, monkeypatch, "")
+
+    class _Broken:
+        def on_action_start(self, kind, label):
+            raise RuntimeError
+
+        def on_action_end(self, record, error, extra):
+            raise RuntimeError
+
+    game._listeners.append(_Broken())
+    with game._timed("run", "x"):
+        pass
+    assert [r.ok for r in game.timings] == [True]
+    log = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "timing listener error in on_action_start: RuntimeError" in log

@@ -484,17 +484,21 @@ class Game:
             return
         self._timing_depth = 1
         try:
+            self._notify("on_action_start", kind, label)  # before the clock starts
             token = self._begin(kind, label)
         except BaseException:
             self._timing_depth = 0
             raise
-        ok = False
+        error: BaseException | None = None
         try:
             yield extra
-            ok = True
+        except BaseException as exc:
+            error = exc
+            raise
         finally:
             self._timing_depth = 0
-            self._end(token, kind, ok, **extra)
+            record = self._end(token, kind, error is None, **extra)
+            self._notify("on_action_end", record, error, extra)
 
     # --- launch --------------------------------------------------------------
     @classmethod
@@ -926,8 +930,10 @@ class Game:
         line does not appear within ``timeout`` seconds, or ``PilotError`` if
         the probe command is not confirmed.
         """
-        with self._timed("response", command):
-            return self._response(command, timeout)
+        with self._timed("response", command) as extra:
+            reply = self._response(command, timeout)
+            extra["reply"] = reply
+            return reply
 
     def _response(self, command: str, timeout: float = 60) -> str:
         target = command.strip()

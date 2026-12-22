@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
+from puppetking.trace import TraceStep
 
 
 @dataclass
@@ -53,6 +54,14 @@ class TestRecord:
     treats missing entries as ``False``. ``failure_capture`` is the screen at the
     moment of failure (not repeated in ``captures``); ``failure_capture_note`` says why
     there is none.
+
+    ``steps`` are the actions of the test on the game, including those of its fixtures.
+    ``failed_step`` is the number of the last step started before the test failed
+    (``None`` if it did not fail, or failed before any step), ``failed_in_step`` whether
+    that step caused the failure, and ``failed_phase`` ``"setup"``, ``"body"`` or
+    ``"teardown"``. ``uses_game`` is ``True`` when the test had the running game, and
+    ``previous_test`` is the test that used it just before. ``skip_reason`` is the
+    reason of a skipped or expected failure.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -73,6 +82,13 @@ class TestRecord:
     timings: list[StepTiming] = field(default_factory=list)
     failure_capture: Path | None = None
     failure_capture_note: str | None = None
+    steps: list[TraceStep] = field(default_factory=list)
+    failed_step: int | None = None
+    failed_in_step: bool = False
+    failed_phase: str | None = None
+    uses_game: bool = False
+    previous_test: str | None = None
+    skip_reason: str | None = None
 
 
 @dataclass

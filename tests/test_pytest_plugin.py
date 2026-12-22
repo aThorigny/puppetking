@@ -88,6 +88,8 @@ class FakeGame:
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self.screen = FakeScreen()
+        self._listeners: list = []
+        self._depth = 0
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
             saves_dir=FakeGame.saves_dir or (self.output / "_fake_saves"),
@@ -121,6 +123,28 @@ class FakeGame:
         )
 
     @contextmanager
+    def _action(self, kind: str, label: str):
+        """Tell the listeners about an action, the way Game._timed does."""
+        extra: dict = {}
+        if self._depth:
+            yield extra
+            return
+        self._depth = 1
+        for listener in self._listeners:
+            listener.on_action_start(kind, label)
+        error = None
+        try:
+            yield extra
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._depth = 0
+            record = types.SimpleNamespace(seconds=1.5, slow=None)
+            for listener in self._listeners:
+                listener.on_action_end(record, error, extra)
+
+    @contextmanager
     def step(self, name: str):
         previous = self.current_step
         previous_path = self.current_step_path
@@ -133,6 +157,27 @@ class FakeGame:
             self.current_step_path = previous_path
 
     def run(self, command: str) -> None:
+        with self._action("run", command):
+            self._run(command)
+
+    def advance(self, days: int, error: Exception | None = None) -> None:
+        with self._action("advance", f"advance {days}") as extra:
+            extra["days"] = days
+            self.run(f"tick_day {days}")
+            if error is not None:
+                self.date = None
+                raise error
+            self.date = f"1066.9.{15 + days}"
+
+    def wait(self, days: int, error: Exception | None = None) -> None:
+        with self._action("wait", "wait_until something") as extra:
+            extra["days"] = days
+            for _ in range(days):
+                self.advance(1)
+            if error is not None:
+                raise error
+
+    def _run(self, command: str) -> None:
         self.history.append(
             types.SimpleNamespace(
                 time=0.0,
@@ -149,21 +194,24 @@ class FakeGame:
 
     def reload(self) -> None:
         FakeGame.calls.append(("reload", self.current_step_path))
-        self.run("reload_probe")
-        FakeGame.error_lines.extend(FakeGame.reload_error_lines)
-        if FakeGame.reload_error is not None:
-            raise FakeGame.reload_error
+        with self._action("reload", "reload s"):
+            self.run("reload_probe")
+            FakeGame.error_lines.extend(FakeGame.reload_error_lines)
+            if FakeGame.reload_error is not None:
+                raise FakeGame.reload_error
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
         FakeGame.calls.append(("save", name, timeout, check_date))
         FakeGame.order.append("save")
-        self.run(f"save {name}")
-        if FakeGame.save_error is not None:
-            raise FakeGame.save_error
-        self.output.mkdir(parents=True, exist_ok=True)
-        path = self.output / f"{name}.ck3"
-        path.write_bytes(b"fake save\n")
-        self._saves_written.append(path)
+        with self._action("save", f"save {name}") as extra:
+            self.run(f"save {name}")
+            if FakeGame.save_error is not None:
+                raise FakeGame.save_error
+            self.output.mkdir(parents=True, exist_ok=True)
+            path = self.output / f"{name}.ck3"
+            path.write_bytes(b"fake save\n")
+            self._saves_written.append(path)
+            extra.update(save=name, size_bytes=10)
         return path
 
     def close(self):
@@ -1966,3 +2014,215 @@ def test_offline():
     run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1, errors=1)
     assert FakeGame.order == []
     assert "ailure capture" not in _report(pytester)
+
+
+# --- Steps of each test -------------------------------------------------------
+
+
+@pytest.fixture
+def reported(monkeypatch) -> dict:
+    """Test records given to the report, by test name."""
+    records: dict = {}
+    write = plugin.write_report
+
+    def _spy(path, run_info, tests):
+        records.clear()
+        records.update({t.nodeid.split("::")[-1]: t for t in tests})
+        records["run"] = run_info
+        return write(path, run_info, tests)
+
+    monkeypatch.setattr(plugin, "write_report", _spy)
+    return records
+
+
+def test_steps_in_order_with_names_and_one_entry_per_action(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_steps(game):
+    game.run("observe")
+    with game.step("outer"):
+        with game.step("inner"):
+            game.advance(3)
+        game.wait(2)
+    game.save("end")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    record = reported["test_steps"]
+    assert [(s.number, s.kind, s.steps, s.phase) for s in record.steps] == [
+        (1, "run", (), "body"),
+        (2, "advance", ("outer", "inner"), "body"),
+        (3, "wait", ("outer",), "body"),
+        (4, "save", (), "body"),
+    ]
+    advance, wait, save = record.steps[1:]
+    assert (advance.date_before, advance.date_after, advance.days) == ("1066.9.15", "1066.9.18", 3)
+    assert [c.text for c in wait.commands] == ["tick_day 1", "tick_day 1"]
+    assert save.saved_file == pytester.path / "puppetking-results" / "end.ck3"
+    assert save.saved_bytes == 10
+    assert (record.failed_step, record.failed_in_step, record.failed_phase) == (None, False, None)
+
+
+def test_failure_save_is_not_a_step(pytester, run, fake_game, reported):
+    pytester.makepyfile("def test_a(game):\n    game.run('observe')\n    assert 0\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(failed=1)
+    record = reported["test_a"]
+    assert [s.kind for s in record.steps] == ["run"]
+    assert (record.failed_step, record.failed_in_step, record.failed_phase) == (1, False, "body")
+
+
+def test_where_a_test_failed(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture
+def cleaned(game):
+    game.run("prepare")
+    yield game
+    game.run("clean up")
+
+def test_in_step(cleaned):
+    cleaned.wait(1, error=RuntimeError("not found"))
+
+def test_wrapped(game):  # like expect_text: raise ... from None
+    try:
+        game.wait(1, error=RuntimeError("not found"))
+    except RuntimeError:
+        raise AssertionError("text not found") from None
+
+def test_after_expected_error(cleaned):
+    with pytest.raises(RuntimeError):
+        cleaned.wait(1, error=RuntimeError("expected"))
+    assert False
+
+def test_before_any_step(game):
+    assert False
+
+def test_in_teardown(game, request):
+    request.addfinalizer(lambda: game.wait(1, error=RuntimeError("late")))
+    game.run("observe")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=4, errors=1)
+
+    def where(name):
+        r = reported[name]
+        return (r.failed_step, r.failed_in_step, r.failed_phase)
+
+    assert where("test_in_step") == (2, True, "body")
+    assert [(s.kind, s.phase, s.ok) for s in reported["test_in_step"].steps] == [
+        ("run", "setup", True),
+        ("wait", "body", False),
+        ("run", "teardown", True),
+    ]
+    assert reported["test_in_step"].steps[1].error == "RuntimeError: not found"
+    assert where("test_wrapped") == (1, True, "body")
+    assert where("test_after_expected_error") == (2, False, "body")
+    assert where("test_before_any_step") == (None, False, "body")
+    assert where("test_in_teardown") == (2, True, "teardown")
+
+
+def test_failed_reload_is_the_step_that_failed(pytester, run, fake_game, reported):
+    FakeGame.reload_error = RuntimeError("menu not found")
+    pytester.makepyfile(FRESH_TESTS)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, errors=2)
+    fresh = reported["test_fresh"]
+    assert (fresh.failed_step, fresh.failed_in_step, fresh.failed_phase) == (1, True, "setup")
+    assert [(s.kind, s.steps, s.ok) for s in fresh.steps] == [("reload", (), False)]
+    assert fresh.uses_game
+    last = reported["test_last"]
+    assert (last.failed_step, last.failed_phase, last.uses_game) == (None, "setup", False)
+    assert last.steps == []
+
+
+def test_steps_of_the_fixtures_that_follow_the_launch(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture(scope="module")
+def prepared(game):
+    game.run("prepare")
+
+def test_first(prepared, game):
+    game.run("observe")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    assert [(s.label, s.phase) for s in reported["test_first"].steps] == [
+        ("prepare", "setup"),
+        ("observe", "body"),
+    ]
+
+
+def test_previous_game_test_and_skip_reason(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+def test_a(game):
+    pass
+
+def test_offline():
+    pass
+
+@pytest.mark.skip(reason="needs a count")
+def test_skipped(game):
+    pass
+
+@pytest.mark.xfail(reason="known bug")
+def test_expected(game):
+    assert False
+
+def test_b(game):
+    pytest.skip("not today")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2, skipped=2, xfailed=1)
+    nodeid = "test_previous_game_test_and_skip_reason.py::"
+    assert {k: (r.uses_game, r.previous_test) for k, r in reported.items() if k != "run"} == {
+        "test_a": (True, None),
+        "test_offline": (False, None),
+        "test_skipped": (False, None),
+        "test_expected": (True, nodeid + "test_a"),
+        "test_b": (True, nodeid + "test_expected"),
+    }
+    assert reported["test_skipped"].skip_reason == "needs a count"
+    assert reported["test_expected"].skip_reason == "known bug"
+    assert reported["test_expected"].failed_phase is None
+    assert reported["test_b"].skip_reason == "not today"
+    assert reported["test_a"].skip_reason is None
+
+
+def test_game_errors_go_to_the_step_that_saw_them(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("err:first")
+    game.run("quiet")
+    game.error_lines.append("after the last step")
+    assert False
+
+def test_b(game):
+    game.error_lines.append("late")
+    game.run("next")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1, failed=1)
+    assert [s.game_errors for s in reported["test_a"].steps] == [["first"], []]
+    assert reported["test_a"].game_errors == ["first", "after the last step"]
+    assert [s.game_errors for s in reported["test_b"].steps] == [["late"]]
+
+
+def test_error_while_collecting_steps_changes_no_result(
+    pytester, run, fake_game, reported, monkeypatch
+):
+    def _broken(self, game):
+        raise RuntimeError("collector")
+
+    monkeypatch.setattr(plugin.StepCollector, "attach", _broken)
+    pytester.makepyfile("def test_a(game):\n    game.run('observe')\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    assert reported["test_a"].steps == []
+    assert "- `observe`" in _report(pytester)

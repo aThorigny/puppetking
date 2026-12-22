@@ -95,6 +95,7 @@ class Series:
         self._write_error_logged: bool = False
         self._log: Callable[[str], None] | None = None
         self._game_version: str | None = None  # set by Game.launch
+        self._last_expected: float | None = None  # usual duration of the last ended step
         if printer is None:
             from .status import print_line
 
@@ -397,8 +398,10 @@ class Series:
             return
         try:
             with self._lock:
+                self._last_expected = None
                 if self._steps:
                     step = self._steps.pop()
+                    self._last_expected = step.get("expected_s")
                     self._watchdog.disarm(step)
                 if self._state == "stalled" and not any(s.get("slow") for s in self._steps):
                     self._state = "running"

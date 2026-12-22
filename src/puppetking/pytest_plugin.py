@@ -85,6 +85,7 @@ from puppetking.report import (
     TestRecord,
     write_report,
 )
+from puppetking.trace import StepCollector
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -132,6 +133,9 @@ class _SessionState:
     game_version: str | None = None
     failure_save_names: set[str] = field(default_factory=set)
     capture_files: CaptureFiles | None = None
+    collector: StepCollector | None = None
+    game_tests: dict[str, str | None] = field(default_factory=dict)  # test -> previous one
+    last_game_test: str | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -433,41 +437,84 @@ class _RunCollector:
                 f"{len(new)} new line(s) in the game's error.log during {report.when}:\n{preview}"
             )
 
+    def _enter_phase(self, item: pytest.Item, phase: str) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or not _uses_plugin_game(item):
+            return
+        if state.collector is None:
+            state.collector = StepCollector(_output_dir(self.config))
+        if phase == "setup" and state.game is not None:
+            state.collector.skip_game_errors()  # those of the test before
+        state.collector.enter(item.nodeid, phase)
+        if phase == "body":
+            _note_game_test(state, item.nodeid)
+
+    def _leave_phase(self, item: pytest.Item) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.collector is None:
+            return
+        state.collector.leave()
+        if item.nodeid in state.collector.tests:  # its fixtures acted on the game
+            _note_game_test(state, item.nodeid)
+
+    def _note_failure(
+        self, item: pytest.Item, call: pytest.CallInfo[object], report: pytest.TestReport
+    ) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or not report.failed or not _uses_plugin_game(item):
+            return
+        if state.collector is None:
+            state.collector = StepCollector(_output_dir(self.config))
+        phase = "body" if report.when == "call" else str(report.when)
+        # pytest.fail() after a failed reload carries no link to the reload's error
+        in_reload = phase == "setup" and state.reload_failed_in == item.nodeid
+        exc = call.excinfo.value if call.excinfo is not None else None
+        state.collector.failed(item.nodeid, phase, exc, in_step=in_reload)
+
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "setup")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "body")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item: pytest.Item) -> Iterator[None]:
+        self._enter_phase(item, "teardown")
         try:
             with self._step_for(item):
                 yield
         finally:
+            self._leave_phase(item)
             self._capture_game_errors(item)
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(
         self, item: pytest.Item, call: pytest.CallInfo[object]
     ) -> Iterator[None]:
-        del call
         outcome = yield
         report = outcome.get_result()
         self._apply_game_errors(item, report)
+        self._note_failure(item, call, report)
         self._maybe_capture_on_failure(item, report)
         self._maybe_save_on_failure(item, report)
         self._collect_post_save_errors(item)
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is not None and state.collector is not None and report.failed:
+            state.collector.skip_game_errors()  # those of the failure save
 
     def _collect_post_save_errors(self, item: pytest.Item) -> None:
         if not _uses_plugin_game(item):
@@ -594,6 +641,7 @@ class _RunCollector:
                     record.error = _tail_lines(report.longreprtext)
         elif report.outcome == "skipped" and record.outcome == "passed":
             record.outcome = "xfailed" if wasxfail else "skipped"
+            record.skip_reason = _skip_reason(report)
         elif report.outcome == "passed" and wasxfail and record.outcome == "passed":
             record.outcome = "xpassed"
 
@@ -675,6 +723,7 @@ class _RunCollector:
                 record.captures = record_captures
                 record.capture_steps = capture_steps
                 record.timings = _step_timings(state, record.nodeid)
+                _add_steps(state, record)
                 tests.append(record)
 
             run_info = RunInfo(
@@ -774,6 +823,36 @@ def _installed_version() -> str | None:
         return installed_version()
     except Exception:  # noqa: BLE001 - reporting must never break a test
         return None
+
+
+def _skip_reason(report: pytest.TestReport) -> str | None:
+    if hasattr(report, "wasxfail"):
+        return str(report.wasxfail).removeprefix("reason: ").strip() or None
+    if isinstance(report.longrepr, tuple):
+        return str(report.longrepr[2]).removeprefix("Skipped: ").strip() or None
+    return None
+
+
+def _note_game_test(state: _SessionState, nodeid: str) -> None:
+    """Remember that a test had the running game, and which test had it before."""
+    if state.game is None or nodeid in state.game_tests:
+        return
+    state.game_tests[nodeid] = state.last_game_test
+    state.last_game_test = nodeid
+
+
+def _add_steps(state: _SessionState, record: TestRecord) -> None:
+    """Fill in the steps of a test and where it failed."""
+    record.uses_game = record.nodeid in state.game_tests
+    record.previous_test = state.game_tests.get(record.nodeid)
+    if state.collector is None:
+        return
+    record.steps = state.collector.tests.get(record.nodeid, [])
+    failure = state.collector.failures.get(record.nodeid)
+    if failure is not None:
+        record.failed_step = failure.step
+        record.failed_in_step = failure.in_step
+        record.failed_phase = failure.phase
 
 
 def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
@@ -1142,6 +1221,9 @@ def game(
     state.game = running
     state.just_launched = True
     state.game_version = getattr(running, "game_version", None)
+    if state.collector is not None:
+        with suppress(Exception):
+            state.collector.attach(running)
     state.start_date = getattr(running, "date", None)
     errors = _game_errors(running)
     state.loading_errors = list(errors)
