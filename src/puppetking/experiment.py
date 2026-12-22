@@ -4,12 +4,17 @@
 the game, and records the values returned by ``measure``. Runs are written to a
 JSON Lines file as they finish, so a long experiment that stops can continue.
 
-Three rules keep the result honest:
+Four rules keep the result honest:
 
 - the arms take turns (A, B, B, A, ...), so a change over the night (a slower
   computer, a longer save list) does not fall on one arm only;
 - a failed run is kept, counted, and shown; it is never silently replaced;
-- every run is measured on the same in-game date, which is checked.
+- the in-game date is checked before every measure;
+- runs that are copies of each other do not count as separate measurements.
+
+Whether CK3 draws the same random events again after a reload has not been
+measured yet ``[?]``. ``Experiment.replayed`` answers it for each experiment by
+comparing runs made in the same conditions.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import math
 import os
 import statistics
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,6 +50,15 @@ Measure = Callable[["Game"], Mapping[str, object]]
 
 FORMAT_VERSION = 1
 
+REPLAYED = "identical runs, no conclusion"
+"""Verdict when repeated runs are copies of each other."""
+
+COPIES = "some runs are copies, no conclusion"
+"""Verdict when some runs, not all, repeat the exact values of another run."""
+
+UNCHECKED = "replay not checked, no conclusion"
+"""Verdict with ``vary_start`` when the run that checks for replays is missing."""
+
 STOP_AFTER = 3
 """Failed runs in a row after which the experiment stops."""
 
@@ -57,7 +71,13 @@ _ERROR_LIMIT = 300
 
 @dataclass(frozen=True)
 class Run:
-    """One run of one arm. ``error`` is ``None`` when the run succeeded."""
+    """One run of one arm. ``error`` is ``None`` when the run succeeded.
+
+    ``start_day`` is the number of days between the starting save and the
+    preparation of the arm. ``check`` marks the extra run that repeats the first
+    one to see whether the game replays the same chance; its values are not part
+    of the results.
+    """
 
     round: int
     arm: str
@@ -66,6 +86,8 @@ class Run:
     date: str | None
     seconds: float
     at: str
+    start_day: int = 0
+    check: bool = False
 
     @property
     def ok(self) -> bool:
@@ -84,6 +106,8 @@ class Run:
             "date": self.date,
             "seconds": round(self.seconds, 1),
             "at": self.at,
+            "start_day": self.start_day,
+            "check": self.check,
         }
 
     @classmethod
@@ -97,6 +121,8 @@ class Run:
             date=data["date"],
             seconds=float(data["seconds"]),
             at=str(data["at"]),
+            start_day=int(data["start_day"]),
+            check=bool(data["check"]),
         )
 
 
@@ -140,6 +166,44 @@ class Experiment:
         """Runs that ended with an error."""
         return tuple(run for run in self.runs if not run.ok)
 
+    @property
+    def replayed(self) -> bool | None:
+        """Whether runs made in the same conditions always gave the same values.
+
+        ``True`` means that the game replays the same chance after a reload, or
+        that the values do not depend on chance: the runs alone cannot tell.
+        Either way, repeating adds no information. ``None`` when no two
+        successful runs were made in the same conditions.
+        """
+        groups: dict[tuple[str, int], list[Mapping[str, float | None]]] = {}
+        for run in self.runs:
+            if run.ok:
+                groups.setdefault((run.arm, run.start_day), []).append(run.values)
+        repeated = [group for group in groups.values() if len(group) > 1]
+        if not repeated:
+            return None
+        return all(values == group[0] for group in repeated for values in group)
+
+    @property
+    def copies(self) -> tuple[str, ...]:
+        """Arms in which a run repeats exactly the values of another run.
+
+        Only runs made in the same conditions are compared, and only results with at
+        least one number that is not whole: chance gives the same 0 or 3 again, but
+        practically never the same 212.437. Such a repeat means that some runs are
+        copies, even when the others differ, so the intervals would be too narrow.
+        """
+        found: dict[str, None] = {}
+        seen: set[tuple[str, int, tuple[tuple[str, float | None], ...]]] = set()
+        for run in self.runs:
+            if not run.ok or not any(_fractional(v) for v in run.values.values()):
+                continue
+            key = (run.arm, run.start_day, tuple(sorted(run.values.items())))
+            if key in seen:
+                found[run.arm] = None
+            seen.add(key)
+        return tuple(found)
+
     def values(self, arm: str, measure: str) -> list[float]:
         """Values of one measure for one arm, without failed runs and missing values."""
         found = (run.values.get(measure) for run in self._good(arm))
@@ -163,16 +227,39 @@ class Experiment:
         ]
 
     def _compare(self, baseline: str, arm: str, measure: str) -> Difference:
-        return compare_groups(self.values(baseline, measure), self.values(arm, measure))
+        difference = compare_groups(self.values(baseline, measure), self.values(arm, measure))
+        if difference.value is None:
+            return difference
+        if self.replayed:
+            return Difference(difference.value, None, None, REPLAYED)
+        if self.copies:
+            return Difference(difference.value, None, None, COPIES)
+        if self.setup["vary_start"] and self.replayed is None:
+            return Difference(difference.value, None, None, UNCHECKED)
+        return difference
+
+    def by_start_day(self, arm: str, measure: str) -> dict[int, float]:
+        """Difference with the baseline for each start day measured in both arms."""
+
+        def means(name: str) -> dict[int, float]:
+            days: dict[int, list[float]] = {}
+            for run in self._good(name):
+                value = run.values.get(measure)
+                if value is not None:
+                    days.setdefault(run.start_day, []).append(value)
+            return {day: statistics.fmean(values) for day, values in days.items()}
+
+        baseline, other = means(self.arms[0]), means(arm)
+        return {day: other[day] - baseline[day] for day in sorted(baseline.keys() & other.keys())}
 
     def _good(self, arm: str) -> list[Run]:
         if arm not in self.arms:
             raise ValueError(f"unknown arm {arm!r}: expected one of {', '.join(self.arms)}")
-        return [run for run in self.runs if run.arm == arm and run.ok]
+        return [run for run in self.runs if run.arm == arm and run.ok and not run.check]
 
     def notes(self) -> list[str]:
         """What a reader must know before trusting the tables."""
-        out: list[str] = []
+        out = self._replay_notes()
         if self.failed:
             out.append(
                 "Failed runs are left out of the values. If one arm fails more often than "
@@ -192,6 +279,8 @@ class Experiment:
                 "the interval shows how large a difference could have been missed."
             )
         out += [note for item in compared if (note := self._spread_note(item))]
+        if compared:
+            out.append("The result holds for this starting save, these dates, and this setup only.")
         if len(compared) > 1:
             anyone = round(100 * (1 - 0.95 ** len(compared)))
             out.append(
@@ -216,6 +305,60 @@ class Experiment:
             'A "clear difference" then appears by chance more often than 5 times in 100: '
             "up to about 12 with 5 runs per arm, and more when one arm has fewer runs."
         )
+
+    def _replay_notes(self) -> list[str]:
+        if self.replayed:
+            out = [
+                "Runs made in the same conditions gave exactly the same values. Either the game "
+                "replays the same chance after a reload, or these values do not depend on chance. "
+                "Repeating adds nothing here: the runs count as one measurement per arm, and "
+                "nothing says how much of a difference is due to chance."
+            ]
+            if not self.setup["vary_start"]:
+                out.append(
+                    "To tell the two cases apart, also measure a value that usually changes, "
+                    "such as the gold of several characters. To go further, compare the arms "
+                    "from several starting saves."
+                )
+                return out
+            out.append(
+                "Starting later does not make the runs independent: an arm that changes nothing "
+                "follows the same history, read a few days later."
+            )
+            for item in self.comparisons():
+                found = self.by_start_day(item.arm, item.measure).values()
+                if len(found) > 1:
+                    out.append(
+                        f"`{item.measure}`, `{item.arm}`: the difference goes from "
+                        f"{_number(min(found), signed=True)} to {_number(max(found), signed=True)} "
+                        f"over {len(found)} start days."
+                    )
+            return out
+        out = []
+        if self.setup["vary_start"] and self.replayed is None:
+            out.append(
+                "Whether the game replays the same chance after a reload could not be checked, "
+                "so no conclusion is given: if it does, the runs are not independent and an "
+                "interval would be too narrow. Start a new file to try again."
+            )
+        for arm in self.copies:
+            out.append(
+                f"`{arm}`: some runs gave exactly the same values as another run made in the "
+                "same conditions, with numbers that chance practically never repeats. These "
+                "runs are probably copies, so no conclusion is given. Run the replay test of "
+                "docs/experiments.md before trusting experiments from this save."
+            )
+        for arm in self.arms:
+            results = [tuple(sorted(run.values.items())) for run in self._good(arm)]
+            different = len(set(results))
+            if len(results) > 2 and different * 2 <= len(results):
+                out.append(
+                    f"`{arm}`: only {different} different "
+                    f"result{'s' if different > 1 else ''} in {len(results)} runs. If some runs "
+                    "are copies, the intervals are too narrow. Also measure a value that usually "
+                    "changes to find out."
+                )
+        return out
 
     def to_csv(self, path: str | Path) -> Path:
         """Write one line per run, failed runs included (UTF-8 with BOM, for Excel)."""
@@ -265,10 +408,16 @@ class Experiment:
         return "\n".join(lines) + "\n"
 
     def _setup_line(self) -> str:
-        return (
+        line = (
             f"Save {self.setup['save']} ({self.setup['date']}), "
-            f"{self.setup['days']} days after the start of each run."
+            f"measured {self.setup['days']} days after preparing each arm."
         )
+        step = self.setup["vary_start"]
+        if step:
+            line += f" Each round starts {step} day{'s' if step > 1 else ''} later than the last."
+        if any(run.check for run in self.runs):
+            line += " One extra run checks whether the game replays the same chance."
+        return line
 
     def __str__(self) -> str:
         return self.to_markdown()
@@ -306,6 +455,7 @@ def compare(
     *,
     days: int,
     repeat: int = 10,
+    vary_start: int = 0,
     path: str | Path | None = None,
     printer: Callable[[str], None] = print_line,
 ) -> Experiment:
@@ -317,6 +467,12 @@ def compare(
     ``True`` and ``False`` count as 1 and 0). The first arm is the baseline. With
     a single arm, the values are only described.
 
+    With ``vary_start=N``, the arms of each new round are prepared ``N`` days
+    later than those of the round before, to see whether the result holds on
+    other days. One extra run repeats the very first one, to know whether the
+    game replays the same chance after a reload. Starting later does not replace
+    chance: see ``Experiment.replayed``.
+
     Runs are written to ``path`` as they finish. When the file already holds
     runs of the same experiment, they are kept, failed ones included, and only
     the missing ones are made. Without ``path``, a new file is created in
@@ -327,27 +483,30 @@ def compare(
     says why. ``game.reload()`` borrows the mouse several times per run and
     needs the ``screen`` extra and an English user interface.
     """
-    _check_plan(arms, days, repeat)
+    _check_plan(arms, days, repeat, vary_start)
     if not game.save_name or not game.save_date:
         raise ValueError("compare needs a game started by Game.launch: starting save unknown")
     setup = {
         "arms": list(arms),
         "days": days,
+        "vary_start": vary_start,
         "save": Path(game.save_name).name,
         "date": game.save_date,
         "ai": _ai_enabled(game),
         "mods": getattr(game, "_mods_hash", None),
     }
     target = Path(path) if path is not None else _new_file(game.output)
-    experiment = _open(target, setup, len(arms) * repeat)
+    experiment = _open(target, setup, repeat)
 
     def one_run(round_index: int, arm: str) -> Run:
         def reload_and_measure() -> _Measured:
             with game.step(f"{arm}, round {round_index + 1}"):
                 game.reload()
+                _advance(game, start_day)
                 return _prepare_and_measure(game, arms[arm], measure, days)
 
-        return _record(round_index, arm, game.output, reload_and_measure)
+        start_day = round_index * vary_start
+        return _record(round_index, arm, start_day, game.output, reload_and_measure)
 
     left = len(_missing_runs(experiment, repeat))
     if left:
@@ -448,7 +607,9 @@ def _checked_values(values: object) -> dict[str, float | None]:
     return out
 
 
-def _record(round_index: int, arm: str, output: Path, action: Callable[[], _Measured]) -> Run:
+def _record(
+    round_index: int, arm: str, start_day: int, output: Path, action: Callable[[], _Measured]
+) -> Run:
     """Call ``action`` and turn its result, or its error, into a run."""
     started = timing._clock()
     measured = _Measured({}, None)
@@ -465,6 +626,7 @@ def _record(round_index: int, arm: str, output: Path, action: Callable[[], _Meas
         date=measured.date,
         seconds=timing._clock() - started,
         at=timing._now().isoformat(timespec="seconds"),
+        start_day=start_day,
     )
 
 
@@ -482,15 +644,20 @@ def _run_all(
         printer(f"{len(experiment.runs)} runs already in this file are kept.")
     total = len(experiment.runs) + len(todo)
     in_a_row = 0
-    for index, (round_index, arm) in enumerate(todo, start=1):
+    warned = False
+    for index, (round_index, arm, check) in enumerate(todo, start=1):
         try:
-            run = one_run(round_index, arm)
+            run = replace(one_run(round_index, arm), check=check)
         except KeyboardInterrupt:
             printer(f"Interrupted. Pass path={str(experiment.path)!r} to continue later.")
             raise
         experiment.runs.append(run)
         _append(experiment.path, run.to_dict())
         printer(_progress(experiment, run, total, len(todo) - index))
+        warning = None if warned or index == len(todo) else _replay_warning(experiment)
+        if warning:
+            warned = True
+            printer(warning)
         in_a_row = 0 if run.ok else in_a_row + 1
         reason = exit_reason()
         if reason is None and in_a_row >= STOP_AFTER:
@@ -502,12 +669,41 @@ def _run_all(
     return experiment
 
 
+def _replay_warning(experiment: Experiment) -> str | None:
+    """Warning to print once during the run, so that the user can stop early."""
+    if _looks_replayed(experiment):
+        return (
+            "WARNING: so far, runs made in the same conditions gave exactly the same values. "
+            "If this goes on, more runs add no information."
+        )
+    if experiment.replayed is False and experiment.copies:
+        return (
+            "WARNING: a run gave exactly the same values as an earlier one. Some runs are "
+            "probably copies: the result will give no conclusion."
+        )
+    return None
+
+
+def _fractional(value: float | None) -> bool:
+    return value is not None and not float(value).is_integer()
+
+
+def _looks_replayed(experiment: Experiment) -> bool:
+    """True once every arm (or the check run) has been repeated with the same values."""
+    if not experiment.replayed:
+        return False
+    if experiment.setup["vary_start"]:
+        return True
+    return all(len(experiment._good(arm)) > 1 for arm in experiment.arms)
+
+
 def _progress(experiment: Experiment, run: Run, total: int, left: int) -> str:
     if run.ok:
         shown = ", ".join(f"{name}={_number(value)}" for name, value in run.values.items())
     else:
         shown = f"FAILED, {run.error}"
-    line = f"[{len(experiment.runs)}/{total}] {run.arm}, round {run.round + 1}: {shown}"
+    kind = " (replay check)" if run.check else ""
+    line = f"[{len(experiment.runs)}/{total}] {run.arm}, round {run.round + 1}{kind}: {shown}"
     usual = [r.seconds for r in experiment.runs if r.ok]
     if left and usual:
         line += f" - about {format_duration(statistics.median(usual) * left)} left"
@@ -521,9 +717,12 @@ def _order(arms: Sequence[str], round_index: int) -> list[str]:
     return order[::-1] if round_index % 2 else order
 
 
-def _missing_runs(experiment: Experiment, repeat: int) -> list[tuple[int, str]]:
-    done = {(run.round, run.arm) for run in experiment.runs}
-    plan = [(r, arm) for r in range(repeat) for arm in _order(experiment.arms, r)]
+def _missing_runs(experiment: Experiment, repeat: int) -> list[tuple[int, str, bool]]:
+    """Runs still to make: round, arm, and whether it is the replay check."""
+    done = {(run.round, run.arm, run.check) for run in experiment.runs}
+    plan = [(r, arm, False) for r in range(repeat) for arm in _order(experiment.arms, r)]
+    if experiment.setup["vary_start"] and repeat > 1:
+        plan.insert(1, (0, experiment.arms[0], True))
     return [item for item in plan if item not in done]
 
 
@@ -539,7 +738,9 @@ def _ai_enabled(game: Game) -> bool | None:
     return "-disable_ai" not in args if isinstance(args, (list, tuple)) else None
 
 
-def _check_plan(arms: Mapping[str, Callable[..., object] | None], days: int, repeat: int) -> None:
+def _check_plan(
+    arms: Mapping[str, Callable[..., object] | None], days: int, repeat: int, vary_start: int
+) -> None:
     if not isinstance(arms, Mapping) or not arms:
         raise ValueError("arms must be a non-empty dict of names and functions")
     for name, action in arms.items():
@@ -547,7 +748,8 @@ def _check_plan(arms: Mapping[str, Callable[..., object] | None], days: int, rep
             raise ValueError(f"arm name {name!r} must be a single line of text")
         if action is not None and not callable(action):
             raise TypeError(f"arm {name!r} must be a function or None")
-    for value, name, least in ((days, "days", 0), (repeat, "repeat", 1)):
+    counts = ((days, "days", 0), (repeat, "repeat", 1), (vary_start, "vary_start", 0))
+    for value, name, least in counts:
         if isinstance(value, bool) or not isinstance(value, int) or value < least:
             raise ValueError(f"{name} must be an integer of at least {least}")
 
@@ -561,7 +763,7 @@ def _new_file(folder: Path) -> Path:
     return path
 
 
-def _open(path: Path, setup: dict[str, Any], planned: int) -> Experiment:
+def _open(path: Path, setup: dict[str, Any], repeat: int) -> Experiment:
     """Create the file, or read it back after checking that it is the same experiment."""
     if path.exists() and path.stat().st_size:
         experiment = read_experiment(path)
@@ -587,7 +789,7 @@ def _open(path: Path, setup: dict[str, Any], planned: int) -> Experiment:
             },
         )
         experiment = Experiment(setup=setup, path=path)
-    experiment.planned = max(planned, len(experiment.runs))
+    experiment.planned = len(experiment.runs) + len(_missing_runs(experiment, repeat))
     return experiment
 
 
@@ -604,6 +806,9 @@ def _append(path: Path, data: Mapping[str, Any]) -> None:
 
 
 __all__ = [
+    "COPIES",
+    "REPLAYED",
+    "UNCHECKED",
     "Comparison",
     "Experiment",
     "Run",

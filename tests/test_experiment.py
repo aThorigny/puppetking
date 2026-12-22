@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import random
 from pathlib import Path
 
 import pytest
@@ -220,6 +221,7 @@ def test_a_wrong_final_date_fails(tmp_path, run) -> None:
         {"days": True},
         {"repeat": 0},
         {"repeat": 2.5},
+        {"vary_start": -1},
     ],
 )
 def test_bad_arguments_are_refused_before_anything_is_sent(tmp_path, run, options) -> None:
@@ -308,3 +310,118 @@ def test_the_file_is_plain_json_lines(tmp_path, run) -> None:
     assert header["setup"]["arms"] == ["témoin"]
     assert header["setup"]["date"] == START
     assert record["round"] == 0 and record["ok"] is True
+
+
+# --- same chance after a reload ----------------------------------------------
+def test_identical_runs_are_not_presented_as_separate_measurements(tmp_path, run, lines) -> None:
+    result = run(FakeGame(tmp_path, replay=True), repeat=10)
+    assert result.replayed is True
+    (comparison,) = result.comparisons()
+    assert comparison.verdict == exp.REPLAYED
+    assert comparison.difference.value == pytest.approx(500)
+    assert (comparison.difference.low, comparison.difference.high) == (None, None)
+    text = str(result)
+    assert CLEAR not in text
+    assert "count as one measurement per arm" in text
+    warnings = [i for i, line in enumerate(lines) if line.startswith("WARNING")]
+    assert warnings == [6], "once, as soon as both arms were repeated"
+
+
+def test_varied_runs_are_not_reported_as_replayed(tmp_path, run, lines) -> None:
+    result = run(FakeGame(tmp_path))
+    assert result.replayed is False
+    assert not any("WARNING" in line for line in lines)
+    assert "same chance" not in str(result)
+
+
+def test_one_run_per_arm_says_nothing_about_replays(tmp_path, run) -> None:
+    assert run(FakeGame(tmp_path, replay=True), repeat=1).replayed is None
+
+
+def test_one_steady_arm_is_not_a_replay_but_is_reported(tmp_path, run) -> None:
+    def measure(game: FakeGame) -> dict[str, object]:
+        return {"gold": round(game.gold) if game.gold > 300 else 0}
+
+    result = run(FakeGame(tmp_path), measure=measure)
+    assert result.replayed is False
+    assert "`control`: only 1 different result in 6 runs" in str(result)
+    assert "`gift`: only" not in str(result)
+
+
+def test_vary_start_moves_each_round_and_adds_a_check_run(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    result = run(game, repeat=6, vary_start=2)
+    assert game.calls[:4] == ["reload", "advance 30", "reload", "advance 30"]
+    assert result.runs[1].check and result.runs[1].arm == "control"
+    assert [r.start_day for r in result.runs if not r.check and r.arm == "gift"] == list(
+        range(0, 12, 2)
+    )
+    assert [r.date for r in result.runs[:5]] == [
+        "1066.10.15",
+        "1066.10.15",
+        "1066.10.15",
+        "1066.10.17",
+        "1066.10.17",
+    ]
+    assert result.replayed is False
+    assert result.summary("control", "gold").count == 6, "the check run is left out"
+    assert result.comparisons()[0].verdict == CLEAR
+    assert "13 of 13 runs" in str(result)
+
+
+def test_starting_later_does_not_turn_a_replay_into_measurements(tmp_path, run) -> None:
+    result = run(FakeGame(tmp_path, replay=True), repeat=6, vary_start=1)
+    assert len(set(result.values("control", "gold"))) == 6, "values differ from day to day"
+    assert result.replayed is True
+    assert result.comparisons()[0].verdict == exp.REPLAYED
+    assert list(result.by_start_day("gift", "gold")) == [0, 1, 2, 3, 4, 5]
+    assert "`gold`, `gift`: the difference goes from +500 to +500 over 6 start days" in str(result)
+
+
+def test_a_failed_check_run_leaves_the_question_open(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[2] = RuntimeError("menu")
+    result = run(game, vary_start=1)
+    assert result.failed[0].check
+    assert result.replayed is None
+    (comparison,) = result.comparisons()
+    assert comparison.verdict == exp.UNCHECKED
+    assert (comparison.difference.low, comparison.difference.high) == (None, None)
+    assert "could not be checked, so no conclusion is given" in str(result)
+
+
+class SometimesReplayed(FakeGame):
+    """Every other reload brings back the same chance; the others draw new events."""
+
+    def reload(self) -> None:
+        super().reload()
+        if self.reloads % 2:
+            self._chance = random.Random(0)  # noqa: S311  test chance, not security
+
+
+def test_some_copies_among_varied_runs_give_no_conclusion(tmp_path, run, lines) -> None:
+    result = run(SometimesReplayed(tmp_path), arms={"control": None, "same": None}, repeat=10)
+    assert result.replayed is False
+    assert set(result.copies) == {"control", "same"}
+    (comparison,) = result.comparisons()
+    assert comparison.verdict == exp.COPIES
+    assert (comparison.difference.low, comparison.difference.high) == (None, None)
+    assert "These runs are probably copies" in str(result)
+    assert sum(line.startswith("WARNING: a run gave exactly") for line in lines) == 1
+
+
+def test_repeated_whole_numbers_are_not_taken_for_copies(tmp_path, run) -> None:
+    def measure(game: FakeGame) -> dict[str, object]:
+        return {"wars": round(game.gold) % 3}
+
+    result = run(FakeGame(tmp_path), measure=measure, repeat=10)
+    assert result.copies == ()
+    assert result.comparisons()[0].verdict != exp.COPIES
+
+
+def test_a_varied_experiment_continues_with_its_check_run_done(tmp_path, run) -> None:
+    run(FakeGame(tmp_path), repeat=2, vary_start=1)
+    game = FakeGame(tmp_path, seed=2)
+    result = run(game, repeat=3, vary_start=1)
+    assert game.reloads == 2
+    assert sum(r.check for r in result.runs) == 1
