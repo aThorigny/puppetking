@@ -53,6 +53,9 @@ _META_START_RE = re.compile(
 _UNSUPPORTED_NOTE = (
     "Ironman and binary saves cannot be read; only plain-text CK3 saves are supported"
 )
+# Sentinel written to played_character.character in observe mode
+# ([T] CK3 1.21.1.1, 19-20 December 2026; see docs/measured-facts.md).
+_NO_CHARACTER_ID = 0xFFFFFFFF
 
 
 @dataclass(frozen=True, slots=True)
@@ -682,13 +685,16 @@ class Save:
         """Return the played character's id (``played_character.character``), or ``None``.
 
         Returns ``None`` when ``played_character`` or its ``character`` key is
-        absent (for example in observe mode). Raises :class:`SaveFormatError`
-        if the value is present but not an integer or if the save is malformed.
+        absent, or when the game wrote ``4294967295`` (observe mode). Raises
+        :class:`SaveFormatError` if the value is present but not an integer or
+        if the save is malformed.
         """
         value = self.get("played_character", "character")
         if value is None:
             return None
         if isinstance(value, int) and not isinstance(value, bool):
+            if value == _NO_CHARACTER_ID:
+                return None
             return value
         raise SaveFormatError(
             f"'played_character.character' must be an integer, got {type(value).__name__}"
