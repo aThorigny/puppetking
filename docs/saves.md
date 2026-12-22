@@ -4,6 +4,8 @@ Puppet King can open Crusader Kings III save files directly in Python, without l
 
 All save-reading classes (`Save`, `Character`, `Save.diff`, and `soft_checks`) use only the Python standard library and import no Windows-only module, so they work offline on any platform.
 
+To compare many values with a reference file or follow them over time, see [Checking and Following Values](values.md).
+
 See also the [API Reference](api.md#save), [Measured Game Facts](measured-facts.md#save-files-t), and the [Documentation Index](README.md).
 
 ## Which Saves Can Be Read

@@ -1,6 +1,6 @@
 # Examples
 
-Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, and `run_effect_file.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
+Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, `run_effect_file.py`, and `track_stress.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
 
 - [`smoke_test.py`](smoke_test.py) — Quick setup check: launches a save, advances one day with `tick_day 1` and prints the console reply, advances 3 days, saves a checkpoint, and prints the guardian report:
 
@@ -32,6 +32,13 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```
 
   See [`docs/scenarios.md`](../docs/scenarios.md).
+- [`track_stress.py`](track_stress.py) — Follows the stress and gold of the played character for 90 days, one point every 30 days, and writes `results/stress.csv` and the chart `results/stress.svg`. Each point writes a full save, then deletes it:
+
+  ```bash
+  python examples/track_stress.py "MySave_1180_03_02"
+  ```
+
+  See [`docs/values.md`](../docs/values.md).
 - [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Two pytest tests that share one running game: one checks the console reply to `tick_day`, the other advances a week and saves (the save's date is checked). Install `pip install "puppetking[pytest]"`, then:
 
   ```bash

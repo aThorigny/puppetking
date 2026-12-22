@@ -109,6 +109,8 @@ if TYPE_CHECKING:
     from puppetking.guardian import Report
     from puppetking.series import Series
 
+pytest_plugins = ["puppetking.pytest_snapshots"]
+
 SAVE_ENV = "PUPPETKING_TEST_SAVE"
 SKIP_REASON = "launches the real game: pass --run-game to run"
 FAILURE_SAVE_TIMEOUT = 120

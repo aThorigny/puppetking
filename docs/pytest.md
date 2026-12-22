@@ -68,6 +68,8 @@ def test_effect_adds_gold(game):
 
 See [Reading and Checking Saves](saves.md) for raw paths, `Save.diff`, and format limits.
 
+To compare many values with a reference file kept next to your tests, use the `ck3_snapshot` fixture. To follow a value over several months, use `track_values`. Both are explained in [Checking and Following Values](values.md).
+
 ## Run the Suite
 
 Game tests only run when you ask for them:
@@ -95,6 +97,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
 | `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
 | `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
+| `--ck3-update-snapshots` | Write the reference files of `ck3_snapshot` that are missing or different, instead of failing. See [Snapshots](values.md#snapshots). |
 
 Without `--run-game`, every test that uses the `game` fixture, or is marked `@pytest.mark.game`, is skipped with the reason `launches the real game: pass --run-game to run`. Your other tests still run, so the same suite works in CI where the game is not installed.
 
