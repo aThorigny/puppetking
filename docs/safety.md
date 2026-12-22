@@ -110,9 +110,13 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-option=-userd
 
 Deleting the files of old runs is off by default and never touches guardian backups or a file Puppet King did not record. See [Disk Space and Old Runs](disk-space.md).
 
+## Sessions Driven by an AI Agent
+
+The optional MCP server uses the same guardian, with one output folder per session, and adds a separate process that closes the game and restores your files if the server is killed. An agent can only start from the saves you allow and cannot send the console commands that save, load, or quit. See [What the Agent Cannot Do](mcp.md#what-the-agent-cannot-do) and [If Something Stops Suddenly](mcp.md#if-something-stops-suddenly).
+
 ## Network Traffic
 
-Puppet King opens no network port and runs no server: progress is shared through the `status.json` file. The only network traffic is the optional outgoing message to a Discord webhook, sent only when you set `PUPPETKING_DISCORD_WEBHOOK` or pass `discord_webhook=` to `Series` (see [Discord Webhook](timing.md#discord-webhook)).
+Puppet King opens no network port: progress is shared through the `status.json` file, and the optional [MCP server](mcp.md) only talks to the client that starts it, through standard input and output. The only network traffic is the optional outgoing message to a Discord webhook, sent only when you set `PUPPETKING_DISCORD_WEBHOOK` or pass `discord_webhook=` to `Series` (see [Discord Webhook](timing.md#discord-webhook)).
 
 ## See Also
 

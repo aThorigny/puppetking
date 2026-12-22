@@ -77,6 +77,7 @@ Puppet King launches the game itself and refuses to start when CK3 is already ru
 v0.4 is about **testing without writing code**.
 
 - **No-code scenarios**: describe a test in a small TOML file (starting save, mods, commands, dates, expected checks) and run it with `python -m puppetking run <file>` or through pytest. Invalid files are refused before the game starts, with the line and a suggested fix. A scenario can only run console commands and Puppet King actions, never Python code or system commands. A JSON schema helps editors autocomplete.
+- **MCP server**: let an AI agent (through any MCP client) launch a session, run commands, advance time, and read the screen and the saves, with the same safety rules as a script. The first version is in [`docs/mcp.md`](docs/mcp.md); it still has to be tried in the real game.
 - **Script recorder**: type commands in the in-game console and get a matching scenario file (or Python script). Mouse clicks and time passed while unpaused are not recorded.
 - **Automatic retries**: rerun a failed test from a fresh save and mark it flaky if it passes the second time.
 - **Save snapshots**: compare the values a test produced with a reference text file, updated on request.
@@ -88,7 +89,6 @@ v0.4 is about **testing without writing code**.
 
 ## Later
 
-- **MCP server**: let an AI agent (Claude or any MCP client) launch a session, run commands, advance time, and read the screen and the saves, with the same safety rules as a script.
 - **Unattended batches**: chain dozens of runs overnight, with automatic restart after a game crash and a morning report.
 - **Demo GIF recorded by Puppet King itself**: assemble a sequence of background captures into the README animation. *(good first issue)*
 - **Community examples gallery**: ready-to-use scripts and scenarios contributed by users. *(good first issue)*

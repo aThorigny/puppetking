@@ -36,8 +36,12 @@ screen = [
 pytest = [
     "pytest>=8",
 ]
+mcp = [
+    "mcp>=2.0,<3",
+]
 dev = [
     "pytest",
+    "mcp>=2.0,<3",
     "coverage",
     "ruff==0.17.6",
 ]

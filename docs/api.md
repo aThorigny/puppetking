@@ -1415,3 +1415,9 @@ python -m puppetking unpack ARCHIVE [--output FILE]
 ```
 
 Write back the save held in a `.ck3.gz` archive. Never replaces a file, and keeps the archive.
+
+```bash
+python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]
+```
+
+Serve the MCP tools for an AI agent on standard input and output (needs `pip install "puppetking[mcp]"`). An MCP client starts this command; it launches the game only when the agent asks. Returns `1` when the extra is missing and `2` when an option is refused. See [Driving the Game from an AI Agent](mcp.md).
