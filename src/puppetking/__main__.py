@@ -1,7 +1,7 @@
 """Command-line entry point for Puppet King.
 
-``python -m puppetking doctor``, ``estimate`` and ``timings`` never launch the game;
-``run`` launches it once for each scenario file, and ``record`` once to record a new one.
+Only two commands launch the game: ``run``, once for each scenario file, and
+``record``, once to record a new one.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, game
+from . import __version__, cleanup_cli, game
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
 
@@ -322,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     sta.add_argument("folder", help="series output folder (holds status.json)")
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
+    cleanup_cli.add_commands(subparsers)
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -338,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_scenarios(args)
     if args.command == "record":
         return run_record(args)
+    if args.command in ("clean", "unpack"):
+        return cleanup_cli.run_command(args)
     parser.print_help()
     return 0
 
