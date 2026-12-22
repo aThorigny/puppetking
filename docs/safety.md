@@ -62,6 +62,13 @@ print(report)
 
 3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
 
+**If you played since the crash**, the restoration puts back the files as they were before the run, but nothing you did is lost:
+
+- The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`.
+- New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
+
+`report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
+
 If `dlc_load.json` was absent before launch and created during the interrupted run, `Guardian.resume(...).restore(output)` also moves it out to `<output>/dlc_load.created.json`.
 
 ## Running Tests on a Separate Copy of the Game

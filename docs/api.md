@@ -672,7 +672,7 @@ Snapshot and back up player files. Must be called while CK3 is closed. Raises `F
 def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian
 ```
 
-Reload a guardian from its saved snapshot after an interrupted run.
+Reload a guardian from its saved snapshot after an interrupted run. Because you may have played since, `restore` then moves each file it replaces to `<output>/_replaced_by_restore/` instead of overwriting it (listed in `Report.kept`).
 
 #### `Guardian.restore`
 
@@ -680,7 +680,7 @@ Reload a guardian from its saved snapshot after an interrupted run.
 def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report
 ```
 
-Restore player files and move newly produced saves. Call while CK3 is closed. A new save that cannot be moved is reported in `anomalies`, and the other files are still restored.
+Restore player files and move newly produced saves. Call while CK3 is closed. A new save that cannot be moved, or a backed-up file that cannot be copied back (disk full, file open in another program), is reported in `anomalies`, and the other files are still restored.
 
 `commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it.
 
@@ -696,7 +696,7 @@ class Report:
     kept: list[Path]
 ```
 
-Summary returned by `Guardian.restore`. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there.
+Summary returned by `Guardian.restore`. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
 
 ---
 

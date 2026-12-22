@@ -1553,6 +1553,7 @@ class Game:
                 ) from exc
         time.sleep(2)
         if is_game_running():
+            self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
                 "another CK3 instance is running, player files not restored: "
                 "close CK3, then follow the recovery guide in docs/safety.md "
@@ -1563,8 +1564,12 @@ class Game:
         )
         for path in self.report.kept:
             with suppress(OSError):
-                self._log(f"a file of the output folder had the same name: kept as {path.name}")
-        if self._dlc_load_created is not None and self._dlc_load_created.exists():
+                self._log(f"not overwritten, kept as {path}")
+        if (
+            self._dlc_load_created is not None
+            and self._dlc_load_created.exists()
+            and not self.guardian.keep_replaced  # it may now hold the player's own mod list
+        ):
             try:
                 self._dlc_load_created.unlink(missing_ok=True)
             except OSError as exc:

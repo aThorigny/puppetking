@@ -328,3 +328,90 @@ def test_a_run_may_write_its_own_save_again(protected):
     _write(protected.saves_dir / "checkpoint.ck3", "run")
     assert protected.why_not_save("save checkpoint") is not None
     assert protected.why_not_save("save checkpoint", ["observe", "save checkpoint"]) is None
+
+
+# --- restoring after the player has played again --------------------------------
+def test_resume_keeps_what_the_player_did_since_the_crash(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    campaign = user_dir / "save games" / "campaign.ck3"
+    _write(campaign, "year 1100")
+    _write(user_dir / "pdx_settings.txt", "old settings")
+    guardian = Guardian(user_dir, output / "_guardian_backup")
+    guardian.protect(loaded_save=campaign)
+    _write(campaign, "played on to year 1150")  # after a crash of the script
+    campaign.with_name("year_1160.ck3").write_text("new save", encoding="utf-8")
+
+    report = Guardian.resume(user_dir, output / "_guardian_backup").restore(output)
+
+    assert campaign.read_text(encoding="utf-8") == "year 1100"
+    newer = output / guardian_mod.REPLACED_DIR / "campaign.ck3"
+    assert newer.read_text(encoding="utf-8") == "played on to year 1150"
+    assert report.kept == [newer]  # the unchanged settings are left alone
+    assert (output / "year_1160.ck3").read_text(encoding="utf-8") == "new save"
+    assert report.anomalies == []
+
+
+def test_resume_twice_keeps_both_versions(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "before")
+    Guardian(user_dir, tmp_path / "backups").protect()
+    for text in ("first", "second!"):
+        _write(autosave, text)
+        Guardian.resume(user_dir, tmp_path / "backups").restore(output)
+        assert autosave.read_text(encoding="utf-8") == "before"
+    folder = output / guardian_mod.REPLACED_DIR
+    assert {p.read_text(encoding="utf-8") for p in folder.iterdir()} == {"first", "second!"}
+
+
+def test_resume_does_not_replace_a_file_it_cannot_keep(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "before")
+    Guardian(user_dir, tmp_path / "backups").protect()
+    _write(autosave, "played since")
+
+    def _full(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(guardian_mod, "move_file", _full)
+    report = Guardian.resume(user_dir, tmp_path / "backups").restore(tmp_path / "output")
+    assert autosave.read_text(encoding="utf-8") == "played since"
+    assert report.restored == []
+    assert "autosave.ck3 not restored" in report.anomalies[0]
+
+
+def test_a_normal_restore_keeps_no_copy_of_the_autosaves(tmp_path):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "autosave.ck3", "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(user_dir / "save games" / "autosave.ck3", "written by the run")
+    report = guardian.restore(tmp_path / "output")
+    assert report.kept == []
+    assert not (tmp_path / "output" / guardian_mod.REPLACED_DIR).exists()
+
+
+def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    saves = user_dir / "save games"
+    for name in ("autosave_1.ck3", "autosave_2.ck3"):
+        _write(saves / name, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    for name in ("autosave_1.ck3", "autosave_2.ck3"):
+        _write(saves / name, "written by the run")
+    real_copy = guardian_mod.shutil.copy2
+
+    def _full(src, dest, *args, **kwargs):
+        if Path(dest).name == "autosave_1.ck3":
+            raise OSError(28, "disk full")
+        return real_copy(src, dest, *args, **kwargs)
+
+    monkeypatch.setattr(guardian_mod.shutil, "copy2", _full)
+    report = guardian.restore(tmp_path / "output")
+    assert report.restored == ["autosave_2.ck3"]
+    assert (saves / "autosave_2.ck3").read_text(encoding="utf-8") == "player"
+    assert "could not restore autosave_1.ck3" in report.anomalies[0]

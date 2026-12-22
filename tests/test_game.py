@@ -1588,6 +1588,51 @@ def test_run_does_not_type_a_save_that_may_hit_a_player_save(tmp_path, monkeypat
     assert typed == []
 
 
+def test_closing_again_after_another_game_keeps_the_player_autosave(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    with pytest.raises(PilotError, match="another CK3 instance"):
+        game.close()
+    _write(autosave, "played in the other window")
+
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    report = game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    assert [p.read_text(encoding="utf-8") for p in report.kept] == ["played in the other window"]
+
+
+def test_closing_again_after_another_game_leaves_a_dlc_load_it_cannot_move(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    dlc_load = guardian.user_dir / "dlc_load.json"
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._dlc_load_created = dlc_load
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    with pytest.raises(PilotError, match="another CK3 instance"):
+        game.close()
+    _write(dlc_load, '{"enabled_mods": ["chosen by the player"]}')
+
+    def _locked(*_args):
+        raise PermissionError("open in the launcher")
+
+    monkeypatch.setattr("puppetking.guardian.move_file", _locked)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    report = game.close()
+    assert dlc_load.exists()
+    assert any("could not move created dlc_load.json" in a for a in report.anomalies)
+
+
 # --- Error log ---------------------------------------------------------------
 
 

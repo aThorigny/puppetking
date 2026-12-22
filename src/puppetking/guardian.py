@@ -46,6 +46,9 @@ ROOT_FILES = (
 # itself and must not be touched.
 CREATED_IF_ABSENT = ("dlc_load.json",)
 
+# Folder of the output directory for the files replaced by a late restoration.
+REPLACED_DIR = "_replaced_by_restore"
+
 # Save patterns that the game rotates or overwrites automatically.
 AUTOSAVE_PATTERNS = ("autosave*.ck3",)
 
@@ -74,7 +77,8 @@ class Report:
             session, and moved out of the user directory into the output
             directory.
         kept: New paths of older files of the output directory, renamed because a
-            file of the same name was moved there.
+            file of the same name was moved there, and of the files replaced by a late
+            restoration (:meth:`Guardian.resume`).
     """
 
     restored: list[str] = field(default_factory=list)
@@ -94,6 +98,8 @@ class Guardian:
         self._snapshot: dict[str, tuple[int, int]] = {}
         self._copies: dict[Path, Path] = {}  # original -> backup copy
         self._absent: list[str] = []
+        # Set when the player may have played since the run: the files on disk can be theirs.
+        self.keep_replaced = False
 
     def files_to_copy(self, loaded_save: Path | None = None) -> list[Path]:
         """Return the existing files that :meth:`protect` will back up."""
@@ -155,8 +161,13 @@ class Guardian:
 
     @classmethod
     def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian:
-        """Reload a guardian from its saved snapshot after an interrupted run."""
+        """Reload a guardian from its saved snapshot after an interrupted run.
+
+        You may have played since: ``restore`` then moves each file it replaces to
+        ``<output>/_replaced_by_restore`` instead of overwriting it.
+        """
         guardian = cls(user_dir, backup_dir)
+        guardian.keep_replaced = True
         snapshot = json.loads((guardian.backup_dir / "snapshot.json").read_text(encoding="utf-8"))
         guardian._snapshot = {k: tuple(v) for k, v in snapshot["saves"].items()}
         guardian._copies = {Path(k): Path(v) for k, v in snapshot["copies"].items()}
@@ -233,7 +244,24 @@ class Guardian:
         # 2. Backed-up files: restore if modified or missing.
         for orig, copy in self._copies.items():
             if not orig.exists() or _fingerprint(orig) != _fingerprint(copy):
-                shutil.copy2(copy, orig)
+                if self.keep_replaced and orig.exists():
+                    aside = output_dir / REPLACED_DIR / orig.name
+                    try:
+                        aside.parent.mkdir(parents=True, exist_ok=True)
+                        older = move_file(orig, aside)
+                    except OSError as exc:
+                        report.anomalies.append(
+                            f"{orig.name} not restored, could not keep its current version: {exc}"
+                        )
+                        continue
+                    report.kept += [aside] if older is None else [aside, older]
+                try:
+                    shutil.copy2(copy, orig)
+                except OSError as exc:  # disk full, file open elsewhere: restore the others
+                    report.anomalies.append(
+                        f"could not restore {orig.name}: {exc}; the backup stays in {copy}"
+                    )
+                    continue
                 report.restored.append(orig.name)
 
         # 3. Files absent before launch that were created during the session: move out.
