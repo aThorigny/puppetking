@@ -176,5 +176,5 @@ The schema cannot see everything: `python -m puppetking run --check` is the refe
 
 - **No variables, loops or conditions**, on purpose. When you need an `if`, write the test [in Python](pytest.md).
 - A scenario can only type console commands and use the actions above. It cannot run Python code or a program. A console command can still change the game in any way: read a scenario you did not write before running it.
-- Do not type `tick_day` or `save` with `run`: use `advance` and `save`, which wait for the game and keep track of the date. Puppet King refuses them, `save` even without a name, so that a scenario cannot write over one of your saves.
+- Do not type `tick_day` or `save` with `run`: use `advance` and `save`, which wait for the game and keep track of the date. Puppet King refuses them, `save` even without a name, so that a scenario cannot write over one of your saves. It also refuses the commands that write a save under a name chosen by the game (`autosave`, `pause_and_save_on`), load another save, or close the game, on their own or after a `;`.
 - `run <file>` must name a file inside the `run` folder: Puppet King refuses `..`, a drive or a path that starts with `/` or `\`.
