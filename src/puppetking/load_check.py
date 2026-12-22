@@ -29,6 +29,10 @@ from .system_tool import system_tool
 _HISTORY_DONE_MARKER = "Completed running through post-history."
 
 
+class LoadTimeout(PilotError):
+    """Raised when the game did not exit in time, once it is closed and files are restored."""
+
+
 @dataclass(frozen=True)
 class LoadCheckResult:
     """Result returned by :func:`check_load`."""
@@ -39,6 +43,7 @@ class LoadCheckResult:
     missing_mods: list[str]
     errors: list[str]
     report: Report
+    log_written: bool = True
 
     @property
     def ok(self) -> bool:
@@ -109,18 +114,31 @@ def check_load(
     mods: tuple[str, ...] = (),
     options: tuple[str, ...] = (),
     timeout: float = 300,
+    user_dir: str | Path | None = None,
 ) -> LoadCheckResult:
-    """Launch CK3 without a window, wait for it to finish history and exit, and report results."""
+    """Launch CK3 without a window, wait for it to finish history and exit, and report results.
+
+    With ``user_dir``, the game runs with ``-userdir=<user_dir>/`` and that folder is used
+    instead of the player's one.
+    """
     options_tuple = tuple(options)
     for opt in options_tuple:
         if opt.lower().startswith("-loadsave"):
             raise ValueError(f"check_load never loads a save; refusing option {opt!r}")
+        if user_dir is not None and opt.lower().startswith("-userdir"):
+            raise ValueError(f"user_dir and option {opt!r} cannot be used together")
     if is_game_running():
         raise PilotError(
             "CK3 is already running: refusing to start a second instance "
             "(active player session?)."
         )
-    exe, user_dir = find_exe(), find_user_dir()
+    exe = find_exe()
+    if user_dir is None:
+        user_dir = find_user_dir()
+    else:
+        user_dir = Path(user_dir).resolve()
+        # The trailing slash is part of the measured form [T] (CK3 1.21.1.1).
+        options_tuple = (f"-userdir={user_dir.as_posix()}/", *options_tuple)
     output_path = Path(output).resolve()
     save_games_dir = (user_dir / "save games").resolve()
     if output_path == save_games_dir or save_games_dir in output_path.parents:
@@ -179,6 +197,7 @@ def check_load(
     exit_code: int | None = None
     duration = 0.0
     history_done = False
+    log_written = False
     missing_mods: list[str] = []
     errors: list[str] = []
     report: Report | None = None
@@ -193,7 +212,8 @@ def check_load(
                 skip_restore = True
                 raise
         duration = time.monotonic() - started
-        if not timed_out and _written_since(debug_log.path, started_wall):
+        log_written = _written_since(debug_log.path, started_wall)
+        if not timed_out and log_written:
             debug_log.read()
             history_done = any(_HISTORY_DONE_MARKER in line for line in debug_log.lines)
         missing_mods = _missing_mods(debug_log.lines, mods_tuple)
@@ -228,7 +248,7 @@ def check_load(
                 f"the game did not exit after {timeout:.0f} s: terminated; "
                 f"restore anomalies: {details}; backups kept in {guardian.backup_dir}"
             )
-        raise PilotError(
+        raise LoadTimeout(
             f"the game did not exit after {timeout:.0f} s: terminated, player files restored"
         )
     assert exit_code is not None  # noqa: S101  type narrowing, set when not timed_out
@@ -239,4 +259,5 @@ def check_load(
         missing_mods=missing_mods,
         errors=errors,
         report=report,
+        log_written=log_written,
     )

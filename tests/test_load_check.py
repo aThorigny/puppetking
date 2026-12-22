@@ -556,3 +556,46 @@ def test_wait_exit_raises_timeout_expired(monkeypatch):
     with pytest.raises(subprocess.TimeoutExpired):
         load_check_mod._wait_exit(_Proc(), timeout=2)
     assert clock[0] >= 2
+
+
+# --- Separate user folder ----------------------------------------------------
+
+
+def test_check_load_uses_the_given_user_dir(tmp_path, monkeypatch):
+    player_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    _write(player_dir / "dlc_load.json", "player list")
+    _write(player_dir / "logs" / "debug.log", "player log")
+    other = tmp_path / "other user"
+    calls = _patch_popen(
+        monkeypatch, user_dir=other, debug_text=_HISTORY_OK_LOG, error_text="[10:00:00] oops\n"
+    )
+    other.mkdir()
+
+    result = check_load(output=output, mods=("mod/my_mod.mod",), user_dir=other)
+
+    assert f"-userdir={other.resolve().as_posix()}/" in calls[0]["args"]
+    assert result.ok
+    assert result.log_written is True
+    assert result.errors == ["[10:00:00] oops"]
+    assert (player_dir / "dlc_load.json").read_text(encoding="utf-8") == "player list"
+
+
+def test_check_load_says_when_no_log_was_written(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    _patch_popen(monkeypatch, user_dir=user_dir)
+    result = check_load(output=output)
+    assert result.log_written is False
+    assert result.ok is False
+
+
+def test_check_load_refuses_two_user_folders(tmp_path):
+    with pytest.raises(ValueError, match="cannot be used together"):
+        check_load(output=tmp_path, user_dir=tmp_path, options=("-userdir=C:/x/",))
+
+
+def test_check_load_timeout_has_its_own_error(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(load_check_mod.subprocess, "run", lambda *a, **kw: None)
+    _patch_popen(monkeypatch, user_dir=user_dir, timeout_once=True)
+    with pytest.raises(load_check_mod.LoadTimeout, match="player files restored"):
+        check_load(output=output, timeout=1)

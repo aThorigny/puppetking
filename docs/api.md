@@ -433,6 +433,7 @@ def check_load(
     mods: tuple[str, ...] = (),
     options: tuple[str, ...] = (),
     timeout: float = 300,
+    user_dir: str | Path | None = None,
 ) -> LoadCheckResult
 ```
 
@@ -442,11 +443,12 @@ def check_load(
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format, written to `dlc_load.json` (`enabled_mods`, preserving existing `disabled_dlcs`) before launch. Each mod is checked against `<name>|<mod>|Enabled` lines in `logs/debug.log` (`[T]` CK3 1.21.1.1). With `()`, `dlc_load.json` is left as is: the game loads the player's current playset, and no mod is checked. |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. Options starting with `-loadsave` (case-insensitive) are refused with `ValueError`: `check_load` never loads a save. |
 | `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
+| `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). `-userdir=` is measured `[T]`, but not together with `-nographics` `[?]`: check `result.log_written`. |
 
 Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space) and protects player files with `Guardian`.
 
 - A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
-- If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `PilotError`.
+- If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `LoadTimeout` (`from puppetking.load_check import LoadTimeout`), a kind of `PilotError`. If the files could not all be restored, it raises a plain `PilotError`.
 - Player files backed up by the guardian are restored once the process exits, unless another CK3 instance is running (then `PilotError`, backups kept; see docs/safety.md), and a `dlc_load.json` created for the run (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). If no anomalies are reported, `<output>/_guardian_backup` is removed.
 
 ### `LoadCheckResult`
@@ -460,6 +462,7 @@ class LoadCheckResult:
     missing_mods: list[str]
     errors: list[str]
     report: Report
+    log_written: bool = True
 ```
 
 | Field / Property | Type | Description |
@@ -470,6 +473,7 @@ class LoadCheckResult:
 | `missing_mods` | `list[str]` | Requested mods without a matching `...\|<mod>\|Enabled` line in `logs/debug.log` (`[T]` CK3 1.21.1.1). |
 | `errors` | `list[str]` | Lines written to `logs/error.log` by this launch (pre-launch lines ignored). |
 | `report` | `Report` | Restoration summary returned by `Guardian.restore()`. |
+| `log_written` | `bool` | `True` if this launch wrote `logs/debug.log` in the user folder. |
 | `ok` *(property)* | `bool` | `True` when `exit_code == 0 and history_done and not missing_mods`. |
 
 ---
@@ -1453,6 +1457,18 @@ python -m puppetking unpack ARCHIVE [--output FILE]
 ```
 
 Write back the save held in a `.ck3.gz` archive. Never replaces a file, and keeps the archive.
+
+```bash
+python -m puppetking errors [--mod MOD ... | --no-mods] [--baseline FILE] [--save-baseline FILE] [--overwrite] [--output DIR] [--timeout SECONDS]
+```
+
+Load mods without a window, in a separate user folder, and show the errors grouped by mod and file; with `--baseline`, only the new ones. Returns `0`, `1` when `--baseline` is given and there are new errors, `2` when the load failed, or `130` after Ctrl+C. See [Showing Only the New Errors](mods.md#showing-only-the-new-errors).
+
+```bash
+python -m puppetking find-mod [--error TEXT] [--mod MOD ...] [--keep MOD ...] [--without MOD ...] [--output DIR] [--timeout SECONDS]
+```
+
+Launch the game with fewer and fewer mods to find the smallest group that makes it crash while loading, or write a given error. The same command resumes an interrupted search. Returns `0` when a group is found, `1` when there is no sure answer, `2` on an error, or `130` after Ctrl+C. See [Finding Which Mods Cause a Crash](mods.md#finding-which-mods-cause-a-crash).
 
 ```bash
 python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]

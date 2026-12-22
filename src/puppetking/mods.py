@@ -49,6 +49,25 @@ def mod_dir(user_dir: Path, descriptor: str) -> Path:
     return candidate
 
 
+def named_file(line: str) -> str | None:
+    """Relative path named by the `in file: "<path>"` part of an error.log line.
+
+    Slashes are normalized to ``/``. A line without that part, with an absolute path, or
+    with a ".." part gives None.
+    """
+    match = _IN_FILE_RE.search(line)
+    if match is None:
+        return None
+    raw_rel = match.group(1)
+    posix = PurePosixPath(raw_rel.replace("\\", "/"))
+    win = PureWindowsPath(raw_rel)
+    if posix.is_absolute() or win.is_absolute() or win.drive:
+        return None
+    if not posix.parts or ".." in posix.parts:
+        return None
+    return str(posix)
+
+
 def mod_errors(lines: Iterable[str], mod_dirs: Iterable[Path]) -> list[str]:
     """Keep the error.log lines that name a file of one of the mods.
 
@@ -62,18 +81,9 @@ def mod_errors(lines: Iterable[str], mod_dirs: Iterable[Path]) -> list[str]:
 
     matched: list[str] = []
     for line in lines:
-        match = _IN_FILE_RE.search(line)
-        if match is None:
+        rel = named_file(line)
+        if rel is None:
             continue
-        raw_rel = match.group(1)
-        normalized = raw_rel.replace("\\", "/")
-        posix = PurePosixPath(normalized)
-        win = PureWindowsPath(raw_rel)
-        if posix.is_absolute() or win.is_absolute() or win.drive:
-            continue
-        if not posix.parts or ".." in posix.parts:
-            continue
-        rel = Path(*posix.parts)
         if any((d / rel).is_file() for d in dirs):
             matched.append(line)
     return matched
