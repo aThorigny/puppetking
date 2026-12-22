@@ -65,9 +65,8 @@ _LAUNCHER_SETTINGS = Path("launcher") / "launcher-settings.json"
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
-_RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
-_RELOAD_FILENAME_RE = re.compile(r"^\s*Filename\s*:\s*(\S(?:.*\S)?)\s*$", re.IGNORECASE)
 _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
+_RELOAD_POLL = 0.4  # seconds between two readings of the load menu
 _RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
 # Each Escape may only close a window left open by the caller [?], and one can be ignored [T].
 _RELOAD_MENU_PRESSES = 4
@@ -176,7 +175,7 @@ from . import (  # noqa: E402  live_query, mouse and screen import PilotError
     shortcuts,
 )
 
-from . import error_log_probe  # noqa: E402  it imports PilotError too
+from . import error_log_probe, load_menu  # noqa: E402  they import PilotError too
 
 
 class _GUID(ctypes.Structure):
@@ -1565,6 +1564,7 @@ class Game:
                 return pos
             above_texts = [screen._normalize(line) for line, _ in above]
             if prev_texts is not None and above_texts == prev_texts:
+                self._log(f"reload: read on the load menu: {[line for line, _ in items]!r}")
                 failure_path = self.screen._save_failure(last_img)
                 image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
                 raise PilotError(
@@ -1582,12 +1582,53 @@ class Game:
                 )
             time.sleep(0.5)
 
+        self._log(f"reload: read on the load menu: {[line for line, _ in items]!r}")
         failure_path = self.screen._save_failure(last_img)
         image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
         raise PilotError(
             f"save {self.save_name!r} not found in the load list "
             f"after {_RELOAD_MAX_SCROLLS} scrolls{image_detail}"
         )
+
+    def _check_selected_save(self, menu_timeout: float) -> tuple[int, int]:
+        """Return the position of ``Load`` once the panel names the starting save.
+
+        Reads the menu again until ``menu_timeout``, since the panel may still be
+        changing. On failure, the last image goes to the ``captures`` folder and
+        everything read on it to ``pilot_log.txt``.
+        """
+        assert (  # noqa: S101  type narrowing, checked in reload()
+            self.screen is not None and self.save_name is not None
+        )
+        known = load_menu.save_names(self.guardian.saves_dir)
+        deadline = time.monotonic() + menu_timeout
+        for i in range(int(menu_timeout / _RELOAD_POLL) + 1):
+            if i:
+                time.sleep(_RELOAD_POLL)
+            image = self.screen.capture()
+            selection = load_menu.read_selection(self.screen, image, self.save_name, known)
+            if selection.accepted and selection.load is not None:
+                if len(selection.readings) > 1:
+                    self._log(f"reload: save name read as {selection.names!r}")
+                return selection.load
+            if time.monotonic() >= deadline:
+                break
+
+        for zone, lines in selection.readings:
+            self._log(f"reload: read on the load menu ({zone}): {lines!r}")
+        failure_path = self.screen._save_failure(image)
+        image_detail = f"; screenshot: {failure_path}" if failure_path is not None else ""
+        if selection.accepted:
+            problem = "'Load' button not found on the load menu"
+        elif selection.names:
+            read = " / ".join(repr(name) for name in dict.fromkeys(selection.names))
+            unsure = any(load_menu.is_name(n, self.save_name, known) for n in selection.names)
+            problem = (
+                "save name not read clearly on" if unsure else "wrong save selected in"
+            ) + f" the load menu: Filename {read}, expected {self.save_name!r}"
+        else:
+            problem = "no 'Filename:' line on the load menu"
+        raise PilotError(f"{problem}; Load not clicked{image_detail}")
 
     def _close_reload_menus(self) -> bool:
         """Close any pause or load menu left open by a failed ``reload()``.
@@ -1620,7 +1661,9 @@ class Game:
         immediately visible in the load list, scrolls down with the mouse wheel
         (up to 15 scrolls) above ``Show Invalid Savegames``. Before clicking
         ``Load``, checks that the right-hand panel displays ``Filename: <save>``
-        matching ``self.save_name`` (English UI only).
+        matching ``self.save_name`` (English UI only), reading that line again
+        larger if needed. If it does not, the image and the text read are kept
+        in the output folder.
 
         On success, the game returns paused at the starting save's date, the
         pointer is parked just above the client area if it started inside it
@@ -1652,6 +1695,14 @@ class Game:
             raise PilotError(
                 "mouse loan refused (keyboard_only): reload clicks through the pause menu"
             )
+        twins = load_menu.look_alikes(
+            self.save_name, load_menu.save_names(self.guardian.saves_dir)
+        )
+        if twins:  # OCR reads the menu: it could load the other one
+            raise PilotError(
+                f"reload refused: on the load menu, save {self.save_name!r} may be confused "
+                f"with {', '.join(map(repr, twins))}; rename or move one of them"
+            )
 
         save_label = Path(self.save_name).name
         with self._timed("reload", f"reload {save_label}", save=save_label):
@@ -1680,26 +1731,7 @@ class Game:
             with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
                 loan.click(*pos)
 
-            img = self.screen.wait_for_text("Filename", timeout=menu_timeout)
-            lines = self.screen.read(image=img)
-            filename_match = None
-            for line in lines:
-                match = _RELOAD_FILENAME_RE.match(line)
-                if match is not None:
-                    filename_match = match
-                    break
-            if filename_match is None:
-                raise PilotError("no 'Filename:' line on the load menu; Load not clicked")
-            value = filename_match.group(1)
-            if value.casefold() != self.save_name.casefold():
-                raise PilotError(
-                    f"wrong save selected in the load menu: Filename {value!r}, "
-                    f"expected {self.save_name!r}; Load not clicked"
-                )
-            pos = self.screen.find(_RELOAD_LOAD, image=img)
-            if pos is None:
-                raise PilotError("'Load' button not found on the load menu; Load not clicked")
-
+            pos = self._check_selected_save(menu_timeout)
             w, _h = mouse.client_size(self.hwnd or 0)
             with self.mouse.borrow(
                 "reload: click Load", max_duration=3, park=(w // 2, -16)

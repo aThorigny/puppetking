@@ -2081,6 +2081,19 @@ def test_advance_rejects_non_positive_days(tmp_path, monkeypatch):
 # --- Reload (issue #114) -----------------------------------------------------
 
 
+class _FakePanelImage:
+    """Image of the load menu once an entry was clicked; a crop keeps the same text."""
+
+    size = (1920, 1080)
+    width, height = size
+
+    def crop(self, _zone):
+        return self
+
+    def resize(self, _size):
+        return self
+
+
 class _FakeReloadScreen:
     def __init__(
         self,
@@ -2114,7 +2127,8 @@ class _FakeReloadScreen:
         self._close_reads = list(close_reads) if close_reads is not None else None
         self.fresh_reads: int = 0
         self.saved_failures: list[object] = []
-        self._panel_img = object()
+        self._panel_img = _FakePanelImage()
+        self.mouse: _FakeReloadMouse | None = None
 
     def _menu_result(self) -> tuple[int, int] | None:
         # load_game_results[k] is what the screen shows after the (k+1)-th Escape.
@@ -2129,10 +2143,21 @@ class _FakeReloadScreen:
             self.page_index += 1
 
     def capture(self):
+        if self.mouse is not None and len(self.mouse.clicks) >= 2:
+            return self._panel_img
         return f"page-{self.page_index}"
 
     def positions(self, zone=None, image=None) -> list[tuple[str, tuple[int, int, int, int]]]:
-        return list(self.list_pages[self.page_index])
+        if image is not self._panel_img:
+            return list(self.list_pages[self.page_index])
+        items = []
+        for row, line in enumerate(self.panel_lines):
+            if line != "Load":
+                items.append((line, (1200, 300 + 40 * row, 300, 20)))
+            elif self.load_pos is not None:
+                x, y = self.load_pos
+                items.append((line, (x - 40, y - 10, 80, 20)))
+        return items
 
     def wait_for_position(self, expected: str, timeout: float = 10.0, **_kwargs) -> tuple[int, int]:
         if expected == game_mod._RELOAD_LOAD_GAME:
@@ -2146,14 +2171,7 @@ class _FakeReloadScreen:
             return self.anchor_pos
         raise PilotError(f"text not found on screen after {timeout:g} s: {expected!r}")
 
-    def wait_for_text(self, expected: str, timeout: float = 10.0, **_kwargs):
-        if not any(expected.lower() in line.lower() for line in self.panel_lines):
-            raise PilotError(f"expected text not found after {timeout:g} s: {expected!r}")
-        return self._panel_img
-
     def read(self, zone=None, image=None) -> list[str]:
-        if image is self._panel_img:
-            return list(self.panel_lines)
         idx = self.fresh_reads
         self.fresh_reads += 1
         if not self._close_reads:
@@ -2164,8 +2182,6 @@ class _FakeReloadScreen:
         return list(entry)
 
     def find(self, expected: str, zone=None, image=None, **_kwargs) -> tuple[int, int] | None:
-        if expected == game_mod._RELOAD_LOAD:
-            return self.load_pos
         if expected == game_mod._RELOAD_LOAD_GAME:
             if self._find_load_game_result is not None:
                 return self._find_load_game_result
@@ -2260,6 +2276,7 @@ def _game_for_reload(
         on_click=on_click,
         on_scroll=lambda _n, _x, _y, _notches: fake_screen.advance_page(),
     )
+    fake_screen.mouse = game.mouse
     monkeypatch.setattr(game, "_probe_date", lambda timeout=30: probe_date)
     return game, debug_log_path
 
@@ -2647,32 +2664,99 @@ def test_reload_missing_save_closes_menus_until_clear(tmp_path, monkeypatch):
     assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 3
     assert game.screen.fresh_reads == 3
     log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "reload: read on the load menu: ['cloud_save_1']" in log_text
     assert log_text.count("reload: closing menus (Escape)") == 2
     assert game.date == "1067.3.1"
 
 
-@pytest.mark.parametrize(
-    ("line", "expected"),
-    [
-        ("Filename: pk_lab", "pk_lab"),
-        ("  filename :My Save 1066  ", "My Save 1066"),
-        ("Filename: a", "a"),
-        ("Filename: a : b", "a : b"),
-        ("Filename:", None),
-        ("Filename pk_lab", None),
-        ("Old Filename: pk_lab", None),
-    ],
-)
-def test_reload_filename_pattern(line, expected):
-    match = game_mod._RELOAD_FILENAME_RE.match(line)
-    assert (match and match.group(1)) == expected
+def _load_on_third_click(debug_log_path):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    return _on_click
+
+
+def test_reload_waits_for_the_panel_to_name_the_save(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path, monkeypatch, on_click=_load_on_third_click(tmp_path / "debug.log")
+    )
+    panel = game.screen.panel_lines
+    images = 0
+
+    def _capture():
+        nonlocal images
+        if len(game.mouse.clicks) >= 2:
+            images += 1
+            game.screen.panel_lines = panel if images == 3 else ["Filename: other_save", "Load"]
+        return capture()
+
+    capture = game.screen.capture
+    monkeypatch.setattr(game.screen, "capture", _capture)
+    game.reload()
+    assert images == 3
+    assert game.mouse.clicks[2] == (1500, 900)
+    assert game.screen.saved_failures == []
+
+
+def test_reload_tolerates_look_alikes(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Filename: pk lab", "Load"],
+        on_click=_load_on_third_click(tmp_path / "debug.log"),
+    )
+    _write(game.guardian.saves_dir / "pk_lab.ck3", "x")
+    game.reload()
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "reload: save name read as ['pk lab'" in log_text
+    assert len(game.mouse.clicks) == 3
+
+
+def test_reload_refuses_a_look_alike_save_before_any_key(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch)
+    for name in ("pk_lab", "pk_1ab"):
+        _write(game.guardian.saves_dir / f"{name}.ck3", "x")
+    with pytest.raises(PilotError, match="'pk_lab' may be confused with 'pk_1ab'; rename"):
+        game.reload()
+    assert game._keys.scancodes == []
+    assert game.mouse.clicks == []
+    assert game.date == "1067.3.1"
+
+
+def test_reload_says_when_the_save_name_is_not_clear(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path, monkeypatch, panel_lines=["Filename: pk_lab", "Filename: pk_tab", "Load"]
+    )
+    with pytest.raises(PilotError, match="save name not read clearly.*'pk_lab' / 'pk_tab'"):
+        game.reload()
+    assert len(game.mouse.clicks) == 2
+
+
+def test_reload_keeps_the_image_and_the_text_of_an_unreadable_menu(tmp_path, monkeypatch):
+    failure_img = tmp_path / "out" / "captures" / "failure_menu.png"
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["F1l3n4m3 pk_lab", "Load"],
+        failure_path=failure_img,
+    )
+    with pytest.raises(PilotError, match="no 'Filename:' line") as exc_info:
+        game.reload()
+    assert str(exc_info.value).endswith(f"Load not clicked; screenshot: {failure_img}")
+    assert game.screen.saved_failures == [game.screen._panel_img]
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    for zone in ("whole window", "(960, 0, 1920, 1080) x3", "(960, 0, 1920, 1080) x4"):
+        assert f"reload: read on the load menu ({zone}): ['F1l3n4m3 pk_lab', 'Load']" in log_text
 
 
 def test_reload_missing_filename_line_closes_menus(tmp_path, monkeypatch):
     game, _ = _game_for_reload(
         tmp_path,
         monkeypatch,
-        panel_lines=["Filename missing colon", "Load"],
+        panel_lines=["Old Filename: pk_lab", "Load"],
         close_reads=[["Show Invalid Savegames"], ["Load Game"], []],
     )
     with pytest.raises(PilotError, match="no 'Filename:' line") as exc_info:

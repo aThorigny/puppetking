@@ -391,16 +391,17 @@ class _Screen:
         return "image"
 
     def positions(self, image=None):
-        return [("pk_lab", (0, 0, 10, 10))]
+        return [
+            ("pk_lab", (0, 0, 10, 10)),
+            ("Filename: pk_lab", (100, 0, 50, 10)),
+            ("Load", (100, 20, 20, 10)),
+        ]
 
     def wait_for_position(self, text, timeout=10.0, **_):
         return (500, 500)
 
-    def wait_for_text(self, text, timeout=10.0):
-        return "image"
-
     def read(self, image=None):
-        return ["Filename: pk_lab", "Load"] if image else []
+        return []
 
 
 class _Mouse:
