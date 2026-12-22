@@ -474,10 +474,19 @@ def test_player_id(tmp_path: Path):
 
     observe_save = _make_save(
         tmp_path,
-        "date=1066.9.15\nliving={ 50001={ first_name=\"Berengar\" } }\n",
+        'played_character={ name="UNKNOWN" character=4294967295 player=1 }\n',
         name="observe.ck3",
     )
     with Save.open(observe_save) as save:
+        assert save.player_id is None
+        assert save.get("played_character", "character") == 4294967295
+
+    no_played = _make_save(
+        tmp_path,
+        "date=1066.9.15\nliving={ 50001={ first_name=\"Berengar\" } }\n",
+        name="no_played.ck3",
+    )
+    with Save.open(no_played) as save:
         assert save.player_id is None
 
     empty_played = _make_save(

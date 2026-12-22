@@ -11,7 +11,7 @@ See also the [API Reference](api.md#save), [Measured Game Facts](measured-facts.
 Puppet King only reads **non-Ironman plain-text saves** (plain Paradox text on disk, kind `00` `[T]` CK3 1.21.1.1, or plain Paradox text inside a zip container, kind `02`, which is what the pause menu's **Save Game** writes with or without `-debug_mode`, `[T]` CK3 1.21.1.1, 20 December 2026).
 
 - **Ironman saves are not supported.** Ironman disables the debug console and uses Paradox's binary save format, so Ironman saves can neither be driven by `Game.launch()` nor opened with `Save.open()`.
-- **Binary saves (kind `01`) are refused.** When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError` (`Ironman and binary saves cannot be read; only plain-text CK3 saves are supported`). Saves made from the pause menu are kind `02` and readable; an Ironman save was kind `03` (binary in a zip) and is refused (`[T]`, 20 December 2026).
+- **Binary saves (kind `01`) are refused by `Save.open()`.** `Game.launch` accepts them (see [`Game.launch`](api.md#gamelaunch)). When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError` (`Ironman and binary saves cannot be read; only plain-text CK3 saves are supported`). Saves made from the pause menu are kind `02` and readable; an Ironman save was kind `03` (binary in a zip) and is refused (`[T]`, 20 December 2026).
 - **How to get a readable save:** saves written through Puppet King (`game.save(...)`) or via the console `save <name>` in `-debug_mode` are plain Paradox text (kind `00`, `[T]` CK3 1.21.1.1). See [Getting Started](getting-started.md) for how Puppet King launches CK3 in `-debug_mode` and collects produced saves into your `output` folder.
 
 ## Opening a Save and Reading Metadata (`Save.open` and `meta`)
@@ -32,7 +32,7 @@ with Save.open("results/checkpoint_t0.ck3") as save:
 
 `Save.open()` validates the 24-byte `SAV` header line (`[T]` CK3 1.21.1.1) and parses **only** the `meta_data` block. It does not read or decompress the rest of the save on open, keeps no file handle open, and never memory-maps the file.
 
-For keys not exposed directly on `save.meta`, read `save.meta.raw`, which is the full parsed `meta_data` `Block` (for example `save.meta.raw.get("ironman")` or `save.meta.raw.get("mods")`). In observe mode, `meta_player_name` is empty (`[T]` CK3 1.21.1.1) and `save.player_id` is `None`.
+For keys not exposed directly on `save.meta`, read `save.meta.raw`, which is the full parsed `meta_data` `Block` (for example `save.meta.raw.get("ironman")` or `save.meta.raw.get("mods")`). In observe mode, `meta_player_name` is empty (`[T]` CK3 1.21.1.1) and `save.player_id` is `None` because the game writes `played_character.character=4294967295` (`[T]` CK3 1.21.1.1).
 
 `Save.open()` raises `FileNotFoundError` if the file does not exist, or `SaveFormatError` if the header is missing or malformed, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected.
 
@@ -75,7 +75,7 @@ You can also inspect keys interactively from Python (`list(save.raw("living", 50
 
 ## Reading a Character (`character` and `player_id`)
 
-`save.player_id` reads `played_character.character` (`[T]` CK3 1.21.1.1) and returns the played character's `int` id, or `None` when absent (such as in observe mode).
+`save.player_id` reads `played_character.character` (`[T]` CK3 1.21.1.1) and returns the played character's `int` id, or `None` when it is absent or holds `4294967295`, which the game writes in observe mode (`[T]` CK3 1.21.1.1).
 
 `save.character(char_id)` looks up `char_id` (`int` or numeric `str`) in `living` first, then `dead_unprunable` (`[T]` CK3 1.21.1.1), and returns a frozen `Character` view:
 

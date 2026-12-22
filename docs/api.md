@@ -880,7 +880,7 @@ Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#sav
 | `meta` | `SaveMeta` | Frozen header metadata parsed from `meta_data`. |
 | `size` | `int` | Size in bytes of the uncompressed game state. |
 | `compressed` | `bool` | `True` when the game state is stored in a zip archive, `False` for plain text. |
-| `player_id` *(property)* | `int \| None` | Played character's id (`played_character.character`, `[T]` CK3 1.21.1.1), or `None` if absent (for example in observe mode). Raises `SaveFormatError` if present and not an integer. |
+| `player_id` *(property)* | `int \| None` | Played character's id (`played_character.character`, `[T]` CK3 1.21.1.1), or `None` if absent or in observe mode, where the game writes `4294967295` (no character, `[T]` CK3 1.21.1.1). Raises `SaveFormatError` if present and not an integer. |
 
 `repr(save)` shows the file name, date, and version, for example `Save('pk_test.ck3', date='1066.9.15', version='1.21.1.1')`.
 
