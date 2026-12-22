@@ -2712,6 +2712,33 @@ def test_reload_non_pilot_error_adds_note_when_menus_stay_open(tmp_path, monkeyp
     assert game.date == "1067.3.1"
 
 
+@pytest.mark.parametrize(
+    ("close_reads", "escapes", "still_open"),
+    [
+        ([["Show Invalid Savegames"], ["Load Game"], []], 3, False),
+        ([["Show Invalid Savegames"]], 4, True),
+    ],
+)
+def test_reload_refused_loan_for_load_closes_menus(
+    tmp_path, monkeypatch, close_reads, escapes, still_open
+):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, close_reads=close_reads)
+    borrow = game.mouse.borrow
+
+    def _refuse_load(reason, *args, **kwargs):
+        if reason == "reload: click Load":
+            raise PilotError(f"mouse loan refused (mouse active after 30 s): {reason}")
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _refuse_load)
+    with pytest.raises(PilotError, match="mouse loan refused") as exc_info:
+        game.reload()
+    assert ("menu may still be open" in str(exc_info.value)) is still_open
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * escapes
+    assert len(game.mouse.clicks) == 2
+    assert game.date == "1067.3.1", "nothing was loaded"
+
+
 def test_reload_failure_after_load_click_skips_cleanup(tmp_path, monkeypatch):
     def _on_click_no_in_game(click_num: int, _x: int, _y: int) -> None:
         if click_num == 3:
