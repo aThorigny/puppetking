@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from decimal import Decimal
 
 import pytest
 from live_fakes import FakeScriptEngine
@@ -289,3 +290,38 @@ def test_is_true_inside_wait_until(game, engine):
 
     game._probe_date = lambda timeout=30: "1066.9.16"
     assert game.wait_until(condition, max_days=5) == 2
+
+
+# --- Numbers ------------------------------------------------------------------
+
+
+def test_value(game, engine):
+    engine.numbers = {"gold": Decimal("28.51557")}
+    assert game.value("gold") == 28.51557
+    assert game.timings[-1].label == "value gold"
+
+
+def test_values_are_read_with_one_file(game, engine):
+    engine.numbers = {"gold": Decimal(159), "county_control": Decimal(-3)}
+    wanted = {"gold": "gold", "control": ("title:c_x", "county_control")}
+    assert game.values(wanted) == {"gold": 159.0, "control": -3.0}
+    assert len(game._keys.files_seen) == 1
+
+
+def test_values_name_every_number_that_failed(game, engine):
+    engine.numbers = {"gold": Decimal(159)}
+    engine.missing_scopes = {"title:c_nowhere"}
+    wanted = {"gold": "gold", "a": "var:none", "b": ("title:c_nowhere", "gold")}
+    with pytest.raises(LiveQueryError) as caught:
+        game.values(wanted)
+    message = str(caught.value)
+    assert "a (var:none): the game found no value" in message
+    assert "b (gold [title:c_nowhere]): scope not found" in message
+    assert "gold (gold)" not in message
+
+
+def test_values_checks_its_arguments_first(game):
+    assert game.values({}) == {}
+    with pytest.raises(TypeError, match="'x'"):
+        game.values({"x": ("a", "b", "c")})
+    assert game._keys.typed == []

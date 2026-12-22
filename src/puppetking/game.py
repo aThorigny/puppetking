@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 import winreg
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
@@ -160,6 +160,7 @@ class HistoryEntry(tuple):
 
 from . import (  # noqa: E402  live_query, mouse and screen import PilotError
     extras,
+    live_number,
     live_query,
     live_script,
     mouse,
@@ -1071,8 +1072,8 @@ class Game:
     def errors(self) -> list[str]:
         """Return the ``logs/error.log`` lines written since the game was launched.
 
-        Lines caused by a live question (``is_true``) are left out: the question
-        reports them itself.
+        Lines caused by a live question (``is_true``, ``value``, ``values``) are left
+        out: the question reports them itself.
         """
         return self._live.errors()
 
@@ -1093,6 +1094,42 @@ class Game:
         with self._timed("run", f"is_true {question.label}"):
             (result,) = self._live.ask([question], timeout)
             return live_query.single(question, result)
+
+    def value(self, value: str, *, scope: str | None = None, timeout: float = 60) -> float:
+        """Read a number from the running game, without writing a save.
+
+        ``value`` is a numeric trigger (``"gold"``) or a script value block
+        (``"{ value = gold multiply = 2 }"``), read in ``scope`` (by default, the
+        played character). Raises ``LiveQueryError`` when the number is missing or
+        cannot be read for sure. To read several numbers, ``values`` is much faster.
+        """
+        question = live_number.Value(value, scope)
+        with self._timed("run", f"value {question.label}"):
+            (result,) = self._live.ask([question], timeout)
+            return live_query.single(question, result)
+
+    def values(
+        self, wanted: Mapping[str, str | tuple[str, str]], *, timeout: float = 60
+    ) -> dict[str, float]:
+        """Read several numbers at once, on the same day and for the price of one.
+
+        ``wanted`` gives each number a name of your choice: ``{"gold": "gold",
+        "control": ("title:c_bethen", "county_control")}``. A pair is ``(scope,
+        value)``. Raises ``LiveQueryError`` listing every number that could not be read.
+        """
+        questions = {}
+        for name, entry in wanted.items():
+            if isinstance(entry, str):
+                questions[name] = live_number.Value(entry)
+            elif isinstance(entry, tuple) and len(entry) == 2:
+                questions[name] = live_number.Value(entry[1], entry[0])
+            else:
+                raise TypeError(f"{name!r}: expected a value or a (scope, value) pair")
+        if not questions:
+            return {}
+        with self._timed("run", f"values {', '.join(map(str, questions))}"):
+            results = self._live.ask(list(questions.values()), timeout)
+            return live_query.named(questions, results)
 
     def _probe_date(self, timeout: float = 30) -> str:
         """Send one date probe and return the latest date written to ``debug.log`` after it."""

@@ -2,14 +2,15 @@
 
 Each question is a temporary effect file in ``<CK3 user directory>/run``, written by
 ``live_script`` and run from the console. The answer is read from ``debug.log``, and
-``error.log`` is checked before it is trusted. Use it through ``Game.is_true``.
+``error.log`` is checked before it is trusted. Use it through ``Game.is_true``,
+``Game.value`` and ``Game.values``.
 """
 
 from __future__ import annotations
 
 import secrets
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -219,3 +220,16 @@ def single(question: object, result: object) -> object:
     if isinstance(result, live_script.AnswerError):
         raise LiveQueryError(f"{question.label!r}: {result}") from result
     return result
+
+
+def named(questions: Mapping[str, object], results: Sequence[object]) -> dict[str, object]:
+    """Return the results by name, or raise one :class:`LiveQueryError` for all failures."""
+    answers = dict(zip(questions, results, strict=True))
+    failed = [
+        f"{name} ({questions[name].label}): {result}"
+        for name, result in answers.items()
+        if isinstance(result, live_script.AnswerError)
+    ]
+    if failed:
+        raise LiveQueryError("; ".join(failed))
+    return answers
