@@ -1,8 +1,10 @@
 """Repeat a scenario from the same save and compare several cases ("arms").
 
 ``compare`` reloads the starting save before every run, prepares one arm, advances
-the game, and records the values returned by ``measure``. Runs are written to a
-JSON Lines file as they finish, so a long experiment that stops can continue.
+the game, and records the values returned by ``measure``. ``compare_launches`` does
+the same with one launch of the game per run, for arms that need different mods or
+options. Runs are written to a JSON Lines file as they finish, so a long
+experiment that stops can continue.
 
 Four rules keep the result honest:
 
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
 
 Prepare = Callable[["Game"], object]
 Measure = Callable[["Game"], Mapping[str, object]]
+Launch = Callable[[Path], "Game"]
 
 FORMAT_VERSION = 1
 
@@ -65,6 +68,7 @@ STOP_AFTER = 3
 RELOAD_SECONDS = (36, 72)
 """Measured range of one ``Game.reload()`` (docs/measured-facts.md, CK3 1.21.1.1)."""
 
+_BACKUP_FILE = "_guardian_backup/snapshot.json"
 _PROBED_ADVANCE_DAYS = 10  # Game.advance() checks the date by itself above this
 _ERROR_LIMIT = 300
 
@@ -76,7 +80,7 @@ class Run:
     ``start_day`` is the number of days between the starting save and the
     preparation of the arm. ``check`` marks the extra run that repeats the first
     one to see whether the game replays the same chance; its values are not part
-    of the results.
+    of the results. ``mods`` is a short hash of the mod list, for ``compare_launches``.
     """
 
     round: int
@@ -88,6 +92,7 @@ class Run:
     at: str
     start_day: int = 0
     check: bool = False
+    mods: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -108,6 +113,7 @@ class Run:
             "at": self.at,
             "start_day": self.start_day,
             "check": self.check,
+            "mods": self.mods,
         }
 
     @classmethod
@@ -123,6 +129,7 @@ class Run:
             at=str(data["at"]),
             start_day=int(data["start_day"]),
             check=bool(data["check"]),
+            mods=data["mods"],
         )
 
 
@@ -408,9 +415,12 @@ class Experiment:
         return "\n".join(lines) + "\n"
 
     def _setup_line(self) -> str:
+        days = self.setup["days"]
+        if self.setup["save"] is None:
+            return f"One launch per run, measured {days} days after the start."
         line = (
             f"Save {self.setup['save']} ({self.setup['date']}), "
-            f"measured {self.setup['days']} days after preparing each arm."
+            f"measured {days} days after preparing each arm."
         )
         step = self.setup["vary_start"]
         if step:
@@ -517,6 +527,115 @@ def compare(
             "plus the days to advance and the measures."
         )
     return _run_all(experiment, repeat, one_run, printer, lambda: _exit_reason(game))
+
+
+def compare_launches(
+    launch: Mapping[str, Launch],
+    measure: Measure,
+    *,
+    days: int,
+    repeat: int = 10,
+    output: str | Path,
+    printer: Callable[[str], None] = print_line,
+) -> Experiment:
+    """Compare arms that need different launches, for example with and without a mod.
+
+    ``launch`` gives one function per arm. It receives the output folder of the
+    run and must return ``Game.launch(..., output=folder)``. Each run launches
+    the game, advances ``days`` days, calls ``measure`` and closes the game, so
+    the runs of an arm do not share one launch. Every run must start on the same
+    date.
+
+    Folders and results go to ``output``; calling again with the same folder
+    makes only the missing runs. The experiment also stops as soon as the player
+    files may not be fully restored, since the next launch would take the changed
+    files for the player's own.
+    """
+    _check_plan(launch, days, repeat, 0)
+    if any(action is None for action in launch.values()):
+        raise TypeError("every arm of compare_launches must be a function that launches the game")
+    folder = Path(output).resolve()
+    for backup in folder.glob(f"run-*/{_BACKUP_FILE}"):
+        raise RuntimeError(_unrestored(backup.parent))
+    setup = {"arms": list(launch), "days": days, "vary_start": 0, "save": None, "date": None}
+    experiment = _open(folder / "experiment.jsonl", setup, repeat)
+    unsafe: list[str] = []
+
+    def one_run(round_index: int, arm: str) -> Run:
+        number = experiment.arms.index(arm) + 1
+        run_folder = _free_folder(folder / f"run-{round_index + 1:03d}-{number}")
+        mods: list[str | None] = [None]
+
+        def launch_and_measure() -> _Measured:
+            try:
+                game = launch[arm](run_folder)
+            except BaseException:
+                if (run_folder / _BACKUP_FILE).exists():
+                    unsafe.append(_unrestored((run_folder / _BACKUP_FILE).parent))
+                raise
+            try:
+                if Path(game.output) != run_folder:
+                    raise RuntimeError("the launch function must pass output=<the folder it gets>")
+                mods[0] = getattr(game, "_mods_hash", None)
+                _check_same_start(experiment, arm, game.date, mods[0])
+                with game.step(f"{arm}, round {round_index + 1}"):
+                    return _prepare_and_measure(game, None, measure, days)
+            finally:
+                _close(game, unsafe)
+
+        run = _record(round_index, arm, 0, run_folder, launch_and_measure)
+        return replace(run, mods=mods[0])
+
+    left = len(_missing_runs(experiment, repeat))
+    if left:
+        printer(
+            f"{left} runs to do, with one launch of the game each. "
+            "The time left is shown after the first run."
+        )
+    return _run_all(experiment, repeat, one_run, printer, lambda: unsafe[0] if unsafe else None)
+
+
+def _close(game: Game, unsafe: list[str]) -> None:
+    """Close the game; note in ``unsafe`` when the player files may not be restored."""
+    backup = Path(game.guardian.backup_dir)
+    try:
+        report = game.close()
+    except BaseException:
+        unsafe.append(_unrestored(backup))
+        raise
+    if report.anomalies:
+        unsafe.append(_unrestored(backup))
+
+
+def _unrestored(backup: Path) -> str:
+    # Folder names only: this text ends up in results that may be shared.
+    return (
+        f"the player files may not be fully restored, backup kept in "
+        f"{backup.parent.name}/{backup.name}: follow docs/safety.md before launching again"
+    )
+
+
+def _check_same_start(experiment: Experiment, arm: str, date: str | None, mods: str | None) -> None:
+    """Refuse a run that is not comparable with the earlier ones."""
+    days = experiment.setup["days"]
+    for run in experiment.runs:
+        if run.date is None or date is None:
+            continue
+        if dates.add_days(date, days) != run.date:
+            raise RuntimeError(
+                f"this launch starts on {date}, but earlier runs started on "
+                f"{dates.add_days(run.date, -days)}: use saves with the same date"
+            )
+        if run.arm == arm and run.mods != mods:
+            raise RuntimeError(f"the mods of {arm!r} are not those of its earlier runs")
+
+
+def _free_folder(path: Path) -> Path:
+    """Return ``path``, or a numbered variant when an interrupted run already used it."""
+    found, number = path, 2
+    while found.exists():
+        found, number = path.with_name(f"{path.name}-{number}"), number + 1
+    return found
 
 
 def read_experiment(path: str | Path) -> Experiment:
@@ -649,7 +768,10 @@ def _run_all(
         try:
             run = replace(one_run(round_index, arm), check=check)
         except KeyboardInterrupt:
-            printer(f"Interrupted. Pass path={str(experiment.path)!r} to continue later.")
+            printer(
+                f"Interrupted. The finished runs are in {experiment.path}: call again with "
+                "the same path or output folder to continue later."
+            )
             raise
         experiment.runs.append(run)
         _append(experiment.path, run.to_dict())
@@ -662,7 +784,7 @@ def _run_all(
         reason = exit_reason()
         if reason is None and in_a_row >= STOP_AFTER:
             reason = f"{STOP_AFTER} failed runs in a row, last error: {run.error}"
-        if reason is not None and (index < len(todo) or not run.ok):
+        if reason is not None:
             experiment.stopped = reason
             printer(f"Stopped: {reason}")
             break
@@ -813,5 +935,6 @@ __all__ = [
     "Experiment",
     "Run",
     "compare",
+    "compare_launches",
     "read_experiment",
 ]
