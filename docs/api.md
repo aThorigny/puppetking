@@ -105,6 +105,8 @@ Raises `ValueError` if `command` is empty or contains a character that the conso
 
 A command that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), with a path, or with the name of a save that already exists in `save games` without a backup, or written in another way than `save <name>`; `autosave` and `pause_and_save_on` (the game would choose the file). Whether the console takes `;` as a separator is not measured `[?]`, so each part around a `;` is checked as a command, and a `save` must be alone on its line; a `;` in the text of an effect stays allowed. To save on a given date, use [`Game.advance_to`](#gameadvance_to) then `Game.save`. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
 
+**In observe mode, name the target of an effect.** `effect add_gold = 1000` does not fail there: it changes a character led by the AI, without any error (`[T]` CK3 1.21.1.1, one launch). Write `effect title:k_france.holder = { add_gold = 1000 }`, or change the game before `observe`.
+
 #### `Game.response`
 
 ```python

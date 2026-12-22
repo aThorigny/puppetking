@@ -10,7 +10,7 @@ game.values({"gold": "gold", "control": ("title:c_bethen", "county_control")})
 print(game.explain("is_adult = yes  is_at_war = no  gold >= 100"))
 ```
 
-> **Not measured in the game yet `[?]`.** This feature was written from facts measured for `run` files and `debug.log`, and tested against a fake game. What remains to be measured is listed in [Measured Game Facts](measured-facts.md#not-yet-measured-).
+> **Tried in the game once `[T]`** (22 December 2026, CK3 1.21.1.1, English interface). Conditions, numbers and refusals gave the right answers. The refusal in observe mode was corrected after that session and still has to be tried again `[?]`. Details are in [Measured Game Facts](measured-facts.md).
 
 See also the [Documentation Index](README.md).
 
@@ -64,10 +64,10 @@ The game writes numbers as text meant for players, where digits can be missing a
 | Case | How it is seen |
 |---|---|
 | The scope does not exist | The file tests it first and says so |
-| No played character (observe mode) | Same; questions with an explicit `scope` may still work `[?]` |
-| Unknown or misplaced trigger | The game writes an error about our file in `error.log`; each trigger is also asked after `always = yes` and inside `OR = { always = no ... }`: the two answers differ if the game ignored it `[?]` |
+| No played character (observe mode) | There, `root` is a character led by the AI `[T]`: the file checks that `root` is not. Questions that name their own target, such as `scope="title:e_hre"`, still work `[T]`, as long as they do not use `root` |
+| Unknown or misplaced trigger | The game writes an error about our file in `error.log`; each trigger is also asked after `always = yes` and inside `OR = { always = no ... }`: the two answers differ if the game ignored it `[T]` |
 | `error.log` is late | Each file ends with a mark in `error.log`; without it, the answer is refused |
-| The game wrote nothing | The last line of the file never comes: event windows open, or observe mode |
+| The game wrote nothing | The last line of the file never comes: event windows may be open |
 
 If an error about an earlier question still arrives later, the next question raises it.
 
@@ -79,7 +79,7 @@ days = game.wait_until(lambda: game.is_true("has_trait = scarred"), max_days=60,
 
 ## What It Costs
 
-A console command takes 6 to 7 s `[T]`, and a paused game holds its answer back until the next command `[T]`, so a question takes about 13 s: two commands. All the conditions of one call are in the same file, which should add little time `[?]`: prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
+A question took 6.7 s, the time of one console command, with one condition as with thirty in the same file `[T]`. If the game holds its answer back, Puppet King sends a second command and it takes about 13 s. So prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
 
 ## What It Touches
 
