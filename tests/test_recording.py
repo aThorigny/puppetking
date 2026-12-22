@@ -232,7 +232,8 @@ def test_unfinished_recording_is_not_judged():
 
 def test_no_windows_module_is_imported():
     code = (
-        "import sys; import puppetking.recording; "
+        # Python itself may load winreg at startup on Windows
+        "import sys; sys.modules.pop('winreg', None); import puppetking.recording; "
         "sys.exit(any(m in sys.modules for m in ('winreg', 'puppetking.game')))"
     )
     command = [sys.executable, "-c", code]
