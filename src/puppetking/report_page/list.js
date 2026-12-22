@@ -35,7 +35,9 @@ const formatDate = (iso) => {
 };
 
 const isFailure = (test) => test.outcome === "failed" || test.outcome === "error";
-const count = (...outcomes) => tests.filter((t) => outcomes.includes(t.outcome)).length;
+// A test tried again has one entry per attempt; only the last one counts as the test.
+const lastAttempts = tests.filter((test) => !test.superseded);
+const count = (...outcomes) => lastAttempts.filter((t) => outcomes.includes(t.outcome)).length;
 const statusLabel = (outcome) =>
   h("span", { class: `status ${outcome}` }, TEXT.status[outcome] || outcome);
 const resultsText = () =>
@@ -52,8 +54,9 @@ const datesText = () =>
 const runTitle = () => {
   if (run.launch_error) return TEXT.title.notStarted;
   if (!tests.length) return TEXT.title.noTest;
-  const failed = tests.filter(isFailure).length;
-  return failed ? TEXT.title.failures(failed, tests.length) : TEXT.title.noFailure;
+  const failed = count("failed", "error");
+  if (failed) return TEXT.title.failures(failed, lastAttempts.length);
+  return count("flaky") ? TEXT.title.flaky(count("flaky")) : TEXT.title.noFailure;
 };
 
 const renderHeader = () => {
@@ -184,7 +187,11 @@ const failureBox = (test) => {
 
 const longest = Math.max(1e-9, ...tests.map((t) => t.seconds || 0));
 const testSummary = (test) => {
-  const notes = [test.file, test.fresh_save && TEXT.freshSave].filter(Boolean).join(", ");
+  const notes = [
+    test.file,
+    test.attempt && TEXT.attempt(test.attempt),
+    test.fresh_save && TEXT.freshSave,
+  ].filter(Boolean).join(", ");
   return [
     statusLabel(test.outcome),
     h("span", null,
@@ -201,7 +208,8 @@ const testRow = (test) => h("a", { class: "test", href: replayLink(test) }, test
 // When the game did not start, its error is shown once above the list.
 const hasFailureBox = (test) => isFailure(test) && !(run.launch_error && test.outcome === "error");
 const testItem = (test) => h("li", null, testRow(test), hasFailureBox(test) && failureBox(test));
-const inListOrder = () => [...tests.filter(isFailure), ...tests.filter((t) => !isFailure(t))];
+const listRank = (test) => (isFailure(test) ? 0 : test.outcome === "flaky" ? 1 : 2);
+const inListOrder = () => [...tests].sort((a, b) => listRank(a) - listRank(b));
 
 const FILTERS = {
   all: () => true,
@@ -323,6 +331,9 @@ const bottomSections = () => [
     [TEXT.isolation, run.isolation && (run.reload_count
       ? `${run.isolation} (${TEXT.reloads(run.reload_count, formatTime(run.reload_seconds))})`
       : run.isolation)],
+    [TEXT.retries, run.retries],
+    [TEXT.keptOpen, run.kept_open && TEXT.keptOpenText(
+      formatTime(run.kept_open.seconds), run.kept_open.test, run.kept_open.ended_by)],
   ])),
 ].filter(Boolean);
 

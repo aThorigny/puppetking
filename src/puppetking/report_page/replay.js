@@ -230,7 +230,7 @@ const nothingToReplay = (test) => {
 
 const renderReplay = (test) => {
   const next = nextFailure(test);
-  const place = [test.file, test.outcome !== "skipped" && formatTime(test.seconds)];
+  const place = [test.file, test.attempt && TEXT.attempt(test.attempt), test.outcome !== "skipped" && formatTime(test.seconds)];
   byId("view-replay").replaceChildren(...[
     h("div", { class: "row" },
       h("a", { class: "button", href: "#list" }, R.back),

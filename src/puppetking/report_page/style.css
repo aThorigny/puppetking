@@ -62,6 +62,7 @@ button:hover, .button:hover { border-color: var(--ink); }
 .status.passed { color: var(--ok); }
 .status.failed, .status.error { color: var(--bad); }
 .status.skipped, .status.xfailed, .status.xpassed { color: var(--soft); }
+.status.flaky { color: var(--slow); }
 
 /* Header */
 header { background: var(--wine); color: #fff; }

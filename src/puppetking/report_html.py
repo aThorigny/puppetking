@@ -27,7 +27,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from puppetking.report import RunInfo, TestRecord, _code_fence, _inline_code, _sanitize
+from puppetking.report import (
+    RunInfo,
+    TestRecord,
+    _code_fence,
+    _format_retries,
+    _inline_code,
+    _sanitize,
+)
 from puppetking.trace import TraceCommand, TraceStep
 
 _SCRIPTS = ("texts.js", "list.js", "replay.js", "slideshow.js", "main.js")
@@ -137,8 +144,11 @@ def _guardian(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
     }
 
 
-def _run_data(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
+def _run_data(
+    run: RunInfo, tests: list[TestRecord], output_dir: Path, clean: _Clean
+) -> dict[str, Any]:
     started = run.started_at
+    kept = run.kept_open
     return {
         "puppetking_version": run.puppetking_version,
         "series": _text(run.series, clean),
@@ -155,6 +165,14 @@ def _run_data(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
         "isolation": run.isolation,
         "reload_count": run.reload_count,
         "reload_seconds": _number(run.reload_seconds),
+        "retries": _format_retries(run.retries, tests) if run.retries else None,
+        "kept_open": {
+            "test": clean(kept.test),
+            "seconds": _number(kept.seconds),
+            "ended_by": kept.ended_by,
+        }
+        if kept is not None
+        else None,
         "launch_error": _text(run.launch_error, clean),
         "guardian": _guardian(run, output_dir, clean),
         "loading_errors": _lines(run.loading_errors, clean),
@@ -330,12 +348,27 @@ def _test_data(test: TestRecord, run: RunInfo, output_dir: Path, clean: _Clean) 
     }
 
 
+def _attempts_data(
+    test: TestRecord, run: RunInfo, output_dir: Path, clean: _Clean
+) -> list[dict[str, Any]]:
+    """One entry per attempt: ``superseded`` ones are listed, but not counted as tests."""
+    attempts = [*test.earlier_attempts, test]
+    entries = [_test_data(attempt, run, output_dir, clean) for attempt in attempts]
+    if len(entries) > 1:
+        for attempt, entry in zip(attempts, entries, strict=True):
+            entry["attempt"] = attempt.attempt
+            entry["superseded"] = attempt is not test
+    return entries
+
+
 def report_data(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> dict[str, Any]:
     """Return the data shown by the page: plain values, with cleaned paths."""
     clean = _cleaner(Path(output_dir))
     return {
-        "run": _run_data(run, Path(output_dir), clean),
-        "tests": [_test_data(test, run, Path(output_dir), clean) for test in tests],
+        "run": _run_data(run, tests, Path(output_dir), clean),
+        "tests": [
+            entry for test in tests for entry in _attempts_data(test, run, Path(output_dir), clean)
+        ],
     }
 
 
