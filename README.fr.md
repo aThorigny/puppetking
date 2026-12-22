@@ -150,7 +150,7 @@ flowchart LR
 
 ## Protection des sauvegardes
 
-Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie la sauvegarde chargée, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json` et `console_history.txt`. Le lancement est refusé si CK3 tourne déjà, si la sauvegarde est Ironman ou binaire, si `output` se trouve dans `save games`, si une copie non restaurée existe déjà ou si l'espace disque libre est inférieur au double des fichiers à copier.
+Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie la sauvegarde chargée, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json` et `console_history.txt`. Le lancement est refusé si CK3 tourne déjà, si la sauvegarde est Ironman, si `output` se trouve dans `save games`, si une copie non restaurée existe déjà ou si l'espace disque libre est inférieur au double des fichiers à copier.
 
 À la sortie du bloc `with`, les sauvegardes créées pendant la session sont déplacées dans `output` et chaque fichier du joueur modifié est restauré. Voir [`docs/safety.md`](docs/safety.md) pour le détail et la reprise après plantage.
 
@@ -163,7 +163,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 
 - **Windows uniquement** : s'appuie sur les messages de fenêtre Win32, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR et des crochets bas niveau.
 - **`-debug_mode` obligatoire** : les succès Steam sont désactivés pendant les sessions automatisées.
-- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman ou binaires sont refusées avant le lancement, car la console y est désactivée ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
+- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman sont refusées avant le lancement, car la console y est désactivée (les autosaves binaires se lancent, mais `Save.open()` ne les lit pas — voir [quelles sauvegardes fonctionnent](docs/getting-started.md#which-saves-work)) ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
 - **Couche UI expérimentale** : la capture et l'OCR demandent une fenêtre non réduite et les dépendances `[screen]`.
 - **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement (le nettoyage automatique est prévu dans la [feuille de route](ROADMAP.md#next-v04)).
 

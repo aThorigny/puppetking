@@ -4,7 +4,16 @@ See also the [Documentation Index](README.md).
 
 ## Does Puppet King work with Ironman saves?
 
-**No.** Puppet King refuses to launch Ironman or binary saves before starting CK3. Crusader Kings III disables debug console commands in Ironman, so `Game.launch()` inspects the save header with `save_date()` for a plaintext `meta_date=` line and raises `PilotError` if it is missing.
+**No.** Crusader Kings III disables the debug console in Ironman. Before starting CK3, `Game.launch()` reads the save kind in the file header and refuses kind `03` (Ironman, `[T]` CK3 1.21.1.1, one case measured) with `PilotError`.
+
+## Why is my save refused?
+
+Two different errors can refuse a save:
+
+- **Refused by `Game.launch()` (`PilotError`):** the save is an Ironman save (kind `03`), or has an unmeasured header kind. Use a non-Ironman save instead.
+- **Refused by `Save.open()` (`SaveFormatError`):** the save is in Paradox binary format, which includes the yearly autosave of a normal game run without `-debug_mode` (kind `01`, `[T]` CK3 1.21.1.1, one case measured). `Game.launch()` accepts kind `01` saves, even though `Save.open()` cannot read them.
+
+See [Which Saves Work](getting-started.md#which-saves-work) for the full table and how to get a readable save.
 
 ## Can I use Puppet King in multiplayer?
 

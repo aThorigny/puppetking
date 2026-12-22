@@ -150,7 +150,7 @@ flowchart LR
 
 ## Protecting Your Saves
 
-Before launching CK3, `Guardian` snapshots your `save games` folder and backs up the loaded save, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`. Launch is refused if CK3 is already running, if the save is Ironman or binary, if `output` points inside `save games`, if an un-restored backup already exists, or if free disk space is below twice the backup size.
+Before launching CK3, `Guardian` snapshots your `save games` folder and backs up the loaded save, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`. Launch is refused if CK3 is already running, if the save is Ironman, if `output` points inside `save games`, if an un-restored backup already exists, or if free disk space is below twice the backup size.
 
 When the `with` block exits, newly created saves are moved to `output` and every modified player file is restored. See [`docs/safety.md`](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md) for full details and crash recovery instructions.
 
@@ -163,7 +163,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 
 - **Windows only**: relies on Win32 window messages, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR, and low-level hooks.
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
-- **Never use on Ironman or multiplayer**: Ironman/binary saves are rejected before launch because console commands are disabled in Ironman; multiplayer is not detected, so staying out of it is up to you.
+- **Never use on Ironman or multiplayer**: Ironman saves are rejected before launch because console commands are disabled in Ironman (binary autosaves can be launched, though `Save.open()` cannot read them — see [Which Saves Work](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md#which-saves-work)); multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
 - **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#next-v04)).
 

@@ -19,6 +19,9 @@ from puppetking.save import Save, SaveMeta
 from puppetking.save_errors import SaveError, SaveFormatError, SavePathError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "saves"
+_WHICH_SAVES_URL = (
+    "https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md#which-saves-work"
+)
 
 
 def _load_fixture_lf(name: str) -> bytes:
@@ -436,6 +439,34 @@ def test_wrong_meta_length(tmp_path: Path):
     _assert_ironman_binary_error(exc4.value)
 
 
+@pytest.mark.parametrize("kind", ["01", "03", "05"])
+def test_binary_header_kind_rejected(tmp_path: Path, kind: str):
+    meta_bytes = b"meta_data={\n\tmeta_date=1066.9.15\n}\n"
+    state_bytes = b"date=1066.9.15\n"
+    header = f"SAV01{kind}12345678{len(meta_bytes):08x}\n".encode("ascii")
+    path = tmp_path / f"binary_kind_{kind}.ck3"
+    path.write_bytes(header + meta_bytes + state_bytes)
+
+    with pytest.raises(SaveFormatError) as exc_info:
+        Save.open(path)
+
+    msg = str(exc_info.value)
+    assert f"kind {kind}" in msg
+    assert _WHICH_SAVES_URL in msg
+    assert exc_info.value.offset is None
+
+
+def test_text_header_kind_00_with_same_content_opens(tmp_path: Path):
+    meta_bytes = b"meta_data={\n\tmeta_date=1066.9.15\n}\n"
+    state_bytes = b"date=1066.9.15\n"
+    header = f"SAV010012345678{len(meta_bytes):08x}\n".encode("ascii")
+    path = tmp_path / "text_kind_00.ck3"
+    path.write_bytes(header + meta_bytes + state_bytes)
+
+    save = Save.open(path)
+    assert save.meta.date == "1066.9.15"
+
+
 def test_binary_content_rejected(tmp_path: Path):
     # NUL bytes inside meta_data (typical of Clausewitz binary Ironman tokens).
     nul_meta = _make_save(
@@ -443,7 +474,7 @@ def test_binary_content_rejected(tmp_path: Path):
         b"\x01\x00\x03\x00\x2e\x28\x00\x00\x04\x00",
         b"date=1066.9.15\n",
         name="nul_meta.ck3",
-        kind="01",
+        kind="00",
     )
     with pytest.raises(SaveFormatError) as exc1:
         Save.open(nul_meta)
@@ -455,7 +486,7 @@ def test_binary_content_rejected(tmp_path: Path):
         bytes(range(1, 32)) + b"\x80\x81\xfe\xff" * 8,
         b"date=1066.9.15\n",
         name="ctrl_meta.ck3",
-        kind="01",
+        kind="00",
     )
     with pytest.raises(SaveFormatError) as exc2:
         Save.open(ctrl_meta)
@@ -468,7 +499,7 @@ def test_binary_content_rejected(tmp_path: Path):
         meta_bytes,
         b"\x01\x00\x03\x00\x04\x00\xff\xfe",
         name="bin_state.ck3",
-        kind="01",
+        kind="00",
     )
     with pytest.raises(SaveFormatError) as exc3:
         Save.open(bin_state)
@@ -477,7 +508,7 @@ def test_binary_content_rejected(tmp_path: Path):
     # Zip with binary 'meta' member.
     zip_bin_meta = tmp_path / "zip_bin_meta.ck3"
     zip_bin_meta.write_bytes(
-        _make_header(0, kind="03")
+        _make_header(0, kind="02")
         + _build_zip({"meta": b"\x01\x00\x02\x00\x03\x00", "gamestate": b"date=1066.9.15\n"})
     )
     with pytest.raises(SaveFormatError) as exc4:
@@ -487,7 +518,7 @@ def test_binary_content_rejected(tmp_path: Path):
     # Zip with plain-text meta_data and binary 'gamestate' member (caught on _gamestate).
     zip_bin_gs = tmp_path / "zip_bin_gs.ck3"
     zip_bin_gs.write_bytes(
-        _make_header(len(meta_bytes), kind="03")
+        _make_header(len(meta_bytes), kind="02")
         + meta_bytes
         + _build_zip({"gamestate": b"\x01\x00\x02\x00\x03\x00\x04\x00"})
     )
@@ -499,7 +530,7 @@ def test_binary_content_rejected(tmp_path: Path):
     # Zip with no 'meta' member and binary 'gamestate'.
     zip_bin_only = tmp_path / "zip_bin_only.ck3"
     zip_bin_only.write_bytes(
-        _make_header(0, kind="03")
+        _make_header(0, kind="02")
         + _build_zip({"gamestate": b"\x01\x00\x02\x00\x03\x00\x04\x00"})
     )
     with pytest.raises(SaveFormatError) as exc6:

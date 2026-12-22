@@ -7,7 +7,7 @@ This guide walks through installing Puppet King, verifying your environment with
 - **Windows** (Win32 window messages, Windows Known Folders, optional Windows Graphics Capture and Windows OCR).
 - **Python 3.11 or newer**.
 - **Crusader Kings III** installed locally.
-- At least one **non-Ironman save** (plaintext `.ck3` file) in your CK3 `save games` folder.
+- At least one **non-Ironman save** (`.ck3` file) in your CK3 `save games` folder (see [Which Saves Work](#which-saves-work)).
 
 ## 1. Install Puppet King
 
@@ -53,10 +53,39 @@ $env:CK3_USER_DIR = "C:\Users\<you>\Documents\Paradox Interactive\Crusader Kings
 python -m puppetking doctor
 ```
 
+## Which Saves Work
+
+Crusader Kings III writes saves in several formats, marked by a two-character **kind** in the file header (`[T]` CK3 1.21.1.1; see [Measured Game Facts](measured-facts.md#save-files-t)). `Game.launch()` accepts normal non-Ironman saves, including binary autosaves, while `Save.open()` only reads plain-text saves. Any kind not listed here is refused at launch:
+
+| Save | Kind | `Game.launch` | `Save.open` |
+|---|---|---|---|
+| Written by `game.save()` or the console `save <name>` with `-debug_mode` (`[T]` CK3 1.21.1.1) | `00` (plain text) | Yes | Yes |
+| Pause menu **Save Game**, with or without `-debug_mode` (`[T]` CK3 1.21.1.1) | `02` (text in a zip) | Yes | Yes |
+| Yearly autosave from a game run without `-debug_mode` (`[T]` CK3 1.21.1.1, one case measured) | `01` (binary) | Yes | No |
+| Ironman (`[T]` CK3 1.21.1.1, one case measured) | `03` (binary in a zip) | No | No |
+
+Saves written by `game.save()` are always readable (`[T]` CK3 1.21.1.1).
+
+### How to get a readable save
+
+If you only have a binary autosave (kind `01`), you can turn it into a readable save in two ways (`[T]` CK3 1.21.1.1, one case measured, with the autosave loaded in `-debug_mode`):
+
+1. **In the game:** load the save, open the pause menu, and click **Save Game**. This writes a readable kind `02` save.
+2. **With Puppet King:** launch the save with `Game.launch()` and call `game.save("name")`. This writes a readable kind `00` save in your `output` folder:
+
+   ```python
+   from puppetking import Game
+
+   with Game.launch("autosave", output="results") as game:
+       game.save("readable_save")
+   ```
+
+An Ironman save does not work with either `Game.launch()` or `Save.open()`, and Puppet King cannot convert it because the debug console is disabled in Ironman: start from a non-Ironman game instead.
+
 ## 3. Run Your First Script
 
 1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
-2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\`. Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
+2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](#which-saves-work)). Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
 3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
 
    ```bash
