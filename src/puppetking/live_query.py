@@ -3,7 +3,7 @@
 Each question is a temporary effect file in ``<CK3 user directory>/run``, written by
 ``live_script`` and run from the console. The answer is read from ``debug.log``, and
 ``error.log`` is checked before it is trusted. Use it through ``Game.is_true``,
-``Game.value`` and ``Game.values``.
+``Game.value``, ``Game.values`` and ``Game.explain``.
 """
 
 from __future__ import annotations

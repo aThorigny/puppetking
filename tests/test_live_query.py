@@ -325,3 +325,21 @@ def test_values_checks_its_arguments_first(game):
     with pytest.raises(TypeError, match="'x'"):
         game.values({"x": ("a", "b", "c")})
     assert game._keys.typed == []
+
+
+# --- explain ------------------------------------------------------------------
+
+
+def test_explain_asks_everything_in_one_file(game, engine):
+    engine.truth = {"a = yes": True, "b = yes": False}
+    result = game.explain("a = yes b = yes")
+    assert result.blocking == ["b = yes"]
+    assert len(game._keys.files_seen) == 1
+    assert game.timings[-1].label == "explain a = yes b = yes"
+
+
+def test_explain_reports_a_silent_game(game, engine):
+    engine.truth = {"a = yes": True, "b = yes": False}
+    game._keys.silent = True
+    with pytest.raises(LiveQueryError):
+        game.explain("a = yes b = yes", timeout=30)

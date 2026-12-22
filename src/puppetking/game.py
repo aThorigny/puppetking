@@ -160,6 +160,7 @@ class HistoryEntry(tuple):
 
 from . import (  # noqa: E402  live_query, mouse and screen import PilotError
     extras,
+    live_explain,
     live_number,
     live_query,
     live_script,
@@ -1072,8 +1073,8 @@ class Game:
     def errors(self) -> list[str]:
         """Return the ``logs/error.log`` lines written since the game was launched.
 
-        Lines caused by a live question (``is_true``, ``value``, ``values``) are left
-        out: the question reports them itself.
+        Lines caused by a live question (``is_true``, ``value``, ``values``,
+        ``explain``) are left out: the question reports them itself.
         """
         return self._live.errors()
 
@@ -1130,6 +1131,21 @@ class Game:
         with self._timed("run", f"values {', '.join(map(str, questions))}"):
             results = self._live.ask(list(questions.values()), timeout)
             return live_query.named(questions, results)
+
+    def explain(
+        self, conditions: str | Iterable[str], *, scope: str | None = None, timeout: float = 60
+    ) -> live_explain.Explanation:
+        """Ask the running game which conditions of a trigger are true or false.
+
+        ``conditions`` is the content of a ``trigger`` block, pasted as it is, or a
+        list of conditions. ``print()`` the result to see one line per condition. A
+        condition that the game cannot evaluate is shown with ``?`` and its error,
+        never as false. Raises ``LiveQueryError`` when the game answers nothing.
+        """
+        questions = live_explain.questions(conditions, scope)
+        with self._timed("run", f"explain {questions[0].label}"):
+            results = self._live.ask(questions, timeout)
+            return live_explain.explanation(questions, results)
 
     def _probe_date(self, timeout: float = 30) -> str:
         """Send one date probe and return the latest date written to ``debug.log`` after it."""

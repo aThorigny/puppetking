@@ -52,19 +52,23 @@ class FakeScriptEngine:
         text = data.decode("utf-8-sig")
         self.filename, self.lines = filename, text.splitlines()
         self.debug, self.errors = [], []
-        for trigger in sorted(self.dropped):
-            if self.report_dropped:
-                n = self._line_of(trigger)
-                if n:
-                    self.errors.append(
-                        f'[12:00:00][E][pdx_persistent_reader.cpp:1]: Error: "Unknown trigger: '
-                        f'{trigger}, near line: {n}" in file: "run/{filename}" near line: {n}'
-                    )
+        for trigger in sorted(self.dropped if self.report_dropped else ()):
+            self.errors += [
+                f'[12:00:00][E][pdx_persistent_reader.cpp:1]: Error: "Unknown trigger: '
+                f'{trigger}, near line: {n}" in file: "run/{filename}" near line: {n}'
+                for n, line in enumerate(self.lines, start=1)
+                if trigger in line
+            ]
         self._effects(parse(text.encode()), PLAYER)
         return self.debug, self.errors
 
     def _line_of(self, text: str) -> int:
-        return next((i for i, line in enumerate(self.lines, start=1) if text in line), 0)
+        """Return the first line where ``text`` stands alone in its block, or just appears."""
+        for wanted in (f"{{ {text} }}", f"{{ always = yes {text} }}", text):
+            for number, line in enumerate(self.lines, start=1):
+                if wanted in line:
+                    return number
+        return 0
 
     def _effects(self, block: Block, scope: str) -> None:
         taken = False
@@ -115,7 +119,7 @@ class FakeScriptEngine:
             return any(self._trigger(k, v, scope) for k, v in self._known(value))
         if key == "exists" and value == "this":
             return self.has_player
-        if key == "exists" and value not in self.truth:
+        if key == "exists" and entry_text(key, value) not in self.truth:
             return value not in self.missing_scopes
         if key == "is_alive" and scope == PLAYER and "is_alive = yes" not in self.truth:
             return self.has_player
