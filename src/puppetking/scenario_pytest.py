@@ -63,11 +63,15 @@ class ScenarioItem(pytest.Function):
     """The test of a scenario file."""
 
     scenario: Scenario
+    # Set when this run cannot play the scenario: the plugin then neither tries it again
+    # nor leaves the game open, because the game has nothing to do with it.
+    ck3_refused = False
 
     def setup(self) -> None:
         # Before the game fixture: a scenario that cannot run must not launch the game.
         reason = _mismatch(self.scenario, self.config)
         if reason is not None:
+            self.ck3_refused = True
             pytest.fail(f"{self.path.name}: {reason}", pytrace=False)
         super().setup()
 

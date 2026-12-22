@@ -48,6 +48,10 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Timing journal to use (default: ``%LOCALAPPDATA%\\puppetking\\timings.jsonl``).
 ``--ck3-milestones 25,50,75``
     Progress percentages that send a milestone event (off by default).
+``--ck3-update-snapshots``
+    Write the reference files of ``ck3_snapshot`` that are missing or different.
+``--ck3-max-runs N``, ``--ck3-max-age-days DAYS``, ``--ck3-max-size SIZE``, ``--ck3-compress``
+    Before the launch, clean the files of old runs (off by default).
 
 With ``--run-game``, the pytest session is a :class:`~puppetking.Series` and each
 test that uses the game is a scenario: the estimate is printed after collection,
@@ -799,6 +803,7 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         return (
             state is not None
+            and not getattr(item, "ck3_refused", False)  # see ScenarioItem
             and attempt <= self.config.getoption("--ck3-retries")
             and state.game is not None
             and not state.game_closed
@@ -834,6 +839,7 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         if (
             not report.failed
+            or getattr(item, "ck3_refused", False)  # see ScenarioItem
             or not self.config.getoption("--ck3-keep-open")
             or state is None
             or state.game is None

@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
@@ -203,6 +204,8 @@ class _Runner:
     def run(self, game_class: type[Game], series: Series, *, failure_save: bool) -> None:
         """Run the scenario. Raises ``_NotPassed`` or ``_Stop`` when it did not pass."""
         started = time.monotonic()
+        self.info.started_at = datetime.now().astimezone()
+        self.info.series = series.name
         try:
             try:
                 game = game_class.launch(
@@ -227,6 +230,7 @@ class _Runner:
 
     def _play(self, game: Game, failure_save: bool) -> ScenarioResult:
         self.info.start_date = game.date
+        self.info.game_version = game.game_version
         self.info.loading_errors = game.errors()
         try:
             started = time.monotonic()
