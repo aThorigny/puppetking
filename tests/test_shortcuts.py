@@ -114,3 +114,4 @@ def test_game_shortcut_shift_raises_pilot_error(tmp_path, monkeypatch):
     assert "map_mode_dejure_duchies" in str(exc_info.value)
     assert "Shift" in str(exc_info.value)
     assert calls == []
+    assert game._shortcuts_sent == 1  # part of a refused combination may have been sent

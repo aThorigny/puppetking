@@ -23,6 +23,9 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Do not save the game when a test fails.
 ``--ck3-no-failure-capture``
     Do not capture the screen when a test fails (needs the ``[screen]`` extra).
+``--ck3-trace {off,on,on-failure}``
+    Capture the screen at the start of each game test and after each of its steps.
+    ``on-failure`` keeps the images of failed tests only (default: ``off``).
 ``--ck3-fail-on-errors``
     Fail a test that adds lines to the game's ``error.log``.
 ``--ck3-fail-on-mod-loading-errors``
@@ -85,7 +88,7 @@ from puppetking.report import (
     TestRecord,
     write_report,
 )
-from puppetking.trace import StepCollector
+from puppetking.trace import StepCamera, StepCollector
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -100,6 +103,9 @@ _FAILURE_SAVE_MAX_NODEID = 60
 RELOAD_STEP = "reload"
 FRESH_SAVE_MARKER = "fresh_save"
 ISOLATION_MODES = ("none", "reload")
+TRACE_MODES = ("off", "on", "on-failure")
+# Cautious until the cost of one capture per step is measured in game [?]
+TRACE_DEFAULT = "off"
 
 
 @dataclass
@@ -136,6 +142,7 @@ class _SessionState:
     collector: StepCollector | None = None
     game_tests: dict[str, str | None] = field(default_factory=dict)  # test -> previous one
     last_game_test: str | None = None
+    trace_note: str | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -338,8 +345,42 @@ class _RunCollector:
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtestloop(self, session: pytest.Session) -> Iterator[None]:
+        self._start_trace(session)
         self._start_series(session)
         yield
+
+    def _start_trace(self, session: pytest.Session) -> None:
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or state.collector is not None:
+            return
+        output_dir = _output_dir(self.config)
+        state.collector = StepCollector(output_dir)
+        if self.config.getoption("--ck3-trace") == "off" or not _game_items(session):
+            return
+        if missing_screen_modules():
+            state.trace_note = f"the screen extra is not installed ({SCREEN_INSTALL})"
+            _write_line(
+                self.config, f"Puppet King: no capture of the steps, {state.trace_note}"
+            )
+            return
+        if state.capture_files is None:
+            state.capture_files = CaptureFiles(output_dir)
+        state.collector.camera = StepCamera(state.capture_files)
+
+    def _discard_images(self, state: _SessionState, nodeid: str) -> None:
+        """With ``on-failure``, delete the images of a finished test that did not fail."""
+        collector = state.collector
+        if (
+            collector is None
+            or collector.camera is None
+            or self.config.getoption("--ck3-trace") != "on-failure"
+        ):
+            return
+        record = state.records.get(nodeid)
+        if record is not None and record.outcome in ("failed", "error"):
+            return
+        with suppress(Exception):
+            collector.camera.discard(nodeid, collector.tests.get(nodeid, []))
 
     def _start_series(self, session: pytest.Session) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -386,6 +427,8 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         if state is not None and state.scenario_nodeid == item.nodeid:
             _end_scenario(state, interrupted=outcome.exception is not None)
+        if state is not None and outcome.exception is None:  # keep those of a stopped test
+            self._discard_images(state, item.nodeid)
 
     def _finish_series(self, session: pytest.Session) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -439,13 +482,18 @@ class _RunCollector:
 
     def _enter_phase(self, item: pytest.Item, phase: str) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
-        if state is None or not _uses_plugin_game(item):
+        if state is None or state.collector is None or not _uses_plugin_game(item):
             return
-        if state.collector is None:
-            state.collector = StepCollector(_output_dir(self.config))
+        collector = state.collector
         if phase == "setup" and state.game is not None:
-            state.collector.skip_game_errors()  # those of the test before
-        state.collector.enter(item.nodeid, phase)
+            collector.skip_game_errors()  # those of the test before
+            if collector.camera is not None:
+                with suppress(Exception):
+                    if state.reload_failed_in is None:
+                        collector.camera.begin(item.nodeid)
+                    else:  # not trusted: its steps must not reuse the images of another test
+                        collector.camera.idle()
+        collector.enter(item.nodeid, phase)
         if phase == "body":
             _note_game_test(state, item.nodeid)
 
@@ -461,10 +509,10 @@ class _RunCollector:
         self, item: pytest.Item, call: pytest.CallInfo[object], report: pytest.TestReport
     ) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
-        if state is None or not report.failed or not _uses_plugin_game(item):
+        if state is None or state.collector is None:
             return
-        if state.collector is None:
-            state.collector = StepCollector(_output_dir(self.config))
+        if not report.failed or not _uses_plugin_game(item):
+            return
         phase = "body" if report.when == "call" else str(report.when)
         # pytest.fail() after a failed reload carries no link to the reload's error
         in_reload = phase == "setup" and state.reload_failed_in == item.nodeid
@@ -752,6 +800,9 @@ class _RunCollector:
             run_info.series = _series_name(session.config)
             run_info.game_version = state.game_version
             run_info.disk = _disk_usage(state)
+            run_info.trace_mode = session.config.getoption("--ck3-trace")
+            camera = state.collector.camera if state.collector is not None else None
+            run_info.trace_note = state.trace_note or (camera.note if camera else None)
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -860,6 +911,10 @@ def _add_steps(state: _SessionState, record: TestRecord) -> None:
     if state.collector is None:
         return
     record.steps = state.collector.tests.get(record.nodeid, [])
+    camera = state.collector.camera
+    if camera is not None:
+        record.images = camera.status(record.nodeid)
+        record.image_start = camera.start.get(record.nodeid)
     failure = state.collector.failures.get(record.nodeid)
     if failure is not None:
         record.failed_step = failure.step
@@ -940,6 +995,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="do not capture the screen when a test fails",
+    )
+    group.addoption(
+        "--ck3-trace",
+        choices=TRACE_MODES,
+        default=TRACE_DEFAULT,
+        help=(
+            "capture the screen at the start of each game test and after each step: 'on' "
+            "keeps every image, 'on-failure' those of failed tests, 'off' (default) none"
+        ),
     )
     group.addoption(
         "--ck3-fail-on-errors",

@@ -395,6 +395,8 @@ class Game:
         self._mods_hash: str | None = None
         self._series: Series | None = None
         self._saves_written: list[Path] = []
+        self._shortcuts_sent: int = 0
+        self._untimed_seconds: float = 0.0  # spent on report captures between actions
 
     # --- timings -------------------------------------------------------------
     @property
@@ -747,6 +749,7 @@ class Game:
         self.current_step_path = (*previous_path, name)
         self._log(f"step start: {name}")
         token = self._begin("step", name) if timed else None
+        untimed = self._untimed_seconds
         if token is not None:
             self._step_ids.append(token[0])
         ok = False
@@ -756,6 +759,8 @@ class Game:
         finally:
             if token is not None:
                 self._step_ids.pop()
+                started = token[3] + self._untimed_seconds - untimed
+                token = (*token[:3], started)
                 self._end(token, "step", ok)
             self.current_step = previous
             self.current_step_path = previous_path
@@ -811,6 +816,7 @@ class Game:
         self._ensure_alive()
         if self._keys is None:
             raise PilotError("game window not initialized")
+        self._shortcuts_sent += 1
         try:
             self._keys.combo(self._shortcuts[name])
         except ValueError as exc:

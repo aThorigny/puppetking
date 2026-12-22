@@ -11,10 +11,13 @@ This module imports neither pytest nor any Windows-only module.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .capture_files import CaptureFiles
 
 KINDS = ("reload", "run", "response", "advance", "wait", "save")
 PHASES = ("setup", "body", "teardown")
@@ -26,6 +29,15 @@ _SENT_RE = re.compile(r"Running console command: (.*?)\s*$")
 _REPLY_RE = re.compile(r"\]: (console_\w+: ?.*)$")
 _SUCCESS = "console_success:"
 _RELOAD_START = "Setting idler 'Load Save'"
+
+# Rules for the captures of --ck3-trace. None of them is measured yet [?].
+#: Seconds left for the screen to settle before the capture that follows each kind of step.
+SETTLE_SECONDS = {"reload": 0.3, "run": 0.3, "advance": 0.3, "wait": 0.3}
+#: After an advance of this many days or fewer, or a tick_day sent with run, days can still
+#: be passing [T]: the next step takes its own "before" image.
+SHORT_ADVANCE_DAYS = 10
+MAX_CAPTURE_ERRORS = 3
+_TICK_RE = re.compile(r"\s*tick_day\b", re.IGNORECASE)
 
 
 @dataclass
@@ -53,7 +65,8 @@ class TraceStep:
     are those tracked by Puppet King, ``None`` when unknown. ``game_errors`` are the
     lines that appeared in ``error.log`` during the step: the game writes them late, so
     a line can belong to the step before. ``log`` holds the first lines that ``debug.log``
-    got from its commands or its reload.
+    got from its commands or its reload. ``image_before`` and ``image_after`` are the same
+    file when the screen was not captured again.
     """
 
     number: int
@@ -77,6 +90,8 @@ class TraceStep:
     game_errors_left_out: int = 0
     saved_file: Path | None = None
     saved_bytes: int | None = None
+    image_before: Path | None = None
+    image_after: Path | None = None
 
 
 @dataclass
@@ -161,6 +176,129 @@ def _backtrack(history: list[dict[int, int]], n: int, m: int) -> list[int | None
     return pairs
 
 
+class StepCamera:
+    """Capture the screen at the start of each test and after its steps.
+
+    The image after a step is also the image before the next one, unless something could
+    have changed the screen in between (see :meth:`before`). Never raises on a failed
+    capture: after ``MAX_CAPTURE_ERRORS`` in a row, captures stop and :attr:`note` says so.
+    """
+
+    def __init__(self, files: CaptureFiles) -> None:
+        self.files = files
+        self.note: str | None = None
+        self.start: dict[str, Path] = {}
+        self.taken: dict[str, list[Path]] = {}
+        self.deleted: set[str] = set()
+        self._game: Any = None
+        self._test: str | None = None
+        self._current: Path | None = None
+        self._stale = True
+        self._inputs = 0
+        self._errors = 0
+        self._stopped = False
+
+    def attach(self, game: Any) -> None:
+        self._game = game
+
+    def begin(self, test: str) -> None:
+        """Capture the start of ``test``."""
+        self._test = test
+        self._current = self._take("000_start.webp")
+        if self._current is not None:
+            self.start[test] = self._current
+        self._settled(stale=False)
+
+    def idle(self) -> None:
+        """Take no image until the next :meth:`begin`, for a test that is not captured."""
+        self._test = None
+        self._current = None
+        self._stale = True
+
+    def before(self, step: TraceStep) -> None:
+        """Set the image before ``step``, taking a new one when the last one is outdated.
+
+        That is after a shortcut or a mouse loan, after days that can still be passing, or
+        when there is no image yet.
+        """
+        if self._stale or self._current is None or self._inputs != self._inputs_sent():
+            self._current = self._take(f"{step.number:03d}_before.webp")
+            self._settled(stale=False)
+        step.image_before = self._current
+
+    def after(self, step: TraceStep) -> None:
+        """Set the image after ``step``; a save or a reply does not change the screen."""
+        if step.kind in SETTLE_SECONDS:
+            self._current = self._take(
+                f"{step.number:03d}_after.webp", settle=SETTLE_SECONDS[step.kind]
+            )
+            self._settled(
+                stale=(step.kind == "advance" and (step.days or 0) <= SHORT_ADVANCE_DAYS)
+                or (step.kind == "run" and _TICK_RE.match(step.label) is not None)
+            )
+        step.image_after = self._current
+
+    def discard(self, test: str, steps: list[TraceStep]) -> None:
+        """Delete the images of ``test`` and the references to them."""
+        paths = self.taken.pop(test, [])
+        if not paths:
+            return
+        if test == self._test:  # never chain a later step to a deleted image
+            self.idle()
+        self.files.delete(paths)
+        self.deleted.add(test)
+        self.start.pop(test, None)
+        for step in steps:
+            step.image_before = step.image_after = None
+
+    def status(self, test: str) -> str:
+        """``"kept"``, ``"deleted"`` or ``"none"``."""
+        if self.taken.get(test):
+            return "kept"
+        return "deleted" if test in self.deleted else "none"
+
+    def _inputs_sent(self) -> int:
+        """Shortcuts and mouse loans so far: they change the screen outside of any step."""
+        return getattr(self._game, "_shortcuts_sent", 0) + getattr(
+            getattr(self._game, "mouse", None), "loan_changes", 0
+        )
+
+    def _settled(self, *, stale: bool) -> None:
+        self._stale = stale
+        self._inputs = self._inputs_sent()
+
+    def _take(self, name: str, settle: float = 0.0) -> Path | None:
+        if self._stopped or self._test is None or self._game is None:
+            return None
+        if self._game.process.poll() is not None:
+            return None
+        started = time.monotonic()
+        try:
+            if settle:
+                time.sleep(settle)
+            screen = self._game.screen
+            if screen is None:
+                raise RuntimeError("the game window was not found")
+            image = screen.capture()
+            path = self.files.write(image, self.files.name_for(self._test), name)
+        except Exception as exc:  # noqa: BLE001 - a capture must never break a test
+            self._errors += 1
+            if self._errors >= MAX_CAPTURE_ERRORS:
+                self._stopped = True
+                self.note = (
+                    f"captures stopped after {MAX_CAPTURE_ERRORS} errors in a row: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+            return None
+        finally:
+            # named steps leave this time out of their duration
+            spent = time.monotonic() - started
+            self._game._untimed_seconds = getattr(self._game, "_untimed_seconds", 0.0) + spent
+        self._errors = 0
+        self.taken.setdefault(self._test, []).append(path)
+        return path
+
+
 class StepCollector:
     """Collect the steps of each test of a run.
 
@@ -174,6 +312,7 @@ class StepCollector:
         self.output_dir = Path(output_dir)
         self.tests: dict[str, list[TraceStep]] = {}
         self.failures: dict[str, Failure] = {}
+        self.camera: StepCamera | None = None
         self._game: Any = None
         self._test: str | None = None
         self._phase = "body"
@@ -191,6 +330,10 @@ class StepCollector:
         self._game = game
         game._listeners.append(self)
         self.skip_game_errors()
+        if self.camera is not None:
+            self.camera.attach(game)
+            if self._test is not None:  # the game was launched by this test
+                self.camera.begin(self._test)
 
     def enter(self, test: str, phase: str) -> None:
         """Steps sent from now on belong to ``phase`` of ``test``."""
@@ -301,6 +444,8 @@ class StepCollector:
         step.date_before = self._game.date
         if kind == "reload":
             self._log_start = self._log_length()
+        if self.camera is not None:
+            self.camera.before(step)
 
     def on_action_end(
         self, record: Any, error: BaseException | None, extra: dict[str, Any]
@@ -335,6 +480,8 @@ class StepCollector:
             step.saved_file = Path(self._game.output) / f"{extra['save']}.ck3"
             step.saved_bytes = extra.get("size_bytes")
         self._collect_errors(step)
+        if self.camera is not None and not isinstance(error, (KeyboardInterrupt, SystemExit)):
+            self.camera.after(step)
 
     # --- helpers ---------------------------------------------------------------
     def _named_steps(self, kind: str) -> tuple[str, ...]:
@@ -366,4 +513,4 @@ class StepCollector:
         step.game_errors_left_out = max(0, len(new) - MAX_GAME_ERRORS)
 
 
-__all__ = ["Failure", "StepCollector", "TraceCommand", "TraceStep", "align"]
+__all__ = ["Failure", "StepCamera", "StepCollector", "TraceCommand", "TraceStep", "align"]

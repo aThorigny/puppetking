@@ -275,6 +275,7 @@ With `--run-game`, the pytest plugin also builds the ordered list of what each t
 - `TraceStep.game_errors` holds the lines that appeared in `error.log` by the end of the step (at most 50). The game writes that file late `[T]`, so **a line can be attached to the step after the one that caused it**. Lines that arrive after the last step of a test are only in `TestRecord.game_errors`.
 - `TraceCommand.reply` is the console reply of a command: the first `console_...` line after its `Running console command:` line, without the `console_success: ` prefix. `response()` returns the first line of any kind, so `TraceStep.result` can differ from it (after a date probe, for example). `TraceStep.log` holds the first 20 lines that `debug.log` got from the commands or the reload of the step (`log_left_out` counts the others). Both are read after the game is closed, because the paused game holds some lines back until a later command `[T]`. Commands and `Running console command:` lines are paired in order and by text, so one missing line does not shift the others.
 - `TraceCommand.reply_status` is `"found"`, `"missing"` when the reply never appeared, or `"unknown"` when `debug.log` could not be read. **The reply of the last command of a run can be missing**: lines still held back when the game is closed are probably lost `[?]`.
+- With `--ck3-trace`, `image_before` and `image_after` are the captures around the step (WebP, at most 1920 pixels wide). `save` and `response` reuse the image before them, and a step has no image after a capture error or once the game has exited. `TestRecord.image_start` is the screen when the test started, and `TestRecord.images` is `"kept"`, `"deleted"` or `"none"`.
 - Folder paths are cleaned the same way as in `report.md`.
 
 ---
@@ -1149,6 +1150,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
+| `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |

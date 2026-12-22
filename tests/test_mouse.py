@@ -118,6 +118,7 @@ def test_mouse_safety_timer_cuts_lock(monkeypatch):
         with pytest.raises(PilotError):
             loan.click(10, 20)
 
+    assert m.loan_changes == 2  # one start, one end
     assert state["cursor"] == (400, 250)
     assert any("cut after max_duration" in note for note in notes)
 

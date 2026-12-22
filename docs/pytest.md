@@ -85,6 +85,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
+| `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Capture Every Step](#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
@@ -264,6 +265,20 @@ AssertionError: expected text not found after 10 s: 'My event'
 When the body of a test that uses `game` fails and the screen extra is installed (`pip install "puppetking[screen]"`), Puppet King captures the game window before it writes the failure save, into `report-files/captures/` in the output folder (WebP, at most 1920 pixels wide). `report.md` links it as `Failure capture`, or says why there is none: extra not installed, game closed, or capture failed. A failed capture never changes the test result. The next run replaces the image of a test that fails again. Pass `--ck3-no-failure-capture` to turn this off.
 
 A capture is an image of the game: look at it before you share the report.
+
+### Capture Every Step (`--ck3-trace`)
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-trace=on-failure
+```
+
+Puppet King then captures the game window when a game test starts and after each `reload`, `run`, `advance`, `wait_until` or `expect_text`, into `report-files/captures/<test>/`. The image taken after a step also shows the screen before the next one. A new one is taken before a step when the screen may have changed since: after `game.shortcut(...)` or a mouse loan, and after an advance of 10 days or fewer or a `tick_day` command, because their days can still be passing when they return.
+
+- With `on-failure`, every test is captured, since nobody knows which one will fail; the images of a test that did not fail are deleted at its end. Those of a test stopped by hand (Ctrl+C) are kept, since it is often the one that hung. Only images written by the current run are deleted.
+- The option is `off` by default because the cost of the captures has not been measured in game yet `[?]`.
+- Without the screen extra, one warning is printed and the run goes on without captures. After 3 capture errors in a row, captures stop for the run and `report.md` says so.
+- The time spent capturing is left out of the step durations, so the warnings about slow steps do not change. It is part of the duration of each test and of the whole run: after you change the mode, the estimate is off for the first runs.
+- These images are listed in the report data, not in `report.md`, which only shows the mode on its `Step captures` line.
 
 ### Reopen the Game at the Point of Failure
 

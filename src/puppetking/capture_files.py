@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import re
 import stat
+from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -92,3 +94,30 @@ class CaptureFiles:
         if target not in self.written:
             self.written.append(target)
         return target
+
+    def delete(self, paths: Iterable[Path]) -> None:
+        """Delete files written by this run, then their folder if nothing is left in it.
+
+        Other files are never touched, and nothing is deleted through a link. A file that
+        cannot be deleted stays in :attr:`written`.
+        """
+        folders: list[Path] = []
+        for path in paths:
+            if path not in self.written or self._through_link(path):
+                continue
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+                self.written.remove(path)
+                if path.parent not in folders:
+                    folders.append(path.parent)
+        for folder in folders:
+            with suppress(OSError):  # not empty: it holds files of the user
+                folder.rmdir()
+
+    def _through_link(self, path: Path) -> bool:
+        folder = path.parent
+        while folder != self.output_dir and folder != folder.parent:
+            if _is_link(folder):
+                return True
+            folder = folder.parent
+        return False
