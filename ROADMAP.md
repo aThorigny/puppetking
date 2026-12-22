@@ -59,7 +59,7 @@ No server, no network port, no new dependency.
 One page, like Playwright's HTML report: it lists the tests of a series and opens the trace of a failed test.
 
 - **`report.html`** in the output folder, built from the same data as `report.md`: series header (date, game version, save, duration, disk space), tests with their status, a filter for failures, and search. It opens offline by double-click, with no server and no network port.
-- **Traces**: every step (command, date, duration, result, console reply, `debug.log` excerpt) with a screen capture before and after, in modes `off`, `on`, and `on-failure`. Replay a failed run step by step, with a slideshow mode and a before/after blink mode.
+- **Traces**: every step (command, date, duration, result, console reply, `debug.log` excerpt) with one screen capture per step, in modes `off`, `on`, and `on-failure`. The page shows it as before and after: the game is paused between two commands, so the screen after a step is also the screen before the next one. A second capture is taken after a short advance, a keyboard shortcut, or a mouse click, when the screen may have changed in between. Replay a failed run step by step, with a slideshow mode and a before/after blink mode.
 - **Screenshot on failure**, even with traces turned off.
 - **JUnit XML for CI**: documented, with the game version recorded.
 - **Disk space** used by each run, in the report.
