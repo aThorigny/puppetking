@@ -17,6 +17,13 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```bash
   python examples/run_effect_file.py "MySave_1180_03_02"
   ```
+- [`ask_the_game.py`](ask_the_game.py) — Asks the running game for the gold and prestige of the played character, then which condition of a trigger is false, without writing a save (needs a played character):
+
+  ```bash
+  python examples/ask_the_game.py "MySave_1180_03_02"
+  ```
+
+  See [`docs/live-questions.md`](../docs/live-questions.md).
 - [`read_screen.py`](read_screen.py) — Opens a game panel with `game.shortcut`, waits for OCR text, borrows the mouse to hover a tooltip, and reads the tooltip with Windows OCR (requires `pip install "puppetking[screen]"`).
 - [`assert_on_save.py`](assert_on_save.py) — Offline example (does not launch CK3, works on any platform): opens a plain-text `.ck3` save file given on the command line, prints its header metadata and played character, and runs two soft checks with `save.check()` (exits with code `1` if any check fails):
 

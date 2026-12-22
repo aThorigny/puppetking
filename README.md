@@ -136,6 +136,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Series timing, duration estimates, progress file & optional Discord alerts ([Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md)) | — |
 | HTML and Markdown test reports, with a step-by-step replay of failed tests ([Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md)) | — |
 | Optional cleanup of old runs, with a preview, a size limit & compressed saves ([Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md)) | — |
+| Live questions to the running game: conditions, numbers & why a trigger is false, not yet measured in game ([Live questions](https://github.com/aThorigny/puppetking/blob/main/docs/live-questions.md)) | — |
 | Offline save reading (`Save`, `Character`, `Save.diff`) & soft checks ([Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md)) | — |
 | Values compared with a reference file, or followed over time as CSV or a chart ([Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md)) | — |
 | Tests without code, in a small TOML file: `python -m puppetking run` ([Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md)) | — |

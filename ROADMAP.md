@@ -85,6 +85,7 @@ First versions of the [no-code scenarios](docs/scenarios.md), [script recorder](
 - **Save snapshots**: compare the values a test produced with a reference text file, updated on request.
 - **Keep the game open on failure**, to look around before the guardian restores your files.
 - **Disk footprint**, guided by the v0.3 figures: automatic cleanup with a retention policy, a disk budget, compression of collected saves. Cleanup never touches anything outside the output folder.
+- **Ask the running game** `[?]`: check a condition or read a number while the game runs, without writing a save (`game.is_true("gold >= 100")`), and find out which condition of an event is false (`game.explain(...)`). An unclear answer from the game is an error, never a silent "false". Still to be confirmed in the game.
 - **Speed**: profile a full run and remove slow steps between commands, saves, and restores.
 - **Patch-day safety net**: after each CK3 update, re-run the whole test suite and get a report of what broke, with the game version recorded for every run.
 - **Track values over time**: follow values day after day (for example stress, dread, county control, or development) and export them as CSV or a chart, using save reading.

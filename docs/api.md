@@ -105,6 +105,8 @@ Raises `ValueError` if `command` is empty or contains a character that the conso
 
 A command that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), with a path, or with the name of a save that already exists in `save games` without a backup, or written in another way than `save <name>`; `autosave` and `pause_and_save_on` (the game would choose the file). Whether the console takes `;` as a separator is not measured `[?]`, so each part around a `;` is checked as a command, and a `save` must be alone on its line; a `;` in the text of an effect stays allowed. To save on a given date, use [`Game.advance_to`](#gameadvance_to) then `Game.save`. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
 
+**In observe mode, name the target of an effect.** `effect add_gold = 1000` does not fail there: it changes a character led by the AI, without any error (`[T]` CK3 1.21.1.1, one launch). Write `effect title:k_france.holder = { add_gold = 1000 }`, or change the game before `observe`.
+
 #### `Game.response`
 
 ```python
@@ -133,7 +135,31 @@ game.run("...")
 new_errors = game.errors()[before:]
 ```
 
+Lines caused by a [live question](#live-questions) are left out: the question reports them itself.
+
 CK3 recreates `error.log` on every launch and writes errors while the game runs (`[T]` CK3 1.21.1.1). The base game already writes many lines there: compare before and after an action rather than expecting an empty list.
+
+#### Live questions
+
+```python
+def is_true(self, condition: str, *, scope: str | None = None, timeout: float = 60) -> bool
+def value(self, value: str, *, scope: str | None = None, timeout: float = 60) -> float
+def values(self, wanted: Mapping[str, str | tuple[str, str]], *, timeout: float = 60) -> dict[str, float]
+def explain(self, conditions: str | Iterable[str], *, scope: str | None = None, timeout: float = 60) -> Explanation
+```
+
+Read the running game without writing a save. See the guide [Asking the Running Game](live-questions.md) for examples, costs, and limits.
+
+| Method | Returns |
+|---|---|
+| `is_true` | Whether all the triggers in `condition` are true in `scope` (default: the played character). |
+| `value` | The number given by a numeric trigger or a script value block. |
+| `values` | Several numbers from one file. Each entry of `wanted` is a value, or a `(scope, value)` pair. |
+| `explain` | An `Explanation`: one answer per condition of a pasted trigger, or of a list of conditions. |
+
+`timeout` is the longest wait for the answer, in seconds. All raise `ValueError` before sending anything when the text is not a condition, a value, or a scope, and `LiveQueryError` when the game gives no clear answer; `explain` only does so when the game answers nothing at all. Each call is one timing record of kind `run`; its commands are recorded in `history` with `probe=True`.
+
+`Explanation` is a sequence of answers, each with `condition`, `result` (`True`, `False`, or `None` without a clear answer) and `error`. It has `ok` (the game's answer to the whole trigger, or `None`), `error` (why `ok` is `None`), `scope`, `blocking` (the false conditions) and `unknown`. `str()` gives one line per condition. `bool()` gives `ok`, and raises `ValueError` when it is `None`.
 
 #### `Game.advance`
 
@@ -764,6 +790,17 @@ from puppetking import PilotError
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
 ```
+
+### `LiveQueryError`
+
+```python
+from puppetking import LiveQueryError
+
+class LiveQueryError(PilotError):
+    """The running game gave no answer, or an answer that cannot be trusted."""
+```
+
+Raised by the [live questions](#live-questions) (`is_true`, `value`, `values`, `explain`).
 
 ### `WaitTimeout`
 

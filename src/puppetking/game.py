@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 import winreg
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
@@ -158,7 +158,16 @@ class HistoryEntry(tuple):
         )
 
 
-from . import extras, mouse, screen, shortcuts  # noqa: E402  mouse and screen import PilotError
+from . import (  # noqa: E402  live_query, mouse and screen import PilotError
+    extras,
+    live_explain,
+    live_number,
+    live_query,
+    live_script,
+    mouse,
+    screen,
+    shortcuts,
+)
 
 
 class _GUID(ctypes.Structure):
@@ -403,6 +412,7 @@ class Game:
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self._next_probe: int = 0
+        self._live = live_query.LiveQueries(self)
         self._timings: list[timing.StepRecord] = []
         self._next_timing_id: int = 1
         self._timing_depth: int = 0
@@ -1061,11 +1071,81 @@ class Game:
         return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
 
     def errors(self) -> list[str]:
-        """Return the ``logs/error.log`` lines written since the game was launched."""
-        if self.error_log is None:
-            return []
-        self.error_log.read()
-        return list(self.error_log.lines)
+        """Return the ``logs/error.log`` lines written since the game was launched.
+
+        Lines caused by a live question (``is_true``, ``value``, ``values``,
+        ``explain``) are left out: the question reports them itself.
+        """
+        return self._live.errors()
+
+    # --- live questions ------------------------------------------------------
+    def is_true(self, condition: str, *, scope: str | None = None, timeout: float = 60) -> bool:
+        """Ask the running game whether ``condition`` is true, without writing a save.
+
+        ``condition`` is one or more triggers as written in a mod file, such as
+        ``"gold >= 100"``. ``scope`` is where to evaluate them, such as
+        ``"title:k_poland.holder"``; by default, the played character.
+
+        Raises ``LiveQueryError`` when the game gives no clear answer (unknown
+        trigger, missing scope, no played character...): a doubtful answer is never
+        returned as ``False``. Raises ``ValueError`` before sending anything when the
+        text is not a condition.
+        """
+        question = live_script.Condition(condition, scope)
+        with self._timed("run", f"is_true {question.label}"):
+            (result,) = self._live.ask([question], timeout)
+            return live_query.single(question, result)
+
+    def value(self, value: str, *, scope: str | None = None, timeout: float = 60) -> float:
+        """Read a number from the running game, without writing a save.
+
+        ``value`` is a numeric trigger (``"gold"``) or a script value block
+        (``"{ value = gold multiply = 2 }"``), read in ``scope`` (by default, the
+        played character). Raises ``LiveQueryError`` when the number is missing or
+        cannot be read for sure. To read several numbers, ``values`` is much faster.
+        """
+        question = live_number.Value(value, scope)
+        with self._timed("run", f"value {question.label}"):
+            (result,) = self._live.ask([question], timeout)
+            return live_query.single(question, result)
+
+    def values(
+        self, wanted: Mapping[str, str | tuple[str, str]], *, timeout: float = 60
+    ) -> dict[str, float]:
+        """Read several numbers at once, on the same day and for the price of one.
+
+        ``wanted`` gives each number a name of your choice: ``{"gold": "gold",
+        "control": ("title:c_bethen", "county_control")}``. A pair is ``(scope,
+        value)``. Raises ``LiveQueryError`` listing every number that could not be read.
+        """
+        questions = {}
+        for name, entry in wanted.items():
+            if isinstance(entry, str):
+                questions[name] = live_number.Value(entry)
+            elif isinstance(entry, tuple) and len(entry) == 2:
+                questions[name] = live_number.Value(entry[1], entry[0])
+            else:
+                raise TypeError(f"{name!r}: expected a value or a (scope, value) pair")
+        if not questions:
+            return {}
+        with self._timed("run", f"values {', '.join(map(str, questions))}"):
+            results = self._live.ask(list(questions.values()), timeout)
+            return live_query.named(questions, results)
+
+    def explain(
+        self, conditions: str | Iterable[str], *, scope: str | None = None, timeout: float = 60
+    ) -> live_explain.Explanation:
+        """Ask the running game which conditions of a trigger are true or false.
+
+        ``conditions`` is the content of a ``trigger`` block, pasted as it is, or a
+        list of conditions. ``print()`` the result to see one line per condition. A
+        condition that the game cannot evaluate is shown with ``?`` and its error,
+        never as false. Raises ``LiveQueryError`` when the game answers nothing.
+        """
+        questions = live_explain.questions(conditions, scope)
+        with self._timed("run", f"explain {questions[0].label}"):
+            results = self._live.ask(questions, timeout)
+            return live_explain.explanation(questions, results)
 
     def _probe_date(self, timeout: float = 30) -> str:
         """Send one date probe and return the latest date written to ``debug.log`` after it."""
@@ -1635,6 +1715,8 @@ class Game:
                     f"backups kept in {self.guardian.backup_dir}"
                 ) from exc
         time.sleep(2)
+        with suppress(Exception):
+            self._live.close()
         if is_game_running():
             self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
