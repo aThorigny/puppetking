@@ -1427,6 +1427,7 @@ class Game:
         self._log(f"reload: {self.save_name}")
         self.debug_log.read()
         start = len(self.debug_log.lines)
+        load_clicked = False
 
         try:
             pos = self._open_pause_menu(menu_timeout)
@@ -1456,20 +1457,22 @@ class Game:
             pos = self.screen.find(_RELOAD_LOAD, image=img)
             if pos is None:
                 raise PilotError("'Load' button not found on the load menu; Load not clicked")
-        except PilotError as exc:
-            if not self._close_reload_menus():
-                raise PilotError(f"{exc}; the pause or load menu may still be open") from exc
-            raise
+
+            w, _h = mouse.client_size(self.hwnd or 0)
+            with self.mouse.borrow(
+                "reload: click Load", max_duration=3, park=(w // 2, -16)
+            ) as loan:
+                loan.click(*pos)
+                load_clicked = True
         except Exception as exc:
+            if load_clicked:  # the save may be loading: no Escape, and the date is unknown
+                self.date = None
+                raise
             if not self._close_reload_menus():
+                if isinstance(exc, PilotError):
+                    raise PilotError(f"{exc}; the pause or load menu may still be open") from exc
                 exc.add_note("the pause or load menu may still be open")
             raise
-
-        w, _h = mouse.client_size(self.hwnd or 0)
-        with self.mouse.borrow(
-            "reload: click Load", max_duration=3, park=(w // 2, -16)
-        ) as loan:
-            loan.click(*pos)
 
         try:
             try:
