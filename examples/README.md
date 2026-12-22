@@ -25,6 +25,13 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```
 
   See [`docs/saves.md`](../docs/saves.md).
+- [`scenarios/sample_effect.ck3test.toml`](scenarios/sample_effect.ck3test.toml) — A test without code: saves, runs the sample effect file, saves again, and checks that the played character gained 100 gold. Copy the sample to `<CK3 user directory>\run\` first, then:
+
+  ```bash
+  python -m puppetking run examples/scenarios/sample_effect.ck3test.toml --save "MySave_1180_03_02"
+  ```
+
+  See [`docs/scenarios.md`](../docs/scenarios.md).
 - [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Two pytest tests that share one running game: one checks the console reply to `tick_day`, the other advances a week and saves (the save's date is checked). Install `pip install "puppetking[pytest]"`, then:
 
   ```bash

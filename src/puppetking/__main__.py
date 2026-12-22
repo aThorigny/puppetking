@@ -1,6 +1,7 @@
 """Command-line entry point for Puppet King.
 
-``python -m puppetking doctor``, ``estimate`` and ``timings`` never launch the game.
+``python -m puppetking doctor``, ``estimate`` and ``timings`` never launch the game;
+``run`` launches it once for each scenario file.
 """
 
 from __future__ import annotations
@@ -178,6 +179,62 @@ def run_status(folder: str, out: TextIO | None = None, err: TextIO | None = None
     return 0
 
 
+def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
+    from .scenario_cli import DEFAULT_OUTPUT, DEFAULT_SERIES
+
+    run = subparsers.add_parser(
+        "run",
+        help="Run no-code scenario files (*.ck3test.toml) in the game",
+    )
+    run.add_argument("files", nargs="+", help="scenario file, or folder of scenario files")
+    run.add_argument(
+        "--check",
+        action="store_true",
+        help="only check the files, without launching the game",
+    )
+    run.add_argument("--save", default=None, help="starting save, instead of the one in the files")
+    run.add_argument(
+        "--output",
+        default=DEFAULT_OUTPUT,
+        help=f"folder for the reports and saves (default: {DEFAULT_OUTPUT})",
+    )
+    run.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/",
+    )
+    run.add_argument(
+        "--series",
+        default=DEFAULT_SERIES,
+        help=f"series name in the timing journal (default: {DEFAULT_SERIES})",
+    )
+    run.add_argument(
+        "--no-failure-save",
+        action="store_true",
+        help="do not save the game when a scenario fails",
+    )
+
+
+def run_scenarios(args: argparse.Namespace) -> int:
+    """Run scenario files; ``130`` after Ctrl+C, once the player files are restored."""
+    from .scenario_cli import run_files
+
+    try:
+        return run_files(
+            args.files,
+            output=args.output,
+            save=args.save,
+            options=args.option,
+            series_name=args.series,
+            check_only=args.check,
+            failure_save=not args.no_failure_save,
+        )
+    except KeyboardInterrupt:
+        sys.stderr.write("Interrupted.\n")
+        return 130
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m puppetking")
     subparsers = parser.add_subparsers(dest="command")
@@ -214,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Show the progress of a running series from its output folder",
     )
     sta.add_argument("folder", help="series output folder (holds status.json)")
+    _add_run_parser(subparsers)
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -226,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_status(args.folder)
     if args.command == "timings":
         return run_timings_csv(args.journal, args.output)
+    if args.command == "run":
+        return run_scenarios(args)
     parser.print_help()
     return 0
 

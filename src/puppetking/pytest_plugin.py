@@ -65,6 +65,9 @@ before it. Reloading runs after class-, module- and session-scoped fixtures (und
 what they changed in the game) and before function-scoped fixtures. If a reload fails,
 the remaining game tests fail at setup without sending anything to the game.
 
+No-code scenarios (``*.ck3test.toml``) are collected as tests that use the ``game``
+fixture: see :mod:`puppetking.scenario_pytest`.
+
 Loading this plugin imports no Windows-only module: ``puppetking.game`` is imported
 only when the ``game`` fixture is first used.
 """
@@ -1417,6 +1420,15 @@ def _uses_plugin_game(item: pytest.Item) -> bool:
         if "game" not in fixturedef.argnames:
             return False
     return False
+
+
+def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Collector | None:
+    """Collect the no-code scenarios (``*.ck3test.toml``)."""
+    if not file_path.name.endswith(".ck3test.toml"):
+        return None
+    from puppetking.scenario_pytest import collect_scenario_file
+
+    return collect_scenario_file(file_path, parent)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

@@ -386,6 +386,7 @@ The full list of checks and restored files is in [Save Safety and Crash Recovery
 
 - [Reading the HTML Report](report.md) — finding out why a test failed, step by step.
 - [API Reference: pytest plugin](api.md#pytest-plugin)
+- [Testing a Mod Without Writing Code](scenarios.md) — tests in small TOML files, also collected by pytest.
 - [Reading and Checking Saves](saves.md) — opening saves offline, character views, soft checks, and `Save.diff`.
 - [Getting Started](getting-started.md)
 - [Measured Game Facts](measured-facts.md) — console replies and other game behavior Puppet King relies on.

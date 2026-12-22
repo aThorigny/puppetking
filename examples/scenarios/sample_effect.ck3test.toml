@@ -1,0 +1,26 @@
+#:schema https://raw.githubusercontent.com/aThorigny/puppetking/main/schemas/ck3test.schema.json
+#
+# A test without code: does the sample effect give 100 gold to the played character?
+#
+# Before running it:
+#   1. Copy examples/run/puppetking_sample.txt to <CK3 user directory>\run\
+#   2. Write the name of one of your non-Ironman test saves below, without .ck3
+#   3. Close the game
+# Then:  python -m puppetking run examples/scenarios/sample_effect.ck3test.toml
+
+name = "The sample effect gives 100 gold"
+save = "MySave_1180_03_02"
+
+[[step]]
+save = "before"
+
+[[step]]
+name = "Run the sample effect"
+run = "run puppetking_sample.txt"
+
+[[step]]
+save = "after"
+expect = [
+  { character = "player", field = "alive", equals = true },
+  { character = "player", field = "gold", change_from = "before", about = 100, tolerance = 1 },
+]
