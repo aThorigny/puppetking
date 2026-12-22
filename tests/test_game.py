@@ -2152,7 +2152,7 @@ class _FakeReloadScreen:
         return self._panel_img
 
     def read(self, zone=None, image=None) -> list[str]:
-        if image is not None:
+        if image is self._panel_img:
             return list(self.panel_lines)
         idx = self.fresh_reads
         self.fresh_reads += 1
@@ -2419,17 +2419,94 @@ def test_reload_late_pause_menu_sends_only_one_escape(tmp_path, monkeypatch):
     assert game.date == "1066.9.15"
 
 
-def test_reload_two_escapes_without_menu_raises(tmp_path, monkeypatch):
+def test_reload_stops_after_four_escapes_without_menu(tmp_path, monkeypatch):
     game, _ = _game_for_reload(
         tmp_path,
         monkeypatch,
-        load_game_results=[None, None],
+        load_game_results=[None],
         find_load_game_result=None,
     )
     with pytest.raises(PilotError, match=r"text not found.*'Load Game'"):
         game.reload()
-    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE, game_mod.keys.SC_ESCAPE]
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
     assert game.mouse.clicks == []
+
+
+class _WindowOnTop:
+    """Pause menu that opens only once ``layers`` Escape presses closed what was on top.
+
+    One more Escape closes the menu again, as in the game.
+    """
+
+    def __init__(self, layers: int):
+        self.layers = layers
+        self.presses = 0
+
+    def is_menu_open(self) -> bool:
+        return self.presses > self.layers and (self.presses - self.layers) % 2 == 1
+
+
+@pytest.mark.parametrize("layers", [0, 1, 2, 3])
+def test_reload_with_windows_open_presses_escape_until_the_menu(tmp_path, monkeypatch, layers):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        assert window.is_menu_open()
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    window = _WindowOnTop(layers)
+    game, debug_log_path = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        load_game_results=[None] * layers + [(960, 540)],
+        close_reads=[["Character Finder"]],
+        on_click=_on_click,
+    )
+    send_key = game._keys.key
+
+    def _key(scancode: int) -> None:
+        send_key(scancode)
+        window.presses += scancode == game_mod.keys.SC_ESCAPE
+
+    monkeypatch.setattr(game._keys, "key", _key)
+    game.reload()
+
+    assert window.presses == layers + 1
+    assert game.date == "1066.9.15"
+    log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert log_text.count("read on screen: ['Character Finder']") == layers
+
+
+def test_reload_reads_the_image_it_searched_before_each_further_escape(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path, monkeypatch, load_game_results=[None], find_load_game_result=None
+    )
+    images: list[object] = []
+    looked: list[tuple[str, object]] = []
+    find, read = game.screen.find, game.screen.read
+
+    def _capture():
+        images.append(object())
+        return images[-1]
+
+    def _find(expected, zone=None, image=None, **kwargs):
+        looked.append(("find", image))
+        return find(expected, zone=zone, image=image, **kwargs)
+
+    def _read(zone=None, image=None):
+        looked.append(("read", image))
+        return read(zone=zone, image=image)
+
+    monkeypatch.setattr(game.screen, "capture", _capture)
+    monkeypatch.setattr(game.screen, "find", _find)
+    monkeypatch.setattr(game.screen, "read", _read)
+    with pytest.raises(PilotError, match="text not found"):
+        game.reload()
+
+    reads = [i for i, (kind, image) in enumerate(looked) if kind == "read" and image is not None]
+    assert len(reads) == 3
+    assert all(looked[i - 1] == ("find", looked[i][1]) for i in reads)
 
 
 def test_reload_scrolls_save_list_until_found(tmp_path, monkeypatch):
@@ -2545,8 +2622,9 @@ def test_reload_pause_menu_missing_runs_cleanup_without_extra_escape(tmp_path, m
         game.reload()
     assert "menu may still be open" not in str(exc_info.value)
     assert exc_info.value.__cause__ is None
-    assert game.screen.fresh_reads == 1
-    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE, game_mod.keys.SC_ESCAPE]
+    # One read in the log before each further Escape, then the cleanup finds no menu.
+    assert game.screen.fresh_reads == 4
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
     assert game.date == "1067.3.1"
 
 

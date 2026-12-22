@@ -69,6 +69,8 @@ _RELOAD_LOAD = "Load"  # button of the load menu, English UI [T]
 _RELOAD_FILENAME_RE = re.compile(r"^\s*Filename\s*:\s*(\S(?:.*\S)?)\s*$", re.IGNORECASE)
 _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
 _RELOAD_MENU_RETRY = 3.0  # [T] the first Escape after advance() was ignored once
+# Each Escape may only close a window left open by the caller [?], and one can be ignored [T].
+_RELOAD_MENU_PRESSES = 4
 _RELOAD_LIST_ANCHOR = "Show Invalid Savegames"  # English UI [T]
 _RELOAD_MAX_SCROLLS = 15
 # [T] list centre ~300 px above the checkbox (1920x1080 fullscreen and 1280x720 window)
@@ -1444,24 +1446,34 @@ class Game:
             return dest
 
     def _open_pause_menu(self, menu_timeout: float) -> tuple[int, int]:
-        """Send Escape and return the position of ``Load Game``; retry Escape once.
+        """Send Escape until ``Load Game`` is read, and return its position.
 
-        The first wait polls with ``find`` so that a menu that opens on the
-        second Escape leaves no failure capture behind.
+        Escape can be ignored, or only close a window or a search box that was open.
+        At most ``_RELOAD_MENU_PRESSES`` are sent, each one only after the screen was
+        read for ``_RELOAD_MENU_RETRY`` seconds without the menu, because one more
+        Escape would close it. Waits with ``find``, so that a menu that opens late
+        leaves no failure capture behind.
         """
         assert (  # noqa: S101  type narrowing, checked in reload()
             self._keys is not None and self.screen is not None
         )
         self._keys.key(keys.SC_ESCAPE)
         polls = int(_RELOAD_MENU_RETRY / 0.4) + 1
-        for i in range(polls):
-            if i:
-                time.sleep(0.4)
-            pos = self.screen.find(_RELOAD_LOAD_GAME)
-            if pos is not None:
-                return pos
-        self._log("reload: pause menu not open, sending Escape again")
-        self._keys.key(keys.SC_ESCAPE)
+        for press in range(2, _RELOAD_MENU_PRESSES + 1):
+            for i in range(polls):
+                if i:
+                    time.sleep(0.4)
+                image = self.screen.capture()
+                pos = self.screen.find(_RELOAD_LOAD_GAME, image=image)
+                if pos is not None:
+                    return pos
+            # The image just searched, not a later one that could already show the menu.
+            lines = _shorten(repr(self.screen.read(image=image)), 500)
+            self._log(
+                "reload: pause menu not open, sending Escape again "
+                f"({press} of {_RELOAD_MENU_PRESSES}); read on screen: {lines}"
+            )
+            self._keys.key(keys.SC_ESCAPE)
         return self.screen.wait_for_position(_RELOAD_LOAD_GAME, timeout=menu_timeout)
 
     def _find_save_entry(self, menu_timeout: float) -> tuple[int, int]:
@@ -1539,7 +1551,7 @@ class Game:
     def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None:
         """Reload the starting save through the pause menu to reset the session.
 
-        Sends ``Escape`` (retried once if the pause menu does not open) and
+        Sends ``Escape`` (up to 4 times while the pause menu does not open) and
         performs three OCR-guided clicks via bounded mouse loans (``Load Game``
         -> starting save entry -> ``Load``). If the starting save is not
         immediately visible in the load list, scrolls down with the mouse wheel
