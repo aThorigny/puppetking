@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from puppetking.trace import MAX_GAME_ERRORS, StepCollector
+from puppetking.trace import MAX_GAME_ERRORS, MAX_LOG_LINES, StepCollector, align
 
 
 class _Game:
@@ -17,6 +17,7 @@ class _Game:
         self.history: list = []
         self.current_step_path: tuple[str, ...] = ()
         self.error_lines: list[str] = []
+        self.debug_log = types.SimpleNamespace(lines=[], read=lambda: [])
         self._listeners: list = []
         self._series = types.SimpleNamespace(_last_expected=2.0)
 
@@ -126,3 +127,142 @@ def test_failure_inside_an_exception_group_and_first_failure_wins(game, collecto
     collector.failed("t::a", "teardown", None)
     failure = collector.failures["t::a"]
     assert (failure.phase, failure.step, failure.in_step) == ("body", 1, True)
+
+
+# --- Console replies and debug.log lines ---------------------------------------
+
+
+def _line(text: str) -> str:
+    return f"[12:00:00][C][x.cpp:1]: {text}"
+
+
+def _cmd(text: str) -> str:
+    return _line(f"Running console command: {text}")
+
+
+def _ok(text: str) -> str:
+    return _line(f"console_success: {text}")
+
+
+def _step(game, collector, *commands: str, kind: str = "run", log: tuple[str, ...] = ()):
+    collector.enter("t::a", "body")
+    collector.on_action_start(kind, commands[0] if commands else kind)
+    game.debug_log.lines += log
+    for command in commands:
+        game.sent(command)
+    collector.on_action_end(RECORD, None, {})
+    return collector.tests["t::a"][-1]
+
+
+def _replies(step) -> list[tuple[str, str | None]]:
+    return [(c.reply_status, c.reply) for c in step.commands]
+
+
+@pytest.mark.parametrize(
+    ("sent", "seen", "expected"),
+    [
+        ("", "", []),
+        ("aba", "aba", [0, 1, 2]),
+        ("aba", "", [None, None, None]),
+        ("", "ab", []),
+        ("aa", "a", [0, None]),
+        ("abab", "abb", [0, 1, None, 2]),
+        ("ab", "xaxxbx", [1, 4]),
+        ("pcpd", "pppd", [0, None, 1, 3]),
+    ],
+)
+def test_align(sent, seen, expected):
+    assert align(sent, seen) == expected
+
+
+def test_align_gives_up_on_unrelated_lists():
+    with pytest.raises(ValueError, match="too different"):
+        align(["a"] * 2000, ["b"] * 2000)
+
+
+def test_replies_of_repeated_commands_and_probes(game, collector):
+    game.sent("sent before the first test")
+    first = _step(game, collector, "gold", "probe")
+    second = _step(game, collector, "gold", "probe")
+    game.debug_log.lines = [
+        _cmd("sent before the first test"),
+        _ok("x"),
+        _cmd("gold"),
+        _ok("1"),
+        _cmd("probe"),
+        _line("DATE: yes - 1066.9.15"),
+        _ok("probe 1"),
+        _cmd("gold "),
+        _line("console_warning: 2"),
+        _cmd("probe"),
+        _line("console_success:"),
+    ]
+    collector.attach_log()
+    assert _replies(first) == [("found", "1"), ("found", "probe 1")]
+    assert _replies(second) == [("found", "console_warning: 2"), ("found", "")]
+    assert first.log == [_ok("1"), _line("DATE: yes - 1066.9.15"), _ok("probe 1")]
+
+
+def test_a_gap_never_shifts_the_following_replies(game, collector):
+    lost = _step(game, collector, "lost")
+    kept = _step(game, collector, "kept")
+    last = _step(game, collector, "last")
+    game.debug_log.lines = [
+        _cmd("sent but not confirmed"),
+        _ok("0"),
+        _cmd("typed by the player"),
+        _cmd("kept"),
+        _ok("1"),
+        _cmd("last"),  # its reply was still held back when the game was closed
+    ]
+    collector.attach_log()
+    assert _replies(lost) == [("missing", None)]
+    assert _replies(kept) == [("found", "1")]
+    assert _replies(last) == [("missing", None)]
+    assert (lost.log, last.log) == ([], [])
+
+
+def test_lines_of_a_reload_belong_to_the_reload(game, collector):
+    before = _step(game, collector, "before", log=(_cmd("before"), _ok("1")))
+    reload = _step(
+        game,
+        collector,
+        "probe",
+        kind="reload",
+        log=(
+            _line("menu"),
+            _line("Setting idler 'Load Save'"),
+            _line("loading"),
+            _line("Setting idler 'In Game'"),
+            _cmd("probe"),
+            _ok("2"),
+        ),
+    )
+    collector.attach_log()
+    assert before.log == [_ok("1"), _line("menu")]
+    assert reload.log == [
+        _line("Setting idler 'Load Save'"),
+        _line("loading"),
+        _line("Setting idler 'In Game'"),
+        _ok("2"),
+    ]
+    assert _replies(reload) == [("found", "2")]
+
+
+def test_long_excerpts_are_cut_and_cleaned(game, collector):
+    step = _step(game, collector, "x")
+    home = Path.home() / "x.txt"
+    lines = [_line(f"{i} {home}") for i in range(MAX_LOG_LINES + 5)]
+    game.debug_log.lines = [_cmd("x"), *lines, _ok(f"read {home}")]
+    collector.attach_log()
+    assert len(step.log) == MAX_LOG_LINES
+    assert step.log_left_out == 6
+    assert not any(str(Path.home()) in line for line in [*step.log, step.commands[0].reply])
+    assert step.commands[0].reply.startswith("read ~")
+
+
+def test_no_log_or_no_game_leaves_the_replies_unknown(game, collector):
+    step = _step(game, collector, "x")
+    collector.attach_log()
+    StepCollector(game.output).attach_log()
+    assert _replies(step) == [("unknown", None)]

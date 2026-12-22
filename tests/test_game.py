@@ -4246,3 +4246,83 @@ def test_a_broken_listener_never_breaks_an_action(tmp_path, monkeypatch):
     assert [r.ok for r in game.timings] == [True]
     log = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
     assert "timing listener error in on_action_start: RuntimeError" in log
+
+
+def test_named_step_leaves_out_the_time_of_captures(tmp_path, monkeypatch):
+    _patch_timing_clocks(monkeypatch, [0.0, 1.0, 2.0, 10.0, 20.0])
+    game, _ = _game_for_timing_run(tmp_path, monkeypatch)
+
+    class _Camera:
+        def on_action_end(self, record, error, extra):
+            game._untimed_seconds += 3.0
+
+    game._listeners.append(_Camera())
+    with game.step("outer"):
+        with game.step("inner"), game._timed("run", "x"):
+            pass
+        # clock: outer 0, inner 1, run 2 to 10, then both steps end
+        monkeypatch.setattr("puppetking.timing._clock", lambda: 20.0)
+    assert [(r.label, r.seconds) for r in game.timings] == [
+        ("x", 8.0),
+        ("inner", 16.0),
+        ("outer", 17.0),
+    ]
+
+
+def test_steps_and_captures_of_a_real_game_object(tmp_path, monkeypatch):
+    from puppetking import trace
+    from puppetking.capture_files import CaptureFiles
+
+    class _Image:
+        width, height = 1280, 720
+
+        def save(self, path, *, format, quality):
+            Path(path).write_bytes(b"image")
+
+    game, _, _ = _game_for_wait(tmp_path, monkeypatch)
+    game.screen = type("S", (), {"capture": lambda self: _Image()})()
+    log_path = game.debug_log.path
+    record_history = game._keys.on_enter
+
+    def _on_enter(command: str) -> None:
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(f"[00:00:00][C][console.cpp:1]: Running console command: {command}\n")
+            f.write(f"[00:00:00][C][console.cpp:2]: console_success: did {command}\n")
+        record_history(command)
+
+    game._keys.on_enter = _on_enter
+    collector = trace.StepCollector(game.output)
+    collector.camera = trace.StepCamera(CaptureFiles(game.output))
+    collector.enter("t.py::a", "body")
+    collector.attach(game)
+
+    game.run("observe")
+    assert game.response("observe") == "did observe"
+    game.advance(3)
+    assert game.wait_until(lambda: game.date == "1066.9.20", max_days=5) == 2
+    with pytest.raises(WaitTimeout) as caught:
+        game.wait_until(lambda: False, max_days=1, message="never")
+    collector.leave()
+    collector.failed("t.py::a", "body", caught.value)
+    collector.attach_log()
+
+    steps = collector.tests["t.py::a"]
+    assert [(s.kind, s.ok, s.days, s.date_before, s.date_after) for s in steps] == [
+        ("run", True, None, "1066.9.15", "1066.9.15"),
+        ("response", True, None, "1066.9.15", "1066.9.15"),
+        ("advance", True, 3, "1066.9.15", "1066.9.18"),
+        ("wait", True, 2, "1066.9.18", "1066.9.20"),
+        ("wait", False, 1, "1066.9.20", "1066.9.21"),
+    ]
+    assert steps[1].result == "did observe"
+    assert all(c.reply == f"did {c.text}" for s in steps for c in s.commands)
+    assert any(c.probe for c in steps[3].commands)
+    assert [(s.image_before.name, s.image_after.name) for s in steps] == [
+        ("000_start.webp", "001_after.webp"),
+        ("001_after.webp", "001_after.webp"),
+        ("001_after.webp", "003_after.webp"),
+        ("004_before.webp", "004_after.webp"),
+        ("004_after.webp", "005_after.webp"),
+    ]
+    failure = collector.failures["t.py::a"]
+    assert (failure.step, failure.in_step) == (5, True)

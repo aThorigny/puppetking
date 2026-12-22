@@ -134,6 +134,8 @@ The first `character()` call pays for indexing the top level and the character's
 The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:
 
 - `[?]` **Version of the installed game**: Puppet King reads `rawVersion` in `launcher/launcher-settings.json` of the install folder, the file and key also read by [ck3-tiger](https://docs.rs/crate/tiger-lib/1.19.0/source/src/launcher_settings.rs). Whether that value is the exact version of the game that runs (for example `1.21.1.1`, as in the header of a save it writes) remains to be checked on a real install.
+- `[?]` **Lines held back when the game is closed**: whether `debug.log` lines still held back by the paused game are lost when its process is ended remains to be measured.
+- `[?]` **One capture per step (`--ck3-trace`)**: the time and size of one capture, its share of a test's duration, whether the console has left the screen when `run` returns, and how long the screen needs to settle after each kind of step (0.3 s is used for now) remain to be measured.
 - `[?]` **QWERTY letters that move**: letter shortcuts were measured on US QWERTY only with `C` and `V`, which sit at the same place on AZERTY; letters that move between layouts (`A`/`Q`, `Z`/`W`, `M`), and a whole Windows session in QWERTY, remain to be measured.
 - `[?]` **`run` with a missing file**: the console reply when the file named by `run <file>` does not exist in `<CK3 user directory>\run\` remains to be measured.
 - `[?]` **Keyboard path in the load menu**: reloading a save from the pause menu was only measured with mouse clicks; whether the load menu can be driven from the keyboard has not yet been tried.

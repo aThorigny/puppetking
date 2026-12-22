@@ -280,6 +280,7 @@ class Mouse:
         self.idle = idle
         self.max_wait = max_wait
         self.warning = warning
+        self.loan_changes: int = 0  # loans started plus loans ended
         self._hooks: MouseHooks | None = None
 
     def _ensure_hooks(self) -> MouseHooks:
@@ -348,6 +349,7 @@ class Mouse:
         hooks.blocked = 0
         hooks.aborted = False
         expired = threading.Event()
+        self.loan_changes += 1
         hooks.active = True
 
         def _cut_timeout() -> None:
@@ -361,6 +363,7 @@ class Mouse:
         try:
             yield Loan(self.hwnd, hooks, expired)
         finally:
+            self.loan_changes += 1
             timer.cancel()
             parked_at: tuple[int, int] | None = None
             client_bounds: tuple[int, int, int, int] | None = None

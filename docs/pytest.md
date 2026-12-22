@@ -85,6 +85,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
+| `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Capture Every Step](#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
@@ -265,6 +266,20 @@ When the body of a test that uses `game` fails and the screen extra is installed
 
 A capture is an image of the game: look at it before you share the report.
 
+### Capture Every Step (`--ck3-trace`)
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-trace=on-failure
+```
+
+Puppet King then captures the game window when a game test starts and after each `reload`, `run`, `advance`, `wait_until` or `expect_text`, into `report-files/captures/<test>/`. The image taken after a step also shows the screen before the next one. A new one is taken before a step when the screen may have changed since: after `game.shortcut(...)` or a mouse loan, and after an advance of 10 days or fewer or a `tick_day` command, because their days can still be passing when they return.
+
+- With `on-failure`, every test is captured, since nobody knows which one will fail; the images of a test that did not fail are deleted at its end. Those of a test stopped by hand (Ctrl+C) are kept, since it is often the one that hung. Only images written by the current run are deleted.
+- The option is `off` by default because the cost of the captures has not been measured in game yet `[?]`.
+- Without the screen extra, one warning is printed and the run goes on without captures. After 3 capture errors in a row, captures stop for the run and `report.md` says so.
+- The time spent capturing is left out of the step durations, so the warnings about slow steps do not change. It is part of the duration of each test and of the whole run: after you change the mode, the estimate is off for the first runs.
+- These images are listed in the report data, not in `report.md`, which only shows the mode on its `Step captures` line.
+
 ### Reopen the Game at the Point of Failure
 
 When a test that uses `game` fails, Puppet King saves the game into the output folder as `failure_<test>_<n>.ck3` (pass `--ck3-no-failure-save` to turn this off). The `save` command also appears under the test's commands in `report.md`. If the game process had already exited (for example after a crash), no save is written and the report says why (`No failure save: ...`).
@@ -286,6 +301,29 @@ Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.l
 Pass `--ck3-fail-on-mod-loading-errors` to check the lines written while loading against the mods passed with `--ck3-mods`. Puppet King reads each mod's folder from `path=` in its `mod/<name>.mod` descriptor and keeps only the loading lines whose `in file: "..."` part names a file inside one of those folders. If any line matches (or if a mod descriptor cannot be read), the run exits with code 1 without marking any individual test as failed, and the matching lines are listed under `## Mod errors during loading` in `report.md`. Errors that a mod causes inside base-game files are not caught by this check, and other `error.log` line formats (such as localization or GUI errors) are not measured (`[?]`).
 
 CK3 recreates `error.log` on every launch and writes errors as the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up. Because the game writes asynchronously, a line triggered near the end of one test can appear during the next test; likewise, lines written while a test that does not use `game` is running are attributed to the next test that uses `game`.
+
+## JUnit XML for CI
+
+Most CI services read test results as JUnit XML, which pytest writes itself:
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --junitxml=results.xml
+```
+
+When the run launches the game, the plugin adds three properties to the test suite: the version of the game (`unknown` when it cannot be read), the version of Puppet King, and the name of the save, without its folder. They are written even when the game does not start.
+
+```xml
+<testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2">
+  <properties>
+    <property name="ck3_version" value="1.21.1.1" />
+    <property name="puppetking_version" value="0.2.0" />
+    <property name="ck3_save" value="MyMod_Test_1066_09_15" />
+  </properties>
+  <!-- one testcase element per test -->
+</testsuite>
+```
+
+Crusader Kings III must be installed on the machine that runs the tests, so GitHub's hosted runners cannot run them: use a self-hosted Windows runner. On a hosted runner, leave `--run-game` out; the game tests are then skipped and your other tests still run.
 
 ## What the Guardian Protects
 

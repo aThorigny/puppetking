@@ -9,10 +9,12 @@ import types
 from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
+from xml.etree import ElementTree
 
 import pytest
 
 import puppetking.pytest_plugin as plugin
+from puppetking import trace
 from puppetking.guardian import Report
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -47,6 +49,7 @@ class FakeScreen:
     """Stands for puppetking.screen.Screen: numbered synthetic images."""
 
     error: ClassVar[Exception | None] = None
+    errors_left: ClassVar[int] = 0
     taken: ClassVar[int] = 0
 
     def __init__(self) -> None:
@@ -54,6 +57,9 @@ class FakeScreen:
 
     def capture(self) -> FakeImage:
         FakeGame.order.append("capture")
+        if FakeScreen.errors_left:
+            FakeScreen.errors_left -= 1
+            raise RuntimeError("no frame")
         if FakeScreen.error is not None:
             raise FakeScreen.error
         FakeScreen.taken += 1
@@ -88,7 +94,10 @@ class FakeGame:
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self.screen = FakeScreen()
+        self.debug_log = types.SimpleNamespace(lines=[], read=lambda: [])
         self._listeners: list = []
+        self._shortcuts_sent = 0
+        self.mouse = types.SimpleNamespace(loan_changes=0)
         self._depth = 0
         self.process = _FakeProcess(FakeGame.process_returncode)
         self.guardian = types.SimpleNamespace(
@@ -186,6 +195,10 @@ class FakeGame:
                 step_path=self.current_step_path,
             )
         )
+        self.debug_log.lines += [
+            f"[00:00:01][C][console.cpp:1]: Running console command: {command}",
+            f"[00:00:01][C][console.cpp:2]: console_success: did {command}",
+        ]
         if command.startswith("err:"):
             FakeGame.error_lines.append(command.removeprefix("err:"))
 
@@ -245,6 +258,8 @@ def fake_game(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     FakeGame.order = []
     FakeScreen.error = None
     FakeScreen.taken = 0
+    FakeScreen.errors_left = 0
+    monkeypatch.setattr(trace, "SETTLE_SECONDS", dict.fromkeys(trace.SETTLE_SECONDS, 0))
     monkeypatch.setattr(plugin, "missing_screen_modules", list)
     module = types.ModuleType("puppetking.game")
     module.Game = FakeGame
@@ -2226,3 +2241,340 @@ def test_error_while_collecting_steps_changes_no_result(
     run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
     assert reported["test_a"].steps == []
     assert "- `observe`" in _report(pytester)
+
+
+def test_console_replies_go_to_the_right_test_and_step(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("same")
+    game.debug_log.lines[-1:] = []  # its reply never came
+    game.wait(2)
+
+def test_b(game):
+    game.run("same")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+
+    def replies(name):
+        return [[(c.reply_status, c.reply) for c in s.commands] for s in reported[name].steps]
+
+    assert replies("test_a") == [[("missing", None)], [("found", "did tick_day 1")] * 2]
+    assert replies("test_b") == [[("found", "did same")]]
+    assert reported["test_b"].steps[0].log == [
+        "[00:00:01][C][console.cpp:2]: console_success: did same"
+    ]
+
+
+def test_error_while_reading_replies_changes_no_result(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        "def test_a(game):\n    game.run('observe')\n    game.debug_log.lines = 3\n"
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    (command,) = reported["test_a"].steps[0].commands
+    assert (command.reply_status, command.reply) == ("unknown", None)
+    assert "- `observe`" in _report(pytester)
+
+
+# --- Captures of the steps (--ck3-trace) --------------------------------------
+
+TRACED = ("--run-game", "--ck3-save", "s", "--ck3-no-failure-capture", "--ck3-no-failure-save")
+
+
+def _images(record) -> list[tuple[str | None, str | None]]:
+    return [
+        tuple(None if p is None else p.name for p in (s.image_before, s.image_after))
+        for s in record.steps
+    ]
+
+
+def test_trace_is_off_by_default(pytester, run, fake_game, reported):
+    pytester.makepyfile("def test_a(game):\n    game.run('observe')\n    assert 0\n")
+    run(*TRACED).assert_outcomes(failed=1)
+    assert FakeGame.order == []
+    assert reported["run"].trace_mode == "off"
+    assert reported["test_a"].images == "none"
+    assert "Step captures" not in _report(pytester)
+
+
+def test_trace_on_keeps_and_chains_the_images(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        test_t="""
+import pytest
+
+def test_a(game):
+    game.run("observe")
+    game.save("one")
+    game.advance(30)
+    with pytest.raises(RuntimeError):
+        game.wait(1, error=RuntimeError("expected"))
+    game.run("last")
+
+def test_b(game):
+    pass
+"""
+    )
+    run(*TRACED, "--ck3-trace", "on").assert_outcomes(passed=2)
+    first, second = reported["test_a"], reported["test_b"]
+    assert _images(first) == [
+        ("000_start.webp", "001_after.webp"),
+        ("001_after.webp", "001_after.webp"),
+        ("001_after.webp", "003_after.webp"),
+        ("003_after.webp", "004_after.webp"),
+        ("004_after.webp", "005_after.webp"),
+    ]
+    folder = _captures_dir(pytester) / "test_t_test_a"
+    assert first.image_start == folder / "000_start.webp"
+    assert first.images == "kept"
+    assert len(list(folder.iterdir())) == 5
+    assert (second.images, second.image_start.parent.name) == ("kept", "test_t_test_b")
+    assert reported["run"].disk.captures_count == 6
+    assert "- Step captures: on\n" in _report(pytester)
+
+
+def test_trace_takes_a_new_image_before_when_the_screen_may_have_changed(
+    pytester, run, fake_game, reported
+):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("observe")
+    game._shortcuts_sent += 1  # game.shortcut(...)
+    game.run("after a shortcut")
+    game.mouse.loan_changes += 2  # with game.mouse.borrow(...)
+    game.save("after_a_click")
+    game.advance(10)
+    game.save("after_a_short_advance")
+    game.run("tick_day 40")
+    game.run("after tick_day")
+    game.advance(11)
+    game.run("after a long advance")
+"""
+    )
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1)
+    assert _images(reported["test_a"]) == [
+        ("000_start.webp", "001_after.webp"),
+        ("002_before.webp", "002_after.webp"),
+        ("003_before.webp", "003_before.webp"),
+        ("003_before.webp", "004_after.webp"),
+        ("005_before.webp", "005_before.webp"),
+        ("005_before.webp", "006_after.webp"),
+        ("007_before.webp", "007_after.webp"),
+        ("007_after.webp", "008_after.webp"),
+        ("008_after.webp", "009_after.webp"),
+    ]
+
+
+def test_trace_on_failure_keeps_only_failed_tests(pytester, run, fake_game, reported):
+    mine = pytester.path / "puppetking-results/report-files/captures/test_t_test_passes/mine.webp"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine", encoding="utf-8")
+    pytester.makepyfile(
+        test_t="""
+import pytest
+
+@pytest.fixture
+def cleaned(game):
+    yield game
+    game.run("clean up")
+
+def test_passes(game):
+    game.run("a")
+
+def test_skips(game):
+    game.run("a")
+    pytest.skip("no")
+
+@pytest.mark.xfail
+def test_xfails(game):
+    game.run("a")
+    assert False
+
+def test_fails(cleaned):
+    cleaned.run("a")
+    assert False
+
+@pytest.mark.fresh_save
+def test_error(game, request):
+    request.addfinalizer(lambda: 1 / 0)
+"""
+    )
+    result = run(*TRACED, "--ck3-trace=on-failure")
+    result.assert_outcomes(passed=2, skipped=1, xfailed=1, failed=1, errors=1)
+    for name in ("test_passes", "test_skips", "test_xfails"):
+        record = reported[name]
+        assert (record.images, record.image_start) == ("deleted", None)
+        assert _images(record) == [(None, None)]
+    assert _images(reported["test_fails"]) == [
+        ("000_start.webp", "001_after.webp"),
+        ("001_after.webp", "002_after.webp"),
+    ]
+    assert _images(reported["test_error"]) == [("000_start.webp", "001_after.webp")]
+    folders = sorted(p.name for p in _captures_dir(pytester).iterdir())
+    assert folders == ["test_t_test_error", "test_t_test_fails", "test_t_test_passes"]
+    assert [p.name for p in mine.parent.iterdir()] == ["mine.webp"]
+    assert reported["run"].disk.captures_count == 5
+
+
+def test_trace_without_the_screen_extra_warns_once(
+    pytester, run, fake_game, reported, monkeypatch
+):
+    monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["pillow"])
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run(*TRACED, "--ck3-trace=on")
+    result.assert_outcomes(passed=2)
+    warning = "no capture of the steps, the screen extra is not installed"
+    assert result.stdout.str().count(warning) == 1
+    assert FakeGame.order == []
+    assert 'installed (pip install "puppetking[screen]")' in reported["run"].trace_note
+
+
+def test_trace_stops_after_three_errors_in_a_row(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    type(game.screen).errors_left = 2
+    game.run("a")
+    game.run("b")
+
+def test_b(game):
+    type(game.screen).errors_left = 9
+    game.run("a")
+    game.run("b")
+    game.run("c")
+"""
+    )
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=2)
+    assert _images(reported["test_a"]) == [("000_start.webp", None), (None, "002_after.webp")]
+    assert _images(reported["test_b"])[1:] == [(None, None)] * 2
+    assert FakeScreen.errors_left == 6
+    note = "captures stopped after 3 errors in a row: RuntimeError: no frame"
+    assert reported["run"].trace_note == note
+    assert f"- Step captures: on ({note})" in _report(pytester)
+
+
+def test_trace_does_not_capture_a_closed_game(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("a")
+    game.process.returncode = 1
+    game.run("b")
+"""
+    )
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1)
+    assert _images(reported["test_a"]) == [
+        ("000_start.webp", "001_after.webp"),
+        ("001_after.webp", None),
+    ]
+    assert reported["run"].trace_note is None
+
+
+def test_trace_takes_nothing_after_a_failed_reload(pytester, run, fake_game, reported):
+    FakeGame.reload_error = RuntimeError("menu not found")
+    pytester.makepyfile(FRESH_TESTS)
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1, errors=2)
+    assert _images(reported["test_fresh"]) == [("000_start.webp", "001_after.webp")]
+    assert reported["test_last"].images == "none"
+
+
+def test_steps_after_a_failed_reload_never_reuse_the_images_of_another_test(
+    pytester, run, fake_game, reported
+):
+    FakeGame.reload_error = RuntimeError("menu not found")
+    pytester.makepyfile(
+        """
+import pytest
+
+@pytest.fixture(scope="module")
+def prepared(game):
+    yield
+    game.run("clean up")  # runs in the teardown of test_last
+
+def test_first(prepared, game):
+    game.run("add_gold 100")
+
+@pytest.mark.fresh_save
+def test_fresh(game):
+    game.run("observe")
+
+def test_last(game):
+    game.run("tick_day 1")
+"""
+    )
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1, errors=2)
+    fresh = reported["test_fresh"]
+    assert _images(fresh) == [("000_start.webp", "001_after.webp")]
+    last = reported["test_last"]
+    assert [(s.label, s.phase) for s in last.steps] == [("clean up", "teardown")]
+    assert (_images(last), last.images) == ([(None, None)], "none")
+    folder = fresh.steps[0].image_after.parent
+    assert sorted(p.name for p in folder.iterdir()) == ["000_start.webp", "001_after.webp"]
+
+
+def test_trace_on_failure_keeps_the_images_of_a_stopped_test(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+import pytest
+
+def test_stopped(game):
+    game.run("a")
+    pytest.exit("stopped by hand")  # raised through pytest like a Ctrl+C
+"""
+    )
+    run(*TRACED, "--ck3-trace=on-failure")
+    assert reported["test_stopped"].images == "kept"
+    assert _images(reported["test_stopped"]) == [("000_start.webp", "001_after.webp")]
+
+
+def test_trace_says_when_the_game_window_is_missing(pytester, run, fake_game, reported):
+    pytester.makepyfile("def test_a(game):\n    game.screen = None\n    game.run('a')\n")
+    run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1)
+    assert _images(reported["test_a"]) == [("000_start.webp", None)]
+    assert reported["test_a"].images == "kept"
+
+
+# --- JUnit XML ----------------------------------------------------------------
+
+
+def _junit_properties(pytester) -> dict[str, str]:
+    root = ElementTree.parse(pytester.path / "results.xml").getroot()  # noqa: S314  own file
+    return {p.get("name"): p.get("value") for p in root.iterfind("testsuite/properties/property")}
+
+
+def test_junit_xml_has_the_versions_and_the_save(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(FakeGame, "game_version", "1.21.1.1", raising=False)
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "folder/my_save", "--junitxml=results.xml").assert_outcomes(
+        passed=2
+    )
+    assert _junit_properties(pytester) == {
+        "ck3_version": "1.21.1.1",
+        "puppetking_version": plugin.__version__,
+        "ck3_save": "my_save",
+    }
+
+
+def test_junit_xml_when_the_game_does_not_start(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("no save")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--junitxml=results.xml").assert_outcomes(errors=2)
+    assert _junit_properties(pytester) == {
+        "ck3_version": "unknown",
+        "puppetking_version": plugin.__version__,
+        "ck3_save": "s",
+    }
+
+
+def test_junit_xml_is_unchanged_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--junitxml=results.xml").assert_outcomes(skipped=2)
+    assert _junit_properties(pytester) == {}
+
+
+@pytest.mark.parametrize("args", [(), ("-p", "no:junitxml")])
+def test_run_without_junit_xml(pytester, run, fake_game, args):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", *args).assert_outcomes(passed=2)
+    assert not (pytester.path / "results.xml").exists()

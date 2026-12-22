@@ -62,6 +62,10 @@ class TestRecord:
     ``"teardown"``. ``uses_game`` is ``True`` when the test had the running game, and
     ``previous_test`` is the test that used it just before. ``skip_reason`` is the
     reason of a skipped or expected failure.
+
+    ``images`` says whether the captures of the steps were ``"kept"``, ``"deleted"``
+    (``--ck3-trace=on-failure`` on a test that did not fail) or never taken (``"none"``),
+    and ``image_start`` is the screen when the test started.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -89,6 +93,8 @@ class TestRecord:
     uses_game: bool = False
     previous_test: str | None = None
     skip_reason: str | None = None
+    images: str = "none"
+    image_start: Path | None = None
 
 
 @dataclass
@@ -113,6 +119,8 @@ class RunInfo:
 
     ``started_at`` is the local start time with its UTC offset. ``game_version`` is
     the version of the game that ran, ``None`` when it could not be read.
+    ``trace_mode`` is the ``--ck3-trace`` option and ``trace_note`` says why captures of
+    the steps are missing or stopped.
     """
 
     puppetking_version: str
@@ -135,6 +143,8 @@ class RunInfo:
     started_at: datetime | None = None
     series: str | None = None
     disk: DiskUsage | None = None
+    trace_mode: str = "off"
+    trace_note: str | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -387,6 +397,9 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 f" ({run.reload_count} {noun} reloaded, {format_duration(run.reload_seconds)})"
             )
         lines.append(isolation)
+    if run.trace_mode != "off":
+        note = " ".join(_sanitize(run.trace_note or "", output_dir).split())
+        lines.append(f"- Step captures: {run.trace_mode}" + (f" ({note})" if note else ""))
     if run.disk is not None:
         lines.append(f"- Disk space: {_format_disk(run.disk)}")
 

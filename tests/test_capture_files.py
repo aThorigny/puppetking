@@ -94,3 +94,32 @@ def test_real_webp_file(tmp_path):
     with image_module.open(path) as saved:
         assert saved.format == "WEBP"
         assert saved.size == (1920, 1080)
+
+
+def test_delete_only_what_this_run_wrote(tmp_path):
+    files = CaptureFiles(tmp_path)
+    alone = files.write(_Image(), "a", "1.webp")
+    shared = files.write(_Image(), "b", "1.webp")
+    mine = shared.with_name("mine.webp")
+    mine.write_text("mine", encoding="utf-8")
+    already_gone = files.write(_Image(), "b", "2.webp")
+    already_gone.unlink()
+    files.delete([alone, shared, already_gone, mine])
+    assert files.written == []
+    assert not alone.parent.exists()
+    assert list(mine.parent.iterdir()) == [mine]
+
+
+def test_delete_does_not_go_through_a_link(tmp_path):
+    output = tmp_path / "out"
+    files = CaptureFiles(output)
+    path = files.write(_Image(), "test", "1.webp")
+    elsewhere = tmp_path / "elsewhere"
+    path.parent.rename(elsewhere)
+    try:
+        os.symlink(elsewhere, path.parent, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not allowed on this machine")
+    files.delete([path])
+    assert (elsewhere / "1.webp").exists()
+    assert files.written == [path]
