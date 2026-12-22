@@ -9,7 +9,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 - [Recording a Test](recording.md) — type commands in the game console and get the matching scenario file or Python script with `python -m puppetking record`.
 - [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
 - [Reading the HTML Report](report.md) — finding a failed test in `report.html`, replaying it step by step, choosing a `--ck3-trace` mode, and what to know before you share a report.
-- [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, and reading `error.log`.
+- [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, reading `error.log`, showing only new errors, and finding which mods cause a crash.
 - [Reading and Checking Saves](saves.md) — opening non-Ironman saves offline, reading metadata, raw paths, and characters, running soft checks, comparing two saves with `Save.diff`, and format limits.
 - [Checking and Following Values](values.md) — comparing the values of a test with a reference text file (`ck3_snapshot`), and following values over time as CSV or a chart (`track_values`), with what it costs.
 - [Asking the Running Game](live-questions.md) — reading conditions and numbers from the running game without a save (`is_true`, `value`, `values`), and finding which condition of an event is false (`explain`).

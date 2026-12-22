@@ -68,6 +68,84 @@ assert result.ok
 
 This runs CK3 with `-nographics -shutdown_after_history`, waits for it to exit on its own, confirms each requested mod in `debug.log`, returns the `error.log` lines from that launch, and restores player files. Measured `[T]` on CK3 1.21.1.1 (exits with code 0 in ~36 s); note that players report `-nographics` crashing on startup on CK3 1.16 through 1.20 (`[?]`, not measured).
 
+## Showing Only the New Errors
+
+The base game writes errors of its own, so a raw `error.log` says little about your mod. `python -m puppetking errors` loads mods without a window, groups the errors by mod and file, and can compare them with a baseline.
+
+Save the errors of the game without any mod once:
+
+```bash
+python -m puppetking errors --no-mods --save-baseline base.json
+```
+
+Then, after each change to your mod:
+
+```bash
+python -m puppetking errors --mod mod/my_mod.mod --baseline base.json
+```
+
+Only the errors that are not in the baseline are shown, then the known ones that became more frequent. The command exits with code `1` if there are new errors, `0` if there are none, and `2` if the load failed.
+
+- Without `--mod` or `--no-mods`, your current mod list is loaded (`dlc_load.json`).
+- Two errors are the same if only the time or the line numbers differ. An error therefore stays known when you add lines above it.
+- An error is listed under **every** tested mod that holds the file it names. Being listed does not mean that the mod causes the error. Errors in base-game files, and errors that name no file, are listed apart: a mod can cause those too.
+- Make a new baseline after each game update (`--overwrite` replaces the file). A warning is shown when the game version differs, if it can be read.
+- Each load has its own numbered folder in `puppetking-results/errors/`, with `error.log`, `debug.log`, and `errors.txt`, the whole list.
+- A baseline can contain folder paths if the game writes some in its errors. Read it before you share it.
+
+## Finding Which Mods Cause a Crash
+
+If the game crashes while loading with your mods, let Puppet King look for the smallest group of mods that reproduces it:
+
+```bash
+python -m puppetking find-mod
+```
+
+It launches the game without a window again and again, with half of the mods, then a quarter, and so on. It also finds mods that only fail together. The first two launches check that the full list crashes and that the game without mods does not; if not, the search stops there and says so.
+
+To look for an error instead of a crash, copy it from the `errors` command (line numbers do not matter):
+
+```bash
+python -m puppetking find-mod --error "Unknown effect: my_effect"
+```
+
+Number of launches in simulations (500 random draws each, median, all checks included). One launch took 36 s with one small mod `[T]`; a large mod list takes longer.
+
+| Mods in the list | One mod | Two mods that fail together | Three mods |
+|---|---|---|---|
+| 20 | 11 | 26 | 45 |
+| 40 | 12 | 34 | 60 |
+| 80 | 14 | 40 | 76 |
+
+| Option | Use |
+|---|---|
+| `--mod mod/x.mod` | Test these mods instead of your current list (repeat, in load order) |
+| `--keep mod/x.mod` | Keep a mod loaded in every launch |
+| `--without mod/x.mod` | Leave a mod out, for example one already found |
+| `--timeout SECONDS` | Close the game if it is still loading after that long (default: 600) |
+| `--output FOLDER` | Where the journal, the result, and the logs go (default: `puppetking-results/find-mod`) |
+
+- **Stopping and going on**: press `Ctrl+C`, then run the same command later. Launches already done are not done again, unless a mod, the mod list, or the game changed: then a new search starts.
+- **Mods that need other mods**: a mod is never loaded without the mods of the list named in its `dependencies={ }`.
+- **Load order** is kept.
+- **A launch that takes too long proves nothing** and is not held against a mod. Whether the game exits by itself after a crash without a window is not measured `[?]`; if it does not, the search stops at the first launch and says that there was no clear answer.
+
+### Reading the Result
+
+The result says that the problem **happens with** a group of mods, after seeing it twice. It does not say whose fault it is. The mod may be outdated, a mod it needs may be missing, or two mods may each be fine alone. Before you write to an author, update the mod and the game, and try again with that group only.
+
+If the rest of the list has the problem too, there is at least one other cause: run the command again with `--without` for each mod found.
+
+A crash that only happens now and then can still point to the wrong group, even after two launches. If the result surprises you, run the same group a few more times with `errors --mod`.
+
+When the launches could not be made exactly as yours, the result lists the differences: a `pdx_settings.txt` that was not found (the game then uses its default settings, such as the language), or mods of your list that could not be read and were never loaded.
+
+### Your Mod List Is Never Changed
+
+`errors` and `find-mod` do not use your CK3 user folder: they only read it. Each launch gets a new folder with its own mod list and a copy of `pdx_settings.txt`, passed to the game with `-userdir=`. If the computer stops in the middle of a search, there is nothing to restore. If the game ever wrote its logs to your own user folder instead, it would mean that it ignored `-userdir=`: the command then stops at once and says so. Close CK3 first and do not start it during a search; Puppet King refuses to launch a second game.
+
+Limits: only problems that show up **while the game loads** are found, not those that need a campaign. A mod whose descriptor or folder cannot be read is left out, with a warning. The two commands have not been measured in the real game yet `[?]`.
+
 ## Limits
 
 - **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only matches loading lines whose `in file: "..."` names a file inside a requested mod's folder (errors a mod triggers inside base-game files are not caught, and other line formats such as localization or GUI errors are not measured `[?]`).

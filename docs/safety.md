@@ -84,6 +84,10 @@ print(report)
 
 If `dlc_load.json` was absent before launch and created during the interrupted run, `Guardian.resume(...).restore(output)` also moves it out to `<output>/dlc_load.created.json`.
 
+## Commands That Never Write to Your User Folder
+
+`python -m puppetking errors` and `python -m puppetking find-mod` launch the game with a temporary user folder of their own, inside their output folder. They read your mod list, your mod descriptors, and `pdx_settings.txt`, and never write to them, so an interrupted run leaves nothing to restore. If the computer or Python stops abruptly, a small `user` folder and a `_guardian_backup` folder can stay in the numbered folder of that launch: they only hold copies made for it, and you can delete them once the game is closed.
+
 ## Running Tests on a Separate Copy of the Game
 
 To keep automated runs completely separate from your Steam installation and personal user folder, you can run them against a separate copy of the game:
