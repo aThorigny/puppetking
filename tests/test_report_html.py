@@ -296,3 +296,139 @@ def test_summary_without_step_or_version(tmp_path: Path):
     assert report_data(_run(), [test], tmp_path)["tests"][0]["summary"] == (
         "`tests/test_mod.py::test_event`: error\n\n- Game version: unknown\n"
     )
+
+
+def _entries(test: TestRecord, output_dir: Path) -> list[dict]:
+    return report_data(_run(), [test], output_dir)["tests"][0]["steps"]
+
+
+def test_step_fields_and_images(tmp_path: Path):
+    before = tmp_path / "report-files" / "captures" / "event" / "001 before.webp"
+    after = tmp_path / "report-files" / "captures" / "event" / "001.webp"
+    step = _step(
+        kind="save",
+        label="save after",
+        usual=1.0,
+        slow=True,
+        date_before="1066.9.15",
+        date_after="1066.9.16",
+        steps=("event", "month"),
+        commands=[
+            TraceCommand(text="save after", reply="", reply_status="found"),
+            TraceCommand(text="effect debug_log_date = yes", probe=True, reply_status="missing"),
+        ],
+        log=["a"],
+        log_left_out=2,
+        game_errors=["bad"],
+        saved_file=tmp_path / "after.ck3",
+        saved_bytes=167_000_000,
+        image_before=before,
+        image_after=after,
+    )
+
+    assert _entries(_test(steps=[step]), tmp_path) == [
+        {
+            "number": 1,
+            "kind": "save",
+            "label": "save after",
+            "seconds": 1.5,
+            "usual": 1.0,
+            "slow": True,
+            "from": "1066.9.15",
+            "to": "1066.9.16",
+            "path": ["event", "month"],
+            "commands": [
+                {"text": "save after", "status": "found", "reply": ""},
+                {"text": "effect debug_log_date = yes", "status": "missing", "probe": True},
+            ],
+            "log": ["a"],
+            "log_more": 2,
+            "game_errors": ["bad"],
+            "file": "after.ck3",
+            "file_bytes": 167_000_000,
+            "before": "report-files/captures/event/001%20before.webp",
+            "after": "report-files/captures/event/001.webp",
+        }
+    ]
+
+
+def test_step_without_images_or_outside_the_folder(tmp_path: Path):
+    outside = tmp_path.parent / "elsewhere.webp"
+    step = _step(ok=False, error="PilotError: boom", phase="setup", image_after=outside, result="")
+
+    assert _entries(_test(steps=[step]), tmp_path) == [
+        {
+            "number": 1,
+            "kind": "run",
+            "label": "effect x = 1",
+            "seconds": 1.5,
+            "failed": True,
+            "error": "PilotError: boom",
+            "phase": "setup",
+            "result": "",
+        }
+    ]
+
+
+def test_step_of_zero_seconds_keeps_its_duration(tmp_path: Path):
+    entry = _entries(_test(steps=[_step(duration=0.0, usual=0.0)]), tmp_path)[0]
+
+    assert (entry["seconds"], entry["usual"]) == (0.0, 0.0)
+    assert "seconds" not in _entries(_test(steps=[_step(duration=None)]), tmp_path)[0]
+
+
+def test_plain_assert_adds_an_entry_before_the_teardown_steps(tmp_path: Path):
+    steps = [_step(1), _step(2), _step(3, phase="teardown")]
+    test = _test(outcome="failed", error="assert 1 == 2", steps=steps, failed_step=2)
+
+    entries = _entries(test, tmp_path)
+
+    assert [e["kind"] for e in entries] == ["run", "run", "failure", "run"]
+    assert entries[2] == {"kind": "failure"}
+
+
+def test_failure_inside_a_step_adds_no_entry(tmp_path: Path):
+    steps = [_step(1), _step(2, ok=False), _step(3, phase="teardown")]
+    test = _test(outcome="failed", steps=steps, failed_step=2, failed_in_step=True)
+
+    assert [e["kind"] for e in _entries(test, tmp_path)] == ["run", "run", "run"]
+
+
+def test_failure_before_any_step_comes_first(tmp_path: Path):
+    late = _test(outcome="error", steps=[_step(phase="teardown")])
+
+    assert [e["kind"] for e in _entries(_test(outcome="failed"), tmp_path)] == ["failure"]
+    assert [e["kind"] for e in _entries(late, tmp_path)] == ["failure", "run"]
+    assert _entries(_test(outcome="skipped"), tmp_path) == []
+
+
+def test_late_errors_are_those_of_no_step(tmp_path: Path):
+    steps = [_step(1, game_errors=["a"]), _step(2, game_errors=["b"])]
+    test = _test(steps=steps, game_errors=["a", "b", "a", "c"])
+    cut = _test(steps=[_step(game_errors=["a"], game_errors_left_out=3)], game_errors=["a", "z"])
+
+    data = report_data(_run(), [test, cut], tmp_path)["tests"]
+
+    assert data[0]["late_errors"] == {"shown": ["a", "c"], "more": 0}
+    assert data[1]["late_errors"] == {"shown": [], "more": 0}
+
+
+def test_start_of_the_test_and_capture_mode(tmp_path: Path):
+    run = _run(trace_mode="on", trace_note="captures stopped after 3 errors")
+    tests = [
+        _test("test_a", uses_game=True, fresh_save=FreshSave(status="reloaded"), images="kept"),
+        _test("test_b", uses_game=True, previous_test="tests/test_mod.py::test_a"),
+    ]
+    data = report_data(run, tests, tmp_path)
+
+    assert data["run"]["trace_mode"] == "on"
+    assert data["run"]["trace_note"] == "captures stopped after 3 errors"
+    assert data["tests"][0]["fresh_save_status"] == "reloaded"
+    assert data["tests"][0]["images"] == "kept"
+    assert data["tests"][1]["previous_test"] == "tests/test_mod.py::test_a"
+
+
+def test_two_hundred_steps(tmp_path: Path):
+    test = _test(steps=[_step(n) for n in range(1, 201)])
+
+    assert len(_embedded(render_html(_run(), [test], tmp_path))["tests"][0]["steps"]) == 200

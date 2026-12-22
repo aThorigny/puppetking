@@ -20,6 +20,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
@@ -27,9 +28,9 @@ from typing import Any
 from urllib.parse import quote
 
 from puppetking.report import RunInfo, TestRecord, _code_fence, _inline_code, _sanitize
-from puppetking.trace import TraceStep
+from puppetking.trace import TraceCommand, TraceStep
 
-_SCRIPTS = ("texts.js", "list.js", "main.js")
+_SCRIPTS = ("texts.js", "list.js", "replay.js", "main.js")
 _ERROR_LINES_MAX = 50
 _TEXT_MAX = 4000
 
@@ -149,6 +150,8 @@ def _run_data(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
         "seconds": _number(run.total_seconds),
         "estimate": run.estimate,
         "disk": _disk(run),
+        "trace_mode": run.trace_mode,
+        "trace_note": _text(run.trace_note, clean),
         "isolation": run.isolation,
         "reload_count": run.reload_count,
         "reload_seconds": _number(run.reload_seconds),
@@ -212,6 +215,87 @@ def _summary(test: TestRecord, run: RunInfo, clean: _Clean) -> str | None:
     return "\n".join(lines) + "\n"
 
 
+def _href(path: Path | None, output_dir: Path) -> str | None:
+    file = _file(path, output_dir)
+    return file["href"] if file is not None else None
+
+
+def _command_data(command: TraceCommand) -> dict[str, Any]:
+    data: dict[str, Any] = {"text": _shorten(command.text), "status": command.reply_status}
+    if command.probe:
+        data["probe"] = True
+    if command.reply is not None:
+        data["reply"] = _shorten(command.reply)
+    return data
+
+
+def _step_data(step: TraceStep, output_dir: Path) -> dict[str, Any]:
+    """One step of the replay, without its empty fields: a run can have thousands of steps.
+
+    The texts of a step already have their paths cleaned.
+    """
+    data = {
+        "number": step.number,
+        "kind": step.kind,
+        "label": _shorten(step.label),
+        "seconds": _number(step.duration),
+        "usual": _number(step.usual),
+        "slow": step.slow,
+        "failed": not step.ok,
+        "error": _shorten(step.error) if step.error else None,
+        "phase": step.phase if step.phase != "body" else None,
+        "from": step.date_before,
+        "to": step.date_after,
+        "path": list(step.steps),
+        "commands": [_command_data(command) for command in step.commands],
+        "log": [_shorten(line) for line in step.log],
+        "log_more": step.log_left_out,
+        "game_errors": [_shorten(line) for line in step.game_errors],
+        "game_errors_more": step.game_errors_left_out,
+        "file": Path(step.saved_file).name if step.saved_file is not None else None,
+        "file_bytes": step.saved_bytes,
+        "before": _href(step.image_before, output_dir),
+        "after": _href(step.image_after, output_dir),
+    }
+    # A duration of 0 s is still a duration: only a missing one is left out.
+    kept = {
+        key: value
+        for key, value in data.items()
+        if value is not None and (key in ("seconds", "usual") or value not in (False, 0, []))
+    }
+    if step.result is not None:
+        kept["result"] = _shorten(step.result)
+    return kept
+
+
+def _replay_steps(test: TestRecord, output_dir: Path) -> list[dict[str, Any]]:
+    """Steps of the test, plus a ``failure`` entry when no step caused the failure.
+
+    That entry comes right after the last step started before the failure, so the steps
+    sent later by a teardown stay after it.
+    """
+    entries = [_step_data(step, output_dir) for step in test.steps]
+    if test.outcome in ("failed", "error") and not test.failed_in_step:
+        index = next(
+            (i for i, step in enumerate(test.steps, 1) if step.number == test.failed_step), 0
+        )
+        entries.insert(index, {"kind": "failure"})
+    return entries
+
+
+def _late_errors(test: TestRecord, clean: _Clean) -> dict[str, Any]:
+    """Game errors of the test that belong to none of its steps: they came after the last one."""
+    late: list[str] = []
+    if not any(step.game_errors_left_out for step in test.steps):
+        in_steps = Counter(line for step in test.steps for line in step.game_errors)
+        for line in test.game_errors:
+            if in_steps[clean(line)]:
+                in_steps[clean(line)] -= 1
+            else:
+                late.append(line)
+    return _lines(late, clean)
+
+
 def _test_data(test: TestRecord, run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
     file, separator, name = test.nodeid.partition("::")
     failed = _failed_step(test)
@@ -224,10 +308,16 @@ def _test_data(test: TestRecord, run: RunInfo, output_dir: Path, clean: _Clean) 
         "slow": slow,
         "uses_game": test.uses_game,
         "fresh_save": test.fresh_save is not None and test.fresh_save.status != "failed",
+        "fresh_save_status": test.fresh_save.status if test.fresh_save is not None else None,
+        "previous_test": clean(test.previous_test) if test.previous_test else None,
         "skip_reason": _text(test.skip_reason, clean),
         "error": _text(test.error, clean),
         "commands": _searched_commands(test, clean),
         "summary": _summary(test, run, clean),
+        "steps": _replay_steps(test, output_dir),
+        "late_errors": _late_errors(test, clean),
+        "images": test.images,
+        "image_start": _href(test.image_start, output_dir),
         "step_count": len(test.steps),
         "failed_step": failed.number if failed is not None else None,
         "failed_in_step": failed is not None and test.failed_in_step,

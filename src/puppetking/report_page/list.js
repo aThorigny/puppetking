@@ -138,6 +138,7 @@ const copySummary = async (test) => {
   say(TEXT.copied);
 };
 
+const replayLink = (test) => `#test=${tests.indexOf(test)}`;
 const failureActions = (test) => [
   h("button", { type: "button", onclick: () => copySummary(test) }, TEXT.copySummary),
   test.failure_save &&
@@ -176,7 +177,9 @@ const failureBox = (test) => {
       captureLinks(test),
       test.failure_save_note &&
         h("p", { class: "small soft" }, TEXT.noFailureSave(test.failure_save_note)),
-      h("div", { class: "row" }, failureActions(test))));
+      h("div", { class: "row" },
+        h("a", { class: "button go", href: replayLink(test) }, TEXT.replay.open),
+        failureActions(test))));
 };
 
 const longest = Math.max(1e-9, ...tests.map((t) => t.seconds || 0));
@@ -194,7 +197,7 @@ const testSummary = (test) => {
       test.slow && [h("br"), h("span", { class: "slow small" }, TEXT.slowStep)]),
   ];
 };
-const testRow = (test) => h("div", { class: "test" }, testSummary(test));
+const testRow = (test) => h("a", { class: "test", href: replayLink(test) }, testSummary(test));
 // When the game did not start, its error is shown once above the list.
 const hasFailureBox = (test) => isFailure(test) && !(run.launch_error && test.outcome === "error");
 const testItem = (test) => h("li", null, testRow(test), hasFailureBox(test) && failureBox(test));
