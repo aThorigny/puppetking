@@ -45,6 +45,7 @@ class FakeGame:
         )
         self.process = types.SimpleNamespace(poll=lambda: None)
         self.date = "1066.9.15"
+        self.game_version = "1.21.1.1"
         self.report = None
         self.history: list = []
         self.timings: tuple = ()

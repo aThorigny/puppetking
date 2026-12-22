@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -114,6 +115,8 @@ def test_a_passing_scenario(launcher, tmp_path):
     assert out.endswith("1 passed, 0 failed\n")
     assert (folder / "gold_after.ck3").is_file()
     report = (folder / "report.md").read_text(encoding="utf-8")
+    assert re.search(r"^- Date: \d{4}-\d\d-\d\d ", report, re.M)
+    assert "- Series: scenarios\n- Game version: 1.21.1.1\n" in report
     assert "Results: 1 passed, 0 failed" in report
     assert "- `effect add_gold = 100` (step: step 2: run effect" in report
     assert "error while loading" in report

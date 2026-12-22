@@ -189,3 +189,27 @@ def test_module_fixtures_of_a_conftest_work(pytester, run, games):
         "def _class():\n    pass\n"
     )
     run(*GAME).assert_outcomes(passed=1)
+
+
+def test_refused_scenario_is_not_tried_again_and_does_not_leave_the_game_open(
+    pytester, run, games, monkeypatch
+):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(plugin.keep_open, "guard", lambda game: pytest.fail("left open"))
+    _write(pytester, "a", SCENARIO)
+    _write(pytester, "b", SCENARIO.replace('save = "start"', 'save = "other"'))
+    _write(pytester, "c", SCENARIO)
+    result = run(*GAME, "--ck3-retries=1", "--ck3-keep-open")
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.no_fnmatch_line("*trying again*")
+    assert [call[0] for call in games[0].calls].count("reload") == 1  # before c
+
+
+def test_failed_scenario_is_tried_again_from_the_starting_save(pytester, run, games):
+    _write(pytester, "gold", SCENARIO.replace("equals = 100", "equals = 50"))
+    result = run(*GAME, "--ck3-retries=1")
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*gold.ck3test.toml::scenario failed, trying again*"])
+    names = [call[0] for call in games[0].calls]
+    played = ["save", "run", "save", "save"]  # the last one is the failure save
+    assert names == [*played, "reload", *played, "close"]

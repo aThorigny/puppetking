@@ -4358,6 +4358,49 @@ def test_save_is_recorded(tmp_path, monkeypatch):
     assert check_file(game.output, entry) is None
 
 
+def test_the_two_records_of_the_output_folder_agree(tmp_path, monkeypatch):
+    """A cleanup deletes the saves of old runs, never the player's save kept by Game.save."""
+    from puppetking import output_files
+    from puppetking.cleanup import CleanupPolicy, run_cleanup
+    from puppetking.save_archive import unpack_save
+
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    out = tmp_path / "out"
+    _write(out / "a.ck3", "player")
+
+    def _run(day: int, *names: str) -> None:
+        run = (os.getpid(), f"2026120{day}-100000-7", float(day))
+        monkeypatch.setattr(output_files, "_current", run)
+        game = _game_with_output(tmp_path)
+        monkeypatch.setattr(
+            game,
+            "run",
+            lambda cmd: _write(
+                game.guardian.saves_dir / f"{cmd[5:]}.ck3",
+                f"SAV01000123456700000020\n{0:>400}{cmd} {day}",
+            ),
+        )
+        for name in names:
+            game.save(name, check_date=False)
+
+    _run(1, "a", "b")
+    _run(2, "a")
+    _run(3, "c")
+    assert sorted(p.name for p in out.glob("*.ck3")) == ["a.ck3", "a_kept1.ck3", "b.ck3", "c.ck3"]
+    monkeypatch.setattr(output_files, "why_in_use", lambda entry: None)
+    monkeypatch.setattr("puppetking.cleanup.why_in_use", lambda entry: None)
+    run_cleanup(out, CleanupPolicy(max_runs=2, compress=True))
+    assert sorted(p.name for p in out.glob("*.ck3")) == ["a_kept1.ck3", "c.ck3"]
+    assert (out / "a_kept1.ck3").read_text(encoding="utf-8") == "player"
+
+    # An unpacked save is the player's: the next run keeps it, whichever record is read.
+    (archive,) = out.glob("a_*.ck3.gz")
+    unpack_save(archive, out / "a.ck3")
+    _run(4, "a")
+    assert (out / "a_kept2.ck3").read_text(encoding="utf-8").endswith("save a 2")
+    assert (out / "a.ck3").read_text(encoding="utf-8").endswith("save a 4")
+
+
 def test_save_survives_a_record_that_cannot_be_written(tmp_path, monkeypatch):
     game = _game_with_output(tmp_path)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
