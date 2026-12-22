@@ -82,6 +82,7 @@ class FakeGame:
     reload_error: ClassVar[Exception | None] = None
     reload_error_lines: ClassVar[list[str]] = []
     series: ClassVar[object | None] = None
+    cleanup: ClassVar[object | None] = None
     timing_records: ClassVar[list] = []
     timing_events: ClassVar[list[tuple]] = []
     order: ClassVar[list[str]] = []
@@ -107,9 +108,10 @@ class FakeGame:
         )
 
     @classmethod
-    def launch(cls, save, *, output, mods=(), options=(), series=None):
+    def launch(cls, save, *, output, mods=(), options=(), series=None, cleanup=None):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         cls.series = series
+        cls.cleanup = cleanup
         cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
@@ -3122,3 +3124,40 @@ def test_keep_open_is_refused_in_ci(pytester, run, fake_game, visit, monkeypatch
     result = run(*KEEP)
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*--ck3-keep-open waits for a person*"])
+
+
+# --- Cleanup options -----------------------------------------------------------
+
+
+def test_no_cleanup_by_default(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert FakeGame.cleanup is None
+
+
+def test_cleanup_options_reach_the_launch(pytester, run, fake_game):
+    from puppetking.cleanup import CleanupPolicy
+
+    pytester.makepyfile(TWO_GAME_TESTS)
+    options = ("--ck3-max-runs", "5", "--ck3-max-age-days", "30", "--ck3-max-size", "5GB")
+    run("--run-game", "--ck3-save", "s", *options, "--ck3-compress").assert_outcomes(passed=2)
+    assert FakeGame.cleanup == CleanupPolicy(
+        max_runs=5, max_age_days=30, max_size="5GB", compress=True
+    )
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ("--ck3-max-runs", "0"),
+        ("--ck3-max-runs", "many"),
+        ("--ck3-max-age-days", "nan"),
+        ("--ck3-max-size", "big"),
+    ],
+)
+def test_a_bad_cleanup_option_is_a_usage_error(pytester, run, fake_game, option):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s", *option)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-max-runs, --ck3-max-age-days or --ck3-max-size:*"])
+    assert fake_game == []

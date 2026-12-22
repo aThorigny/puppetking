@@ -91,6 +91,7 @@ import pytest
 from puppetking import __version__, keep_open, restore_watch
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
+from puppetking.cleanup import CleanupPolicy
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
 from puppetking.report import (
@@ -332,6 +333,22 @@ def _parse_milestones(value: str | None) -> tuple[int, ...]:
         raise pytest.UsageError(
             f"--ck3-milestones takes whole percentages from 1 to 99, e.g. 25,50,75 ({exc})"
         ) from None
+
+
+def _cleanup_policy(config: pytest.Config) -> CleanupPolicy:
+    runs = config.getoption("--ck3-max-runs")
+    age = config.getoption("--ck3-max-age-days")
+    try:
+        return CleanupPolicy(
+            max_runs=None if runs is None else int(runs),
+            max_age_days=None if age is None else float(age),
+            max_size=config.getoption("--ck3-max-size"),
+            compress=config.getoption("--ck3-compress"),
+        )
+    except ValueError as exc:
+        raise pytest.UsageError(
+            f"--ck3-max-runs, --ck3-max-age-days or --ck3-max-size: {exc}"
+        ) from exc
 
 
 def _write_line(config: pytest.Config, line: str) -> None:
@@ -1340,6 +1357,33 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="25,50,75",
         help="progress percentages that send a milestone event (off by default)",
     )
+    group.addoption(
+        "--ck3-max-runs",
+        default=None,
+        metavar="N",
+        help="before the launch, delete the files of all but the last N runs (off by default)",
+    )
+    group.addoption(
+        "--ck3-max-age-days",
+        default=None,
+        metavar="DAYS",
+        help="before the launch, delete the files of runs older than DAYS days (off by default)",
+    )
+    group.addoption(
+        "--ck3-max-size",
+        default=None,
+        metavar="SIZE",
+        help=(
+            "before the launch, delete the oldest files until the rest fits in SIZE, "
+            "e.g. 5GB (off by default)"
+        ),
+    )
+    group.addoption(
+        "--ck3-compress",
+        action="store_true",
+        default=False,
+        help="before the launch, compress the text saves of earlier runs to .ck3.gz",
+    )
 
 
 class _AttemptRunner:
@@ -1374,6 +1418,7 @@ def pytest_configure(config: pytest.Config) -> None:
         _parse_milestones(config.getoption("--ck3-milestones"))
         if config.getoption("--ck3-keep-open") and os.environ.get("CI"):
             raise pytest.UsageError("--ck3-keep-open waits for a person: not for a CI run")
+        _cleanup_policy(config)
         config.stash[_STATE_KEY] = _SessionState(save=save)
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
             collector = _RunCollector(config)
@@ -1643,7 +1688,10 @@ def game(
 
     state = pytestconfig.stash[_STATE_KEY]
     state.save = ck3_save
-    extra = {"series": state.series} if state.series is not None else {}
+    extra: dict[str, object] = {"series": state.series} if state.series is not None else {}
+    policy = _cleanup_policy(pytestconfig)
+    if policy.active:
+        extra["cleanup"] = policy
     try:
         running = Game.launch(
             ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra
