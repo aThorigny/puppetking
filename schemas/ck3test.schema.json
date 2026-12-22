@@ -1,0 +1,510 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/aThorigny/puppetking/main/schemas/ck3test.schema.json",
+  "title": "Puppet King scenario",
+  "description": "A no-code Crusader Kings III test (*.ck3test.toml).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "step"
+  ],
+  "properties": {
+    "name": {
+      "description": "Name of the test in reports. Default: the name of the file.",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "Free text for the people who read this file.",
+      "type": "string"
+    },
+    "save": {
+      "description": "Starting save: its name in the 'save games' folder, without .ck3. Use a throwaway save, not one of your campaigns.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\\\/:*?\\\"<>|]+$",
+      "examples": [
+        "MyMod_Test_1066_09_15"
+      ]
+    },
+    "mods": {
+      "description": "Mods to enable, in order, as descriptor files of the mod folder.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^mod/[^\\\\/:*?\\\"<>|]+\\.mod$",
+        "examples": [
+          "mod/my_mod.mod"
+        ]
+      }
+    },
+    "ai": {
+      "description": "Let the AI characters act. Off by default, which makes tests more repeatable.",
+      "type": "boolean",
+      "default": false
+    },
+    "fresh_save": {
+      "description": "With pytest only: reload the starting save before this scenario. Turn it off to continue from the previous test.",
+      "type": "boolean",
+      "default": true
+    },
+    "step": {
+      "description": "What to do and check, in order. Write [[step]] before each one.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/step"
+      }
+    }
+  },
+  "definitions": {
+    "step": {
+      "description": "One action, then its checks.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "run": {
+          "description": "Type this command in the game console.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "run my_event.txt"
+          ]
+        },
+        "advance": {
+          "description": "Advance this many days, game paused.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "advance_to": {
+          "description": "Advance to this date, year.month.day.",
+          "type": "string",
+          "pattern": "^\\s*\\d+\\.\\d+\\.\\d+\\s*$",
+          "examples": [
+            "1066.10.15"
+          ]
+        },
+        "wait_for_text": {
+          "description": "Advance day by day until this text is read on the screen. Needs within_days and the screen extra.",
+          "type": "string",
+          "minLength": 1
+        },
+        "save": {
+          "description": "Save the game under this name, to check values in it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "examples": [
+            "after"
+          ]
+        },
+        "shortcut": {
+          "description": "Send a keyboard shortcut, by its name in game/gui/shortcuts.shortcuts.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]+$",
+          "examples": [
+            "character_finder"
+          ]
+        },
+        "reload": {
+          "description": "Go back to the starting save. Needs the English game interface and the screen extra.",
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "within_days": {
+          "description": "With wait_for_text: give up after this many game days.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "every_days": {
+          "description": "With wait_for_text: days between two looks at the screen.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
+        "timeout": {
+          "description": "Give up after this many real seconds.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "name": {
+          "description": "Name of the step in reports.",
+          "type": "string",
+          "minLength": 1
+        },
+        "expect": {
+          "description": "Checks to make after the action. A failed check does not stop the scenario.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/check"
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "run"
+          ]
+        },
+        {
+          "required": [
+            "advance"
+          ]
+        },
+        {
+          "required": [
+            "advance_to"
+          ]
+        },
+        {
+          "required": [
+            "wait_for_text"
+          ]
+        },
+        {
+          "required": [
+            "save"
+          ]
+        },
+        {
+          "required": [
+            "shortcut"
+          ]
+        },
+        {
+          "required": [
+            "reload"
+          ]
+        },
+        {
+          "required": [
+            "expect"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "run"
+                ]
+              },
+              {
+                "required": [
+                  "advance"
+                ]
+              },
+              {
+                "required": [
+                  "advance_to"
+                ]
+              },
+              {
+                "required": [
+                  "wait_for_text"
+                ]
+              },
+              {
+                "required": [
+                  "save"
+                ]
+              },
+              {
+                "required": [
+                  "shortcut"
+                ]
+              },
+              {
+                "required": [
+                  "reload"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "dependencies": {
+        "wait_for_text": [
+          "within_days"
+        ],
+        "every_days": [
+          "wait_for_text"
+        ],
+        "within_days": [
+          "wait_for_text"
+        ]
+      }
+    },
+    "check": {
+      "description": "One value to check.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "character": {
+          "description": "Character to look at: \"player\" (the one you play) or a character id.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "player"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ]
+        },
+        "field": {
+          "description": "What to read on the character. For any other value, use path.",
+          "type": "string",
+          "enum": [
+            "gold",
+            "prestige",
+            "piety",
+            "stress",
+            "health",
+            "diplomacy",
+            "martial",
+            "stewardship",
+            "intrigue",
+            "learning",
+            "prowess",
+            "culture",
+            "faith",
+            "dynasty_house",
+            "alive",
+            "first_name",
+            "birth",
+            "death_date",
+            "traits"
+          ]
+        },
+        "path": {
+          "description": "Keys to follow in the save, from the outside in. With character, starts inside that character.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "examples": [
+            [
+              "alive_data",
+              "gold",
+              "value"
+            ]
+          ]
+        },
+        "equals": {
+          "description": "The value is exactly this.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "not_equals": {
+          "description": "The value is not this.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "at_least": {
+          "description": "The value is this number or more.",
+          "type": "number"
+        },
+        "at_most": {
+          "description": "The value is this number or less.",
+          "type": "number"
+        },
+        "between": {
+          "description": "The value is between these two numbers, both included.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "about": {
+          "description": "The value is this number, give or take the tolerance.",
+          "type": "number"
+        },
+        "contains": {
+          "description": "The list or text contains this.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "not_contains": {
+          "description": "The list or text does not contain this.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "exists": {
+          "description": "The path exists in the save (true) or not (false).",
+          "type": "boolean"
+        },
+        "tolerance": {
+          "description": "With about: the accepted difference.",
+          "type": "number",
+          "minimum": 0
+        },
+        "in_save": {
+          "description": "Save to read, by the name given in a save step. Default: the latest one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "change_from": {
+          "description": "Compare the change since this earlier save instead of the value.",
+          "type": "string",
+          "minLength": 1
+        },
+        "reply_contains": {
+          "description": "The console reply to the run command of this step contains this text.",
+          "type": "string",
+          "minLength": 1
+        },
+        "reply_equals": {
+          "description": "The console reply to the run command of this step is exactly this text.",
+          "type": "string",
+          "minLength": 1
+        },
+        "screen_contains": {
+          "description": "This text is on the screen within 10 seconds. Needs the screen extra.",
+          "type": "string",
+          "minLength": 1
+        },
+        "no_new_errors": {
+          "description": "error.log has no new line since the scenario started.",
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "no_mod_errors": {
+          "description": "error.log has no line about a file of the mods of this scenario since the game was launched.",
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "label": {
+          "description": "Name of the check in reports.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "anyOf": [
+            {
+              "required": [
+                "field"
+              ]
+            },
+            {
+              "required": [
+                "path"
+              ]
+            }
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "equals"
+              ]
+            },
+            {
+              "required": [
+                "not_equals"
+              ]
+            },
+            {
+              "required": [
+                "at_least"
+              ]
+            },
+            {
+              "required": [
+                "at_most"
+              ]
+            },
+            {
+              "required": [
+                "between"
+              ]
+            },
+            {
+              "required": [
+                "about"
+              ]
+            },
+            {
+              "required": [
+                "contains"
+              ]
+            },
+            {
+              "required": [
+                "not_contains"
+              ]
+            },
+            {
+              "required": [
+                "exists"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "reply_contains"
+          ]
+        },
+        {
+          "required": [
+            "reply_equals"
+          ]
+        },
+        {
+          "required": [
+            "screen_contains"
+          ]
+        },
+        {
+          "required": [
+            "no_new_errors"
+          ]
+        },
+        {
+          "required": [
+            "no_mod_errors"
+          ]
+        }
+      ],
+      "dependencies": {
+        "field": [
+          "character"
+        ],
+        "about": [
+          "tolerance"
+        ],
+        "tolerance": [
+          "about"
+        ]
+      }
+    }
+  }
+}
