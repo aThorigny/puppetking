@@ -10,7 +10,8 @@ This module imports neither pytest nor any Windows-only module.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,15 +19,27 @@ from typing import Any
 KINDS = ("reload", "run", "response", "advance", "wait", "save")
 PHASES = ("setup", "body", "teardown")
 MAX_GAME_ERRORS = 50
+MAX_LOG_LINES = 20
 _MAX_ERROR_CHARS = 2000
+_MAX_GAPS = 1500  # commands without a line plus lines without a command
+_SENT_RE = re.compile(r"Running console command: (.*?)\s*$")
+_REPLY_RE = re.compile(r"\]: (console_\w+: ?.*)$")
+_SUCCESS = "console_success:"
+_RELOAD_START = "Setting idler 'Load Save'"
 
 
 @dataclass
 class TraceCommand:
-    """A console command confirmed during a step. ``probe``: sent by Puppet King itself."""
+    """A console command confirmed during a step. ``probe``: sent by Puppet King itself.
+
+    ``reply_status`` is ``"found"`` (``reply`` is the console reply, maybe empty),
+    ``"missing"`` (it never appeared in ``debug.log``) or ``"unknown"`` (not looked for).
+    """
 
     text: str
     probe: bool = False
+    reply: str | None = None
+    reply_status: str = "unknown"
 
 
 @dataclass
@@ -39,7 +52,8 @@ class TraceStep:
     it, outermost first. ``usual`` is its usual duration in seconds, when known. Dates
     are those tracked by Puppet King, ``None`` when unknown. ``game_errors`` are the
     lines that appeared in ``error.log`` during the step: the game writes them late, so
-    a line can belong to the step before.
+    a line can belong to the step before. ``log`` holds the first lines that ``debug.log``
+    got from its commands or its reload.
     """
 
     number: int
@@ -57,6 +71,8 @@ class TraceStep:
     steps: tuple[str, ...] = ()
     commands: list[TraceCommand] = field(default_factory=list)
     result: str | None = None
+    log: list[str] = field(default_factory=list)
+    log_left_out: int = 0
     game_errors: list[str] = field(default_factory=list)
     game_errors_left_out: int = 0
     saved_file: Path | None = None
@@ -82,6 +98,11 @@ def _clean_lines(lines: list[str], output_dir: Path) -> list[str]:
     return _clean("\n".join(lines), output_dir).split("\n") if lines else []
 
 
+def _plain_reply(line: str) -> str:
+    """The reply as ``Game.response`` returns it: without ``console_success:``."""
+    return line.removeprefix(_SUCCESS).removeprefix(" ")
+
+
 def _chain(exc: BaseException | None) -> Iterator[BaseException]:
     """``exc``, its causes and contexts, and the members of exception groups."""
     seen: set[int] = set()
@@ -95,6 +116,49 @@ def _chain(exc: BaseException | None) -> Iterator[BaseException]:
         todo += [current.__cause__, current.__context__]
         if isinstance(current, BaseExceptionGroup):
             todo += current.exceptions
+
+
+def align(sent: Sequence[str], seen: Sequence[str]) -> list[int | None]:
+    """Pair two lists in order and by text; return, for each ``sent``, its index in ``seen``.
+
+    Longest common subsequence (Myers' algorithm), matching as early as possible: an item
+    present on one side only is skipped and never shifts the pairs that follow. Raises
+    ``ValueError`` when the lists differ by more than ``_MAX_GAPS`` items.
+    """
+    n, m = len(sent), len(seen)
+    furthest = {1: 0}  # diagonal x - y -> furthest x
+    history: list[dict[int, int]] = []
+    for gaps in range(n + m + 1):
+        if gaps > _MAX_GAPS:
+            raise ValueError("debug.log and the commands sent are too different")
+        history.append(dict(furthest))
+        for k in range(-gaps, gaps + 1, 2):
+            down = k == -gaps or (k != gaps and furthest[k - 1] < furthest[k + 1])
+            x = furthest[k + 1] if down else furthest[k - 1] + 1
+            y = x - k
+            while x < n and y < m and sent[x] == seen[y]:
+                x, y = x + 1, y + 1
+            furthest[k] = x
+            if x >= n and y >= m:
+                return _backtrack(history, n, m)
+    raise AssertionError("unreachable")  # n + m gaps always reach the end
+
+
+def _backtrack(history: list[dict[int, int]], n: int, m: int) -> list[int | None]:
+    pairs: list[int | None] = [None] * n
+    x, y = n, m
+    for gaps in range(len(history) - 1, -1, -1):
+        furthest = history[gaps]
+        k = x - y
+        down = k == -gaps or (k != gaps and furthest[k - 1] < furthest[k + 1])
+        start_x = furthest[k + 1] if down else furthest[k - 1] + 1
+        while x > max(start_x, 0) and y > 0:
+            x, y = x - 1, y - 1
+            pairs[x] = y
+        if gaps == 0:
+            break
+        x, y = (start_x, start_x - k - 1) if down else (start_x - 1, start_x - k)
+    return pairs
 
 
 class StepCollector:
@@ -117,6 +181,9 @@ class StepCollector:
         self._history_start = 0
         self._errors_seen = 0
         self._last_error: BaseException | None = None
+        self._ranges: list[tuple[TraceStep, int, int]] = []  # step, its slice of history
+        self._reloads: list[tuple[TraceStep, int, int]] = []  # step, its slice of debug.log
+        self._log_start = 0
 
     # --- called by the owner ---------------------------------------------------
     def attach(self, game: Any) -> None:
@@ -159,6 +226,59 @@ class StepCollector:
             )
         self.failures[test] = Failure(phase, last.number if last else None, caused)
 
+    def attach_log(self) -> None:
+        """Give each step its console replies and ``debug.log`` lines.
+
+        Call it once, after the game is closed: while the game is paused, some lines are
+        held back until a later command. When it raises, the steps are left unchanged.
+        """
+        if self._game is None:
+            return
+        self._game.debug_log.read()
+        lines = self._game.debug_log.lines
+        if not lines:
+            return
+        marks = [(i, m.group(1)) for i, line in enumerate(lines) if (m := _SENT_RE.search(line))]
+        starts = [i for i, line in enumerate(lines) if _RELOAD_START in line]
+        cuts = sorted({*(i for i, _ in marks), *starts, len(lines)})
+        following = dict(zip(cuts, cuts[1:], strict=False))
+        pairs = align(
+            [entry.command.strip() for entry in self._game.history], [text for _, text in marks]
+        )
+
+        replies: list[tuple[TraceCommand, str | None]] = []
+        excerpts: dict[int, tuple[TraceStep, list[str]]] = {}
+        for step, start, end in self._ranges:
+            _, excerpt = excerpts.setdefault(id(step), (step, []))
+            for command, pair in zip(step.commands, pairs[start:end], strict=True):
+                found = None
+                if pair is not None:
+                    first = marks[pair][0]
+                    own = lines[first + 1 : following[first]]
+                    found = next((m.group(1) for x in own if (m := _REPLY_RE.search(x))), None)
+                    excerpt += own
+                replies.append((command, found))
+        for step, start, end in self._reloads:
+            for first in starts:
+                if start <= first < end:
+                    _, excerpt = excerpts.setdefault(id(step), (step, []))
+                    excerpt[:0] = lines[first : following[first]]  # before its own date probe
+
+        cleaned = [
+            (step, _clean_lines(excerpt[:MAX_LOG_LINES], self.output_dir), len(excerpt))
+            for step, excerpt in excerpts.values()
+        ]
+        texts = [
+            None if found is None else _clean(_plain_reply(found), self.output_dir)
+            for _, found in replies
+        ]
+        for (command, _), text in zip(replies, texts, strict=True):
+            command.reply = text
+            command.reply_status = "missing" if text is None else "found"
+        for step, shown, total in cleaned:
+            step.log = shown
+            step.log_left_out = max(0, total - MAX_LOG_LINES)
+
     # --- called by Game --------------------------------------------------------
     def on_action_start(self, kind: str, label: str) -> None:
         self._step = None
@@ -179,6 +299,8 @@ class StepCollector:
         self._history_start = len(self._game.history)
         step.steps = self._named_steps(kind)
         step.date_before = self._game.date
+        if kind == "reload":
+            self._log_start = self._log_length()
 
     def on_action_end(
         self, record: Any, error: BaseException | None, extra: dict[str, Any]
@@ -204,6 +326,9 @@ class StepCollector:
             )
             for entry in self._game.history[self._history_start :]
         ]
+        self._ranges.append((step, self._history_start, len(self._game.history)))
+        if step.kind == "reload":
+            self._reloads.append((step, self._log_start, self._log_length()))
         if extra.get("reply") is not None:
             step.result = _clean(extra["reply"], self.output_dir)
         if step.kind == "save" and step.ok:
@@ -220,6 +345,13 @@ class StepCollector:
             return ()
         return tuple(_clean(" ".join(name.split()), self.output_dir) for name in path)
 
+    def _log_length(self) -> int:
+        try:
+            self._game.debug_log.read()
+            return len(self._game.debug_log.lines)
+        except Exception:  # noqa: BLE001 - reporting must never break a test
+            return 0
+
     def _read_errors(self) -> list[str]:
         try:
             return [line for line in self._game.errors() if line.strip()]
@@ -234,4 +366,4 @@ class StepCollector:
         step.game_errors_left_out = max(0, len(new) - MAX_GAME_ERRORS)
 
 
-__all__ = ["Failure", "StepCollector", "TraceCommand", "TraceStep"]
+__all__ = ["Failure", "StepCollector", "TraceCommand", "TraceStep", "align"]

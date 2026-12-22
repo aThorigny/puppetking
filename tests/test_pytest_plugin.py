@@ -88,6 +88,7 @@ class FakeGame:
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
         self.screen = FakeScreen()
+        self.debug_log = types.SimpleNamespace(lines=[], read=lambda: [])
         self._listeners: list = []
         self._depth = 0
         self.process = _FakeProcess(FakeGame.process_returncode)
@@ -186,6 +187,10 @@ class FakeGame:
                 step_path=self.current_step_path,
             )
         )
+        self.debug_log.lines += [
+            f"[00:00:01][C][console.cpp:1]: Running console command: {command}",
+            f"[00:00:01][C][console.cpp:2]: console_success: did {command}",
+        ]
         if command.startswith("err:"):
             FakeGame.error_lines.append(command.removeprefix("err:"))
 
@@ -2225,4 +2230,38 @@ def test_error_while_collecting_steps_changes_no_result(
     pytester.makepyfile("def test_a(game):\n    game.run('observe')\n")
     run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
     assert reported["test_a"].steps == []
+    assert "- `observe`" in _report(pytester)
+
+
+def test_console_replies_go_to_the_right_test_and_step(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("same")
+    game.debug_log.lines[-1:] = []  # its reply never came
+    game.wait(2)
+
+def test_b(game):
+    game.run("same")
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+
+    def replies(name):
+        return [[(c.reply_status, c.reply) for c in s.commands] for s in reported[name].steps]
+
+    assert replies("test_a") == [[("missing", None)], [("found", "did tick_day 1")] * 2]
+    assert replies("test_b") == [[("found", "did same")]]
+    assert reported["test_b"].steps[0].log == [
+        "[00:00:01][C][console.cpp:2]: console_success: did same"
+    ]
+
+
+def test_error_while_reading_replies_changes_no_result(pytester, run, fake_game, reported):
+    pytester.makepyfile(
+        "def test_a(game):\n    game.run('observe')\n    game.debug_log.lines = 3\n"
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=1)
+    (command,) = reported["test_a"].steps[0].commands
+    assert (command.reply_status, command.reply) == ("unknown", None)
     assert "- `observe`" in _report(pytester)

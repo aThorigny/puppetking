@@ -698,6 +698,7 @@ class _RunCollector:
             screen = getattr(state.game, "screen", None) if state.game is not None else None
             captures = getattr(screen, "captures", ()) if screen is not None else ()
 
+            _attach_log(state)
             tests: list[TestRecord] = []
             for record in state.records.values():
                 commands: list[str] = []
@@ -831,6 +832,17 @@ def _skip_reason(report: pytest.TestReport) -> str | None:
     if isinstance(report.longrepr, tuple):
         return str(report.longrepr[2]).removeprefix("Skipped: ").strip() or None
     return None
+
+
+def _attach_log(state: _SessionState) -> None:
+    """Add the console replies to the steps, once the game is closed. Never raises."""
+    if state.collector is None or state.game is None:
+        return
+    try:
+        state.collector.attach_log()
+    except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
+        with suppress(Exception):
+            state.game._log(f"report: console replies not read: {type(exc).__name__}: {exc}")
 
 
 def _note_game_test(state: _SessionState, nodeid: str) -> None:
