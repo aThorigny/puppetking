@@ -854,3 +854,61 @@ def test_render_failure_capture_or_reason(tmp_path: Path):
     assert f"Failure capture: {link}" in md
     assert "No failure capture: failed in x" in md
     assert "#### Captures" not in md
+
+
+def _retried(**last) -> TestRecord:
+    first = TestRecord(
+        nodeid="tests/test_mod.py::test_event",
+        outcome="failed",
+        duration=12.3,
+        commands=["trigger_event my_mod.1"],
+        error="AssertionError: no event",
+        game_errors=["first try"],
+    )
+    return TestRecord(
+        nodeid="tests/test_mod.py::test_event",
+        duration=8.1,
+        commands=["trigger_event my_mod.1"],
+        fresh_save=FreshSave(status="reloaded", duration=40.0),
+        attempt=2,
+        earlier_attempts=[first],
+        **last,
+    )
+
+
+def _retry_run(retries: int = 1) -> RunInfo:
+    return RunInfo("0.3.0", "s", "1066.9.15", "1066.9.15", retries=retries)
+
+
+def test_render_flaky_test_shows_every_attempt(tmp_path: Path):
+    md = render(_retry_run(), [_retried(outcome="flaky", last_outcome="passed")], tmp_path)
+
+    assert "- Results: 0 passed, 0 failed, 0 skipped, 0 error, 1 flaky" in md
+    assert "- Retries: up to 1 per test (1 test tried again, 1 flaky, 40 s of reloads)" in md
+    assert md.count("### `tests/test_mod.py::test_event`") == 1
+    assert "Status: flaky (passed on attempt 2, after 1 failed attempt)" in md
+    first, second = md.split("#### Attempt 1: failed (12.30 s)")[1].split(
+        "#### Attempt 2: passed (8.10 s)"
+    )
+    assert "AssertionError: no event" in first
+    assert "##### Game errors" in first
+    assert "Fresh save: reloaded in 40 s" in second
+    assert "AssertionError" not in second
+
+
+def test_render_test_that_failed_every_attempt(tmp_path: Path):
+    record = _retried(outcome="failed", error="AssertionError: still no event")
+    md = render(_retry_run(2), [record], tmp_path)
+    assert "- Results: 0 passed, 1 failed, 0 skipped, 0 error\n" in md
+    assert "(1 test tried again, 0 flaky, 40 s of reloads)" in md
+    assert "Status: failed (2 attempts)" in md
+    assert "#### Attempt 2: failed (8.10 s)" in md
+    assert "AssertionError: still no event" in md
+
+
+def test_render_retries_line_only_with_the_option(tmp_path: Path):
+    passed = TestRecord(nodeid="t.py::test_a", outcome="passed", duration=1.0)
+    assert "- Retries: up to 1 per test (none needed)" in render(_retry_run(), [passed], tmp_path)
+    md = render(_retry_run(0), [passed], tmp_path)
+    assert "Retries" not in md
+    assert "Status: passed (1.00 s)" in md
