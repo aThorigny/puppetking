@@ -121,32 +121,21 @@ def _find_in_positions(
     return None
 
 
-class OcrService:
-    """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
+class _Worker:
+    """Own one worker subprocess: start it, exchange binary messages with it, stop it."""
 
-    def __init__(
-        self,
-        command: list[str] | None = None,
-        timeout: float = 20.0,
-        log=None,
-        language: str = "en",
-    ):
-        self.language = language
-        self._command = (
-            list(command)
-            if command is not None
-            else [
-                sys.executable,
-                str(Path(__file__).with_name("ocr_service.py")),
-                "--language",
-                language,
-            ]
-        )
+    def __init__(self, command: list[str], timeout: float, log=None):
+        self._command = list(command)
         self.timeout = timeout
         self._log = log
         self.restarts: int = 0
         self._proc: subprocess.Popen | None = None
         self._queue: queue.Queue[bytes | None] | None = None
+
+    @staticmethod
+    def _read_reply(stream) -> bytes:
+        """Read one whole reply from the worker; empty at the end of the stream."""
+        return stream.readline()
 
     def _start(self) -> None:
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -162,11 +151,11 @@ class OcrService:
         def _read_stdout(stream, q: queue.Queue[bytes | None]) -> None:
             try:
                 while True:
-                    line = stream.readline()
-                    if not line:
+                    reply = self._read_reply(stream)
+                    if not reply:
                         break
-                    q.put(line)
-            except OSError:
+                    q.put(reply)
+            except (OSError, ValueError):  # ValueError: stream closed by _kill
                 pass
             finally:
                 q.put(None)
@@ -202,9 +191,8 @@ class OcrService:
             except OSError:
                 pass
 
-    def _send_and_read(
-        self, packet: bytes
-    ) -> tuple[tuple[list[str], list[tuple[int, int, int, int]] | None] | None, str | None]:
+    def _exchange(self, packet: bytes) -> tuple[bytes | None, str | None]:
+        """Send ``packet`` and return ``(reply, None)``, or ``(None, reason)`` on failure."""
         if self._proc is None:
             try:
                 self._start()
@@ -220,11 +208,71 @@ class OcrService:
         except (BrokenPipeError, OSError, ValueError) as exc:
             return None, f"write failed: {exc}"
         try:
-            line = responses.get(timeout=self.timeout)
+            reply = responses.get(timeout=self.timeout)
         except queue.Empty:
             return None, f"timeout ({self.timeout:g} s)"
-        if line is None:
+        if reply is None:
             return None, "end of stream"
+        return reply, None
+
+    def close(self) -> None:
+        """Close stdin, wait up to 3 s, then terminate the worker if needed."""
+        proc = self._proc
+        self._proc = None
+        self._queue = None
+        if proc is None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+
+class OcrService(_Worker):
+    """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
+
+    def __init__(
+        self,
+        command: list[str] | None = None,
+        timeout: float = 20.0,
+        log=None,
+        language: str = "en",
+    ):
+        self.language = language
+        super().__init__(
+            command
+            if command is not None
+            else [
+                sys.executable,
+                str(Path(__file__).with_name("ocr_service.py")),
+                "--language",
+                language,
+            ],
+            timeout,
+            log,
+        )
+
+    def _send_and_read(
+        self, packet: bytes
+    ) -> tuple[tuple[list[str], list[tuple[int, int, int, int]] | None] | None, str | None]:
+        line, reason = self._exchange(packet)
+        if line is None:
+            return None, reason
         try:
             reply = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -290,33 +338,6 @@ class OcrService:
         if boxes is None or len(boxes) != len(lines):
             raise PilotError("OCR service returned no text positions")
         return list(zip(lines, boxes, strict=True))
-
-    def close(self) -> None:
-        """Close stdin, wait up to 3 s, then terminate the worker if needed."""
-        proc = self._proc
-        self._proc = None
-        self._queue = None
-        if proc is None:
-            return
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-        if proc.poll() is None:
-            try:
-                proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=3.0)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-        if proc.stdout is not None:
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
 
 
 class CaptureEntry(NamedTuple):
