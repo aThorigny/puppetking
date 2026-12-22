@@ -1264,8 +1264,18 @@ def ck3_options(pytestconfig: pytest.Config) -> tuple[str, ...]:
     return tuple(pytestconfig.getoption("--ck3-option"))
 
 
+def _record_junit_properties(request: pytest.FixtureRequest, state: _SessionState) -> None:
+    """Write the versions and the save name in the ``--junitxml`` file, if there is one."""
+    with suppress(pytest.FixtureLookupError):  # -p no:junitxml
+        record = request.getfixturevalue("record_testsuite_property")
+        record("ck3_version", state.game_version or "unknown")
+        record("puppetking_version", __version__)
+        record("ck3_save", re.split(r"[\\/]", state.save or "")[-1])
+
+
 @pytest.fixture(scope="session")
 def game(
+    request: pytest.FixtureRequest,
     pytestconfig: pytest.Config,
     ck3_save: str,
     ck3_output: Path,
@@ -1293,10 +1303,12 @@ def game(
         state.launch_error = f"{type(exc).__name__}: {exc}"
         state.guardian_unavailable = "the game did not start"
         state.game_version = _installed_version()
+        _record_junit_properties(request, state)
         raise
     state.game = running
     state.just_launched = True
     state.game_version = getattr(running, "game_version", None)
+    _record_junit_properties(request, state)
     if state.collector is not None:
         with suppress(Exception):
             state.collector.attach(running)

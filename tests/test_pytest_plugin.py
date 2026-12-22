@@ -9,6 +9,7 @@ import types
 from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
+from xml.etree import ElementTree
 
 import pytest
 
@@ -2532,3 +2533,48 @@ def test_trace_says_when_the_game_window_is_missing(pytester, run, fake_game, re
     run(*TRACED, "--ck3-trace=on").assert_outcomes(passed=1)
     assert _images(reported["test_a"]) == [("000_start.webp", None)]
     assert reported["test_a"].images == "kept"
+
+
+# --- JUnit XML ----------------------------------------------------------------
+
+
+def _junit_properties(pytester) -> dict[str, str]:
+    root = ElementTree.parse(pytester.path / "results.xml").getroot()  # noqa: S314  own file
+    return {p.get("name"): p.get("value") for p in root.iterfind("testsuite/properties/property")}
+
+
+def test_junit_xml_has_the_versions_and_the_save(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(FakeGame, "game_version", "1.21.1.1", raising=False)
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "folder/my_save", "--junitxml=results.xml").assert_outcomes(
+        passed=2
+    )
+    assert _junit_properties(pytester) == {
+        "ck3_version": "1.21.1.1",
+        "puppetking_version": plugin.__version__,
+        "ck3_save": "my_save",
+    }
+
+
+def test_junit_xml_when_the_game_does_not_start(pytester, run, fake_game):
+    FakeGame.launch_error = RuntimeError("no save")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--junitxml=results.xml").assert_outcomes(errors=2)
+    assert _junit_properties(pytester) == {
+        "ck3_version": "unknown",
+        "puppetking_version": plugin.__version__,
+        "ck3_save": "s",
+    }
+
+
+def test_junit_xml_is_unchanged_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--junitxml=results.xml").assert_outcomes(skipped=2)
+    assert _junit_properties(pytester) == {}
+
+
+@pytest.mark.parametrize("args", [(), ("-p", "no:junitxml")])
+def test_run_without_junit_xml(pytester, run, fake_game, args):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", *args).assert_outcomes(passed=2)
+    assert not (pytester.path / "results.xml").exists()

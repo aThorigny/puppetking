@@ -302,6 +302,29 @@ Pass `--ck3-fail-on-mod-loading-errors` to check the lines written while loading
 
 CK3 recreates `error.log` on every launch and writes errors as the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up. Because the game writes asynchronously, a line triggered near the end of one test can appear during the next test; likewise, lines written while a test that does not use `game` is running are attributed to the next test that uses `game`.
 
+## JUnit XML for CI
+
+Most CI services read test results as JUnit XML, which pytest writes itself:
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --junitxml=results.xml
+```
+
+When the run launches the game, the plugin adds three properties to the test suite: the version of the game (`unknown` when it cannot be read), the version of Puppet King, and the name of the save, without its folder. They are written even when the game does not start.
+
+```xml
+<testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2">
+  <properties>
+    <property name="ck3_version" value="1.21.1.1" />
+    <property name="puppetking_version" value="0.2.0" />
+    <property name="ck3_save" value="MyMod_Test_1066_09_15" />
+  </properties>
+  <!-- one testcase element per test -->
+</testsuite>
+```
+
+Crusader Kings III must be installed on the machine that runs the tests, so GitHub's hosted runners cannot run them: use a self-hosted Windows runner. On a hosted runner, leave `--run-game` out; the game tests are then skipped and your other tests still run.
+
 ## What the Guardian Protects
 
 Before launching the game, Puppet King backs up your player files: the loaded save, autosaves, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json` and `console_history.txt`. At the end of the run it closes the game, moves the saves made by the tests into the output folder, and puts every changed player file back.
