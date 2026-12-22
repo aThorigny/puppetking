@@ -153,7 +153,7 @@ def test_no_remote_resource_and_logo_credit(tmp_path: Path):
 
     assert not re.search(r"""(?:src|href)\s*=\s*["']?\s*(?:https?:)?//""", page)
     assert not re.search(r"url\(|@import|fetch\(|XMLHttpRequest|WebSocket", page)
-    assert "Lorc" in page and "game-icons.net" in page and "CC BY 3.0" in page
+    assert "icon by Lorc (https://game-icons.net/1x1/lorc/puppet.html), CC BY 3.0" in page
 
 
 def test_paths_are_cleaned(tmp_path: Path):
