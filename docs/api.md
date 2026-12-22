@@ -1133,13 +1133,103 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 
 ---
 
+## `read_values`
+
+```python
+def read_values(
+    save: Save | str | os.PathLike[str],
+    values: Mapping[str, Sequence[str | int] | Callable[[Save], Any]],
+) -> dict[str, Any]
+```
+
+Read several named values from one save, in the order given. A path is opened, then closed; an open `Save` stays open. Each entry is a path for [`Save.raw`](#saveraw), a `("character", id, field)` shortcut where `id` can be `"player"`, or a function receiving the open `Save`. Entries are checked before the save is opened. Raises `TypeError` or `ValueError` for an invalid entry and `SavePathError` for a value that is not in the save, with the name of the entry as a note. Guide: [Checking and Following Values](values.md).
+
+---
+
+## `check_snapshot`
+
+```python
+def check_snapshot(
+    values: Mapping[str, Any],
+    reference: str | os.PathLike[str],
+    *,
+    update: bool = False,
+    tolerance: float | Mapping[str, float] = 0.0,
+    received: str | os.PathLike[str] | None = None,
+) -> Literal["matched", "created", "updated"]
+```
+
+Compare `values` with the reference text file `reference`. In pytest, use the [`ck3_snapshot`](#reference-files-ck3_snapshot) fixture instead.
+
+- `values`: names mapped to numbers, text, booleans, `None`, lists, sets, mappings, a `Character`, or parsed save blocks. Nested values get one line each, named `me > skills > diplomacy`.
+- `update`: `False` never writes to `reference`. `True` writes it when it is missing or different, and leaves a matching file untouched.
+- `tolerance`: largest accepted difference between two numbers, for all values or per name.
+- `received`: file that gets the values read when the check fails, and is removed once the check passes.
+- Raises **`SnapshotError`** (a subclass of `AssertionError`) when the reference is missing or different, listing up to 12 differences; **`SnapshotFormatError`** (a subclass of `ValueError`) when an existing file is not a snapshot (it is never replaced, even with `update=True`) or, without `update`, has a line that cannot be read; `TypeError` or `ValueError` for values that cannot be written and for an invalid tolerance.
+
+---
+
+## `track_values`, `track_saves`, and `Track`
+
+### `track_values`
+
+```python
+def track_values(
+    game: Game,
+    values: Mapping[str, Sequence[str | int] | Callable[[Save], Any]],
+    *,
+    days: int,
+    every: int = 30,
+    csv: str | os.PathLike[str] | None = None,
+    keep_saves: bool = False,
+    name: str = "track",
+    max_points: int = 100,
+    printer: Callable[[str], None] | None = None,
+) -> Track
+```
+
+Advance `game` by `days` days and read `values` (same form as [`read_values`](#read_values)) at the start, then every `every` days, then at the end. Each point writes a full save, reads it, and deletes it unless `keep_saves=True`; see [What It Costs](values.md#what-it-costs).
+
+- Each value must be a single number, text, boolean, or `None`; anything else raises `TypeError`.
+- A value missing at the first point raises `SavePathError` before any advance. Missing later, it is `None`. `"player"` is the character played at the first point, for the whole track.
+- `csv`: file written point by point, replaced if it exists.
+- `name`: start of the save names (`<name>_001_1066_9_15.ck3`). An existing file is never overwritten.
+- `printer`: receives the messages about cost and missing values. Default: print them.
+- Raises `ValueError` when more than `max_points` points are asked for, before anything is sent to the game, and `TrackError` when `keep_saves=True` and the disk is too small for the saves to come.
+
+### `track_saves`
+
+```python
+def track_saves(
+    saves: Iterable[str | os.PathLike[str]],
+    values: Mapping[str, Sequence[str | int] | Callable[[Save], Any]],
+) -> Track
+```
+
+Build a `Track` from existing saves, sorted by in-game date, without the game. Raises `TrackError` when a save has no date or two saves have the same one.
+
+### `Track`
+
+| Member | Meaning |
+|---|---|
+| `track[name]` | List of the values of `name`, `None` where there was none. |
+| `names` | Names followed, in order. |
+| `dates` | In-game date of each point. |
+| `points` | List of `TrackPoint(date, day, values)`; `day` counts from the first point. |
+| `to_csv(path)` | Write a UTF-8 (with BOM) CSV file with the columns `date`, `day`, then one per value; return its path. |
+| `to_svg(path, names=None, *, title=None)` | Write an SVG line chart with one panel per value; return its path. `names` selects and orders the panels. Raises `ValueError` when there is no number to draw. |
+
+`TrackError` is a subclass of `RuntimeError`.
+
+---
+
 ## pytest plugin
 
 ```bash
 pip install "puppetking[pytest]"
 ```
 
-The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture and these options:
+The `[pytest]` extra only installs pytest itself. The plugin is registered by any install of `puppetking`, through the `pytest11` entry point, and pytest then loads it in every project of that environment (see [Loading and turning off the plugin](#loading-and-turning-off-the-plugin)). It adds the `game` and `fresh_save` markers, a `game` fixture, a [`ck3_snapshot`](#reference-files-ck3_snapshot) fixture, and these options:
 
 | Option | Meaning |
 |---|---|
@@ -1157,6 +1247,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save (needs the screen extra). A test that then passes is flaky, and the run still fails. Default: `0`. See [Testing a Mod with pytest](pytest.md#try-a-failed-test-again---ck3-retries). |
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore the player files and end the run. See [Testing a Mod with pytest](pytest.md#look-around-after-a-failure---ck3-keep-open). |
+| `--ck3-update-snapshots` | Write the reference files of [`ck3_snapshot`](#reference-files-ck3_snapshot) that are missing or different, instead of failing. |
 
 ```python
 def test_console_answers(game):
@@ -1199,13 +1290,21 @@ With `--ck3-retries`, a test tried again is one `TestRecord`: its last attempt, 
 
 The plugin collects `*.ck3test.toml` files as tests that use `game`. See [Running Scenarios with pytest](scenarios.md#running-scenarios-with-pytest).
 
+### Reference files (`ck3_snapshot`)
+
+```python
+ck3_snapshot(values, name=None, *, tolerance=0.0)
+```
+
+Function-scoped fixture that compares `values` with `snapshots/<test file>/<test>.txt`, next to the test file, using [`check_snapshot`](#check_snapshot). `name` (letters, digits, `_`, `-`) tells apart several checks in one test: calling it twice with the same name raises `ValueError`. A missing or different reference fails the test, unless `--ck3-update-snapshots` is passed; the files written are listed at the end of the run. On failure, the values read are written under `<--ck3-output>/snapshots/`. The fixture does not launch the game by itself, so it also works on existing saves. Characters of the test name that do not fit in a file name are replaced, and a short code is then added to keep the name unique. See [Snapshots](values.md#snapshots).
+
 ### Loading and turning off the plugin
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
 
 - the options above, listed in `pytest --help`;
 - the `game` and `fresh_save` markers;
-- the `game`, `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` fixtures.
+- the `game`, `ck3_save`, `ck3_output`, `ck3_mods`, `ck3_options` and `ck3_snapshot` fixtures.
 
 Loading it imports no Windows-only module, and a project that uses no marker and no fixture named `game` is not affected in practice. Watch for these cases:
 

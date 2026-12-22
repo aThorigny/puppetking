@@ -38,10 +38,19 @@ _EXPORTS = {
     "Screen": "screen",
     "text_matches": "screen",
     "Series": "series",
+    "SnapshotError": "snapshot",
+    "SnapshotFormatError": "snapshot",
+    "check_snapshot": "snapshot",
     "SoftCheck": "soft_check",
     "SoftCheckError": "soft_check",
     "soft_checks": "soft_check",
     "read_status": "status",
+    "read_values": "save_values",
+    "Track": "track",
+    "TrackError": "track",
+    "TrackPoint": "track",
+    "track_saves": "track",
+    "track_values": "track",
 }
 
 __all__ = [
@@ -62,18 +71,27 @@ __all__ = [
     "SavePathError",
     "Screen",
     "Series",
+    "SnapshotError",
+    "SnapshotFormatError",
     "SoftCheck",
     "SoftCheckError",
+    "Track",
+    "TrackError",
+    "TrackPoint",
     "WaitTimeout",
     "__version__",
     "check_load",
+    "check_snapshot",
     "find_exe",
     "find_user_dir",
     "is_game_running",
     "read_status",
+    "read_values",
     "save_date",
     "soft_checks",
     "text_matches",
+    "track_saves",
+    "track_values",
 ]
 
 if TYPE_CHECKING:
@@ -93,11 +111,14 @@ if TYPE_CHECKING:
     from .save import Save
     from .save_diff import Change, SaveDiff
     from .save_errors import SaveError, SaveFormatError, SavePathError
+    from .save_values import read_values
     from .save_views import Character
     from .screen import CaptureEntry, Screen, text_matches
     from .series import Series
+    from .snapshot import SnapshotError, SnapshotFormatError, check_snapshot
     from .soft_check import SoftCheck, SoftCheckError, soft_checks
     from .status import read_status
+    from .track import Track, TrackError, TrackPoint, track_saves, track_values
 
 
 def __getattr__(name: str) -> object:
