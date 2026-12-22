@@ -1,7 +1,7 @@
 """Command-line entry point for Puppet King.
 
 ``python -m puppetking doctor``, ``estimate`` and ``timings`` never launch the game;
-``run`` launches it once for each scenario file.
+``run`` launches it once for each scenario file, and ``record`` once to record a new one.
 """
 
 from __future__ import annotations
@@ -235,6 +235,55 @@ def run_scenarios(args: argparse.Namespace) -> int:
         return 130
 
 
+def _add_record_parser(subparsers: argparse._SubParsersAction) -> None:
+    from .recorder import DEFAULT_OUTPUT
+
+    rec = subparsers.add_parser(
+        "record",
+        help="Launch the game and write a test from the commands you type in its console",
+    )
+    rec.add_argument("file", help="file to write: <name>.ck3test.toml, or <name>.py")
+    rec.add_argument("--save", required=True, help="starting save, without .ck3")
+    rec.add_argument(
+        "--mod",
+        action="append",
+        default=[],
+        help="mod to enable, e.g. mod/my_mod.mod (repeat for several)",
+    )
+    rec.add_argument("--ai", action="store_true", help="let the AI characters act")
+    rec.add_argument(
+        "--output",
+        default=DEFAULT_OUTPUT,
+        help=f"folder for the saves made while recording (default: {DEFAULT_OUTPUT})",
+    )
+    rec.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/",
+    )
+    rec.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
+
+
+def run_record(args: argparse.Namespace) -> int:
+    """Record a test; ``130`` after Ctrl+C while the game was still loading."""
+    from .recorder import record
+
+    try:
+        return record(
+            args.file,
+            save=args.save,
+            mods=args.mod,
+            ai=args.ai,
+            options=args.option,
+            output=args.output,
+            overwrite=args.overwrite,
+        )
+    except KeyboardInterrupt:
+        sys.stderr.write("Interrupted.\n")
+        return 130
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m puppetking")
     subparsers = parser.add_subparsers(dest="command")
@@ -272,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sta.add_argument("folder", help="series output folder (holds status.json)")
     _add_run_parser(subparsers)
+    _add_record_parser(subparsers)
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -286,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_timings_csv(args.journal, args.output)
     if args.command == "run":
         return run_scenarios(args)
+    if args.command == "record":
+        return run_record(args)
     parser.print_help()
     return 0
 
