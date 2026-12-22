@@ -432,3 +432,19 @@ def test_two_hundred_steps(tmp_path: Path):
     test = _test(steps=[_step(n) for n in range(1, 201)])
 
     assert len(_embedded(render_html(_run(), [test], tmp_path))["tests"][0]["steps"]) == 200
+
+
+def test_captures_to_play_only_when_the_test_has_some(tmp_path: Path):
+    image = tmp_path / "report-files" / "captures" / "a" / "000.webp"
+    with_images = _test("test_a", steps=[_step(image_before=image, image_after=image)])
+    start_only = _test("test_b", image_start=image)
+    without = _test("test_c", steps=[_step()], images="deleted")
+
+    data = report_data(_run(), [with_images, start_only, without], tmp_path)["tests"]
+
+    href = "report-files/captures/a/000.webp"
+    assert (data[0]["steps"][0]["before"], data[0]["steps"][0]["after"]) == (href, href)
+    assert data[1]["image_start"] == href
+    # The page offers the slideshow from these three fields only.
+    assert data[2]["image_start"] is None
+    assert not {"before", "after"} & set(data[2]["steps"][0])

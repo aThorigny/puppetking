@@ -67,6 +67,22 @@ const modeButtons = () =>
       onclick: () => setMode(mode),
     }, R.modes[mode]));
 
+const hasCaptures = (test) =>
+  Boolean(test.image_start) || test.steps.some((step) => step.before || step.after);
+
+const BLINK_MS = 900;
+let blinkTimer = null;
+const stopBlinking = () => {
+  clearInterval(blinkTimer);
+  blinkTimer = null;
+};
+// Both pictures are in the same place and only one is visible, so a change stands out.
+const blinkingPictures = (first, second) => {
+  const pictures = h("div", { class: "pictures blink" }, first, second);
+  blinkTimer = setInterval(() => pictures.classList.toggle("is-second"), BLINK_MS);
+  return pictures;
+};
+
 const stepPictures = (step) => {
   const { before, after } = step;
   const mode = replay.mode;
@@ -85,9 +101,11 @@ const stepPictures = (step) => {
   }
   return [
     h("div", { class: "row", role: "group", "aria-label": R.captures }, modeButtons()),
-    h("div", { class: `pictures ${mode}` },
-      mode !== "after" && showBefore(),
-      mode !== "before" && showAfter()),
+    mode === "blink" && before && after
+      ? blinkingPictures(showBefore(), showAfter())
+      : h("div", { class: mode === "blink" ? "pictures side" : `pictures ${mode}` },
+        mode !== "after" && showBefore(),
+        mode !== "before" && showAfter()),
   ];
 };
 
@@ -242,7 +260,13 @@ const renderReplay = (test) => {
 const append = (node, content) =>
   node.replaceChildren(...[content].flat(Infinity).filter(Boolean));
 const renderStage = () => {
-  if (byId("stage")) append(byId("stage"), stage(replay.test, replay.test.steps[replay.index]));
+  stopBlinking();
+  if (!byId("stage")) return;
+  append(byId("stage"), [
+    stage(replay.test, replay.test.steps[replay.index]),
+    hasCaptures(replay.test) && h("div", { class: "row slideshow-button" },
+      h("button", { type: "button", onclick: () => openSlideshow(replay.test) }, R.playSlideshow)),
+  ]);
 };
 
 const setMode = (mode) => {
@@ -291,6 +315,7 @@ const jumpToStep = (index) => {
 const showList = () => {
   const opened = replay.test;
   replay.test = null;
+  stopBlinking();
   byId("view-replay").hidden = true;
   byId("view-list").hidden = false;
   byId("top").classList.remove("slim");

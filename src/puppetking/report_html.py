@@ -30,7 +30,7 @@ from urllib.parse import quote
 from puppetking.report import RunInfo, TestRecord, _code_fence, _inline_code, _sanitize
 from puppetking.trace import TraceCommand, TraceStep
 
-_SCRIPTS = ("texts.js", "list.js", "replay.js", "main.js")
+_SCRIPTS = ("texts.js", "list.js", "replay.js", "slideshow.js", "main.js")
 _ERROR_LINES_MAX = 50
 _TEXT_MAX = 4000
 

@@ -165,7 +165,7 @@ const TEXT = {
     log: "From debug.log",
     sent: "Sent to the game",
     probe: "  (probe)",
-    modes: { side: "Side by side", before: "Before", after: "After" },
+    modes: { side: "Side by side", before: "Before", after: "After", blink: "Blink" },
     captures: "Captures",
     before: "Before",
     after: "After",
@@ -184,6 +184,18 @@ const TEXT = {
     capturesDeleted: "No captures kept for this test",
     capturesDeletedHelp:
       "Captures are kept for failed tests only. Run with --ck3-trace=on to keep them all.",
+    playSlideshow: "Play slideshow",
   },
   reloads: (count, time) => `${count} ${count === 1 ? "test" : "tests"} reloaded, ${time}`,
+  slideshow: {
+    previous: "Previous",
+    next: "Next",
+    play: "Play",
+    pause: "Pause",
+    speed: "Speed",
+    speeds: { slow: "Slow", normal: "Normal", fast: "Fast" },
+    start: "Start of the test",
+    step: (number, total, kind) => `Step ${number} of ${total}: ${kind}`,
+    noImage: "No screen capture at this point",
+  },
 };
