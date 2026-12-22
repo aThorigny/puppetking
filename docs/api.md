@@ -99,9 +99,9 @@ Type a command into the console and wait for confirmation.
 
 Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` with `probe=True` (and therefore appears in `report.md` marked `(probe)`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
 
-Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
+Raises `ValueError` if `command` is empty or contains a character that the console cannot take (line break, tab, other control or invisible character, emoji), or `PilotError` on timeout or process exit.
 
-A console `save` that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), a name with a path, or the name of a save that already exists in `save games` without a backup. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
+A command that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), with a path, or with the name of a save that already exists in `save games` without a backup, or written in another way than `save <name>`; `autosave` and `pause_and_save_on` (the game would choose the file). Whether the console takes `;` as a separator is not measured `[?]`, so each part around a `;` is checked as a command, and a `save` must be alone on its line; a `;` in the text of an effect stays allowed. To save on a given date, use [`Game.advance_to`](#gameadvance_to) then `Game.save`. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
 
 #### `Game.response`
 

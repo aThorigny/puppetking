@@ -35,6 +35,7 @@ from . import dates, keys, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
 from .save import _HEADER_RE
+from .console_rules import can_be_typed
 
 if TYPE_CHECKING:
     from .series import Series
@@ -838,20 +839,26 @@ class Game:
         is confirmed through ``console_history.txt`` like any other. The
         separator is also recorded in ``self.history`` with ``probe=True``.
 
-        Refuses a ``save`` command that could overwrite a player save: without a name,
-        with a path, or with the name of a save that has no backup.
+        Refuses a command that could overwrite a player save: ``save`` without a name,
+        with a path, or with the name of a save that has no backup; ``autosave`` and
+        ``pause_and_save_on``; and any of them next to a ``;``. Characters that the console
+        cannot take, such as a line break, a tab, or an emoji, raise ``ValueError``.
         """
         with self._timed("run", command):
             self._run(command, timeout, probe=False)
 
     def _run(self, command: str, timeout: float = 15, probe: bool = False) -> None:
-        if "\n" in command or not command.strip():
-            raise ValueError("expected a single non-empty line command")
+        if not command.strip() or not can_be_typed(command):
+            raise ValueError(
+                "expected a single non-empty line command, without tabs, emoji, "
+                "or invisible characters"
+            )
         refusal = self.guardian.why_not_save(command, [entry.command for entry in self.history])
         if refusal is not None:
             raise PilotError(
                 f"command {command!r} not sent: {refusal}; "
-                'use game.save("<new name>") instead, which moves the save to the output folder'
+                'use game.save("<new name>") instead, which moves the save to the output folder '
+                "(after game.advance_to(<date>) to save on a given date)"
             )
         self._ensure_alive()
         target = command.strip()

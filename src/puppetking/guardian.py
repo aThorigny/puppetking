@@ -29,6 +29,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .console_rules import SAVE_COMMANDS, command_word, split_commands
 from .safe_move import fingerprint as _fingerprint
 from .safe_move import move_file, record_run_save
 
@@ -175,13 +176,21 @@ class Guardian:
         return guardian
 
     def why_not_save(self, command: str, typed: Iterable[str] = ()) -> str | None:
-        """Return why a console ``save`` could destroy a player save, or ``None`` if it cannot.
+        """Return why ``command`` could destroy a player save, or ``None`` if it cannot.
 
         Only the loaded save and the autosaves have a backup. ``typed`` are the console
         commands already sent during the run, which may write their own saves again.
         """
+        parts = split_commands(command)
+        for word in map(command_word, parts):
+            if word in SAVE_COMMANDS and word != "save":
+                return f"with {word}, the game chooses the file and may overwrite one of your saves"
+            if word == "save" and ";" in command:
+                return "'save' next to a ';' may be read as a command: type it alone on its line"
         name = _console_save_name(command)
         if name is None:
+            if "save" in map(command_word, parts):
+                return "a console save must be written 'save <name>'"
             return None
         if not name:
             return "without a name, the game chooses the file and may overwrite one of your saves"

@@ -25,6 +25,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import dates
+from .console_rules import (
+    EXIT_COMMANDS,
+    LOAD_COMMANDS,
+    SAVE_COMMANDS,
+    can_be_typed,
+    command_word,
+    split_commands,
+)
 from .save_errors import SaveError
 from .toml_lines import KeyPath, key_lines, nearest_line
 
@@ -612,18 +620,30 @@ class _Reader:
         return True
 
     def _command(self, path: KeyPath, command: str) -> str | None:
-        """Refuse the commands that a step does better (they would lose track of the date)."""
-        word, _, rest = command.partition(" ")
-        rest = rest.strip()
-        if word.casefold() == "tick_day":
+        """Refuse the commands that a step does better, also after a ``;``."""
+        if not can_be_typed(command):
+            self.problem(
+                path,
+                "the console cannot take an emoji or an invisible character",
+                f"run = {_toml(''.join(ch for ch in command if can_be_typed(ch)))}",
+            )
+            return None
+        if all(self._command_part(path, part) for part in split_commands(command)):
+            return command
+        return None
+
+    def _command_part(self, path: KeyPath, command: str) -> bool:
+        word = command_word(command)
+        rest = " ".join(command.split(None, 1)[1:]).strip()
+        if word == "tick_day":
             days = rest if rest.isdecimal() and int(rest) else "1"
             self.problem(
                 path,
                 "tick_day does not wait for the days to pass",
                 f"advance = {days}",
             )
-            return None
-        if word.casefold() == "save":
+            return False
+        if word == "save":
             # Also without a name: the game would pick one, maybe that of a player's save.
             good = re.sub(r"[^A-Za-z0-9_-]+", "_", rest).strip("_") or "after"
             self.problem(
@@ -631,15 +651,36 @@ class _Reader:
                 "a save written by a console command cannot be checked",
                 f"save = {_toml(good)}",
             )
-            return None
-        if word.casefold() == "run" and not _RUN_FOLDER_FILE_RE.fullmatch(rest.strip('"')):
+            return False
+        if word in SAVE_COMMANDS:
+            self.problem(
+                path,
+                f"with {word}, the game chooses the file and may overwrite one of your saves",
+                'save = "after", in its own step',
+            )
+            return False
+        if word in LOAD_COMMANDS:
+            self.problem(
+                path,
+                f"{word} is refused: a scenario only plays its starting save",
+                "reload = true, to go back to the starting save",
+            )
+            return False
+        if word in EXIT_COMMANDS:
+            self.problem(
+                path,
+                f"{word} would close the game before the end of the test",
+                "remove this step: the game is closed after the last one",
+            )
+            return False
+        if word == "run" and not _RUN_FOLDER_FILE_RE.fullmatch(rest.strip('"')):
             self.problem(
                 path,
                 "run <file> only runs a file of the run folder of the CK3 user directory",
                 'name the file from inside that folder: run = "run my_event.txt"',
             )
-            return None
-        return command
+            return False
+        return True
 
     def _date(self, path: KeyPath, value: Any) -> str | None:
         if isinstance(value, str):
