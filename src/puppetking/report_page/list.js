@@ -104,7 +104,42 @@ const showFailureSave = (test) => {
   dialog.showModal();
 };
 
+let messageTimer;
+const say = (text) => {
+  byId("message").textContent = text;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => byId("message").replaceChildren(), 3500);
+};
+
+const showSummary = (test) => {
+  const dialog = byId("copy-dialog");
+  const text = h("textarea", { readonly: true, rows: 12, "aria-labelledby": "copy-dialog-title" });
+  text.value = test.summary;
+  dialog.replaceChildren(
+    h("h2", { id: "copy-dialog-title" }, TEXT.copy.title),
+    h("p", null, TEXT.copy.intro),
+    text,
+    closeButton(dialog),
+  );
+  dialog.showModal();
+  text.focus();
+  text.select();
+  text.scrollTop = 0;
+};
+
+// Browsers can refuse the clipboard: the text is then shown, already selected.
+const copySummary = async (test) => {
+  try {
+    await navigator.clipboard.writeText(test.summary);
+  } catch {
+    showSummary(test);
+    return;
+  }
+  say(TEXT.copied);
+};
+
 const failureActions = (test) => [
+  h("button", { type: "button", onclick: () => copySummary(test) }, TEXT.copySummary),
   test.failure_save &&
     h("button", { type: "button", onclick: () => showFailureSave(test) }, TEXT.showFailureSave),
 ];
@@ -164,6 +199,69 @@ const testRow = (test) => h("div", { class: "test" }, testSummary(test));
 const hasFailureBox = (test) => isFailure(test) && !(run.launch_error && test.outcome === "error");
 const testItem = (test) => h("li", null, testRow(test), hasFailureBox(test) && failureBox(test));
 const inListOrder = () => [...tests.filter(isFailure), ...tests.filter((t) => !isFailure(t))];
+
+const FILTERS = {
+  all: () => true,
+  failed: isFailure,
+  passed: (test) => test.outcome === "passed",
+  skipped: (test) => test.outcome === "skipped",
+};
+const shownTests = { filter: "all", query: "" };
+const searchedText = (test) =>
+  [test.file, test.name, ...test.commands].join("\n").toLowerCase();
+
+const applyFilters = (items) => {
+  const query = shownTests.query.trim().toLowerCase();
+  let shown = 0;
+  for (const { test, node, text } of items) {
+    const match = FILTERS[shownTests.filter](test) && text.includes(query);
+    node.hidden = !match;
+    if (match) shown += 1;
+  }
+  for (const button of document.querySelectorAll("#filters button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === shownTests.filter));
+  }
+  byId("shown-count").textContent = TEXT.shown(shown, items.length);
+  byId("nothing-found").hidden = shown > 0;
+};
+
+const listControls = (items) => {
+  const search = h("input", {
+    type: "search",
+    id: "search",
+    "aria-label": TEXT.search,
+    placeholder: TEXT.search,
+    oninput: () => {
+      shownTests.query = search.value;
+      applyFilters(items);
+    },
+  });
+  const filterButton = (name) =>
+    h("button", {
+      type: "button",
+      "data-filter": name,
+      onclick: () => {
+        shownTests.filter = name;
+        applyFilters(items);
+      },
+    }, `${TEXT.filter[name]} ${tests.filter(FILTERS[name]).length}`);
+  const showAll = () => {
+    Object.assign(shownTests, { filter: "all", query: "" });
+    search.value = "";
+    applyFilters(items);
+    search.focus();
+  };
+  return [
+    h("div", { class: "row controls" },
+      search,
+      h("div", { class: "row", id: "filters", role: "group", "aria-label": TEXT.filters },
+        Object.keys(FILTERS).map(filterButton))),
+    h("p", { class: "soft small", id: "shown-count", role: "status" }),
+    h("p", { class: "notice", id: "nothing-found", hidden: true },
+      TEXT.nothingFound, " ",
+      h("button", { type: "button", onclick: showAll }, TEXT.showAll)),
+  ];
+};
 
 const section = (title, ...content) =>
   h("details", null, h("summary", null, title), ...content);
@@ -235,7 +333,12 @@ const renderList = () => {
   } else if (!tests.length) {
     list.append(h("p", null, TEXT.noTestRecorded));
   }
+  const items = inListOrder().map((test) =>
+    ({ test, node: testItem(test), text: searchedText(test) }));
+  const withControls = items.length > 0 && !run.launch_error;
+  if (withControls) list.append(...listControls(items));
   list.append(
-    h("ul", { class: "tests", id: "tests" }, inListOrder().map(testItem)),
+    h("ul", { class: "tests", id: "tests" }, items.map((item) => item.node)),
     h("section", { id: "sections" }, bottomSections()));
+  if (withControls) applyFilters(items);
 };

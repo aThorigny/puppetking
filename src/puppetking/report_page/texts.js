@@ -62,6 +62,18 @@ const TEXT = {
     ],
   },
   close: "Close",
+  search: "Search tests and commands",
+  filters: "Show",
+  filter: { all: "All", failed: "Failed", passed: "Passed", skipped: "Skipped" },
+  shown: (shown, total) => `${shown} of ${total} ${total === 1 ? "test" : "tests"} shown`,
+  nothingFound: "No test matches.",
+  showAll: "Show all tests",
+  copySummary: "Copy summary",
+  copied: "Summary copied",
+  copy: {
+    title: "Failure summary",
+    intro: "Copy this text into a bug report. It has no image and no folder path.",
+  },
   launch: {
     label: "Launch error",
     help: "Fix the cause, then run the tests again. Tests that needed the game could not run.",

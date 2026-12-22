@@ -46,6 +46,7 @@ button, .button {
   text-decoration: none;
   cursor: pointer;
 }
+button[aria-pressed="true"] { background: var(--pick); border-color: var(--gold); font-weight: 600; }
 button:hover, .button:hover { border-color: var(--ink); }
 .button.go { background: var(--wine); color: #fff; border-color: var(--wine); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -89,6 +90,15 @@ header dd { font-weight: 600; overflow-wrap: anywhere; }
 main { padding-block: 24px 56px; }
 
 /* List of tests */
+.controls { margin-bottom: 8px; }
+#search {
+  flex: 1 1 220px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--bg);
+}
 .tests > li { border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 72px; }
 .test {
   display: grid;
@@ -152,6 +162,28 @@ dialog {
 dialog::backdrop { background: #0009; }
 dialog > * + * { margin-top: 12px; }
 dialog ol { list-style: decimal; padding-inline-start: 24px; }
+textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--panel);
+  font: 14px/1.5 var(--mono);
+}
+#message {
+  position: fixed;
+  inset: auto 0 18px;
+  z-index: 9;
+  width: fit-content;
+  max-width: 92vw;
+  margin: auto;
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bg);
+}
+#message:empty { padding: 0; }
 
 @media (max-width: 900px) {
   .failure { grid-template-columns: minmax(0, 1fr); padding: 14px; }

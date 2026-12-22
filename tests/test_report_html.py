@@ -34,9 +34,7 @@ def _step(number: int = 1, kind: str = "run", label: str = "effect x = 1", **fie
 
 
 def _test(name: str = "test_event", outcome: str = "passed", **fields) -> TestRecord:
-    return TestRecord(
-        nodeid=f"tests/test_mod.py::{name}", outcome=outcome, duration=2.0, **fields
-    )
+    return TestRecord(nodeid=f"tests/test_mod.py::{name}", outcome=outcome, duration=2.0, **fields)
 
 
 def _embedded(page: str) -> dict:
@@ -239,3 +237,62 @@ def test_large_run_stays_small(tmp_path: Path):
     path = write_html_report(tmp_path / "report.html", _run(), tests)
 
     assert path.stat().st_size < 10_000_000
+
+
+def test_commands_to_search_leave_out_probes_and_repeats(tmp_path: Path):
+    test = _test(
+        commands=["effect a = 1", "effect debug_log_date = yes", "effect a = 1", "run x.txt"],
+        command_probes=[False, True],
+        steps=[_step(label="effect a = 1"), _step(2, label="never confirmed"), _step(3, "save")],
+    )
+    data = report_data(_run(), [test], tmp_path)
+
+    assert data["tests"][0]["commands"] == [
+        "effect a = 1",
+        "run x.txt",
+        "never confirmed",
+    ]
+
+
+def test_summary_of_a_failed_test(tmp_path: Path):
+    run = _run(game_version="1.21.1.1")
+    test = _test(
+        outcome="failed",
+        error=f"assert ``` in {Path.home() / 'mod.txt'}",
+        steps=[_step(1), _step(2, "save", "save after", date_after="1066.10.18")],
+        failed_step=2,
+        game_errors=[f"bad file {tmp_path / 'x.txt'}"],
+        failure_capture=tmp_path / "shot.webp",
+    )
+    summary = report_data(run, [test, _test("test_ok")], tmp_path)["tests"]
+
+    assert summary[1]["summary"] is None
+    assert summary[0]["summary"] == (
+        "`tests/test_mod.py::test_event`: failed\n"
+        "\n"
+        "- Game version: 1.21.1.1\n"
+        "- Failed in a check after step 2 of 2: `save after`\n"
+        "- In-game date: 1066.10.18\n"
+        "\n"
+        "Error:\n"
+        "\n"
+        "````text\n"
+        f"assert ``` in {summary[0]['error'].removeprefix('assert ``` in ')}\n"
+        "````\n"
+        "\n"
+        "New game errors:\n"
+        "\n"
+        "```text\n"
+        "bad file x.txt\n"
+        "```\n"
+    )
+    assert str(Path.home()) not in summary[0]["summary"]
+    assert "shot.webp" not in summary[0]["summary"]
+
+
+def test_summary_without_step_or_version(tmp_path: Path):
+    test = _test(outcome="error", error=None)
+
+    assert report_data(_run(), [test], tmp_path)["tests"][0]["summary"] == (
+        "`tests/test_mod.py::test_event`: error\n\n- Game version: unknown\n"
+    )

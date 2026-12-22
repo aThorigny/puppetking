@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from puppetking.report import RunInfo, TestRecord, _sanitize
+from puppetking.report import RunInfo, TestRecord, _code_fence, _inline_code, _sanitize
+from puppetking.trace import TraceStep
 
 _SCRIPTS = ("texts.js", "list.js", "main.js")
 _ERROR_LINES_MAX = 50
@@ -160,9 +161,60 @@ def _run_data(run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
     }
 
 
-def _test_data(test: TestRecord, output_dir: Path, clean: _Clean) -> dict[str, Any]:
+def _failed_step(test: TestRecord) -> TraceStep | None:
+    return next((step for step in test.steps if step.number == test.failed_step), None)
+
+
+def _searched_commands(test: TestRecord, clean: _Clean) -> list[str]:
+    """Commands of the test without the probes sent by Puppet King, each one once."""
+    probes = test.command_probes
+    sent = [
+        clean(command)
+        for index, command in enumerate(test.commands)
+        if not (index < len(probes) and probes[index])
+    ]
+    # A command that the game never confirmed is only known by the label of its step.
+    sent.extend(step.label for step in test.steps if step.kind in ("run", "response"))
+    return list(dict.fromkeys(sent))
+
+
+def _fenced(text: str) -> list[str]:
+    fence = _code_fence(text)
+    return [f"{fence}text", text, fence]
+
+
+def _summary(test: TestRecord, run: RunInfo, clean: _Clean) -> str | None:
+    """Markdown summary of a failed test, to paste in an issue; ``None`` for other tests."""
+    if test.outcome not in ("failed", "error"):
+        return None
+    lines = [
+        f"{_inline_code(clean(test.nodeid))}: {test.outcome}",
+        "",
+        f"- Game version: {_text(run.game_version, clean) or 'unknown'}",
+    ]
+    failed = _failed_step(test)
+    if failed is not None:
+        where = "Failed at" if test.failed_in_step else "Failed in a check after"
+        label = _inline_code(_shorten(failed.label or failed.kind))
+        lines.append(f"- {where} step {failed.number} of {len(test.steps)}: {label}")
+        date = failed.date_after or failed.date_before
+        if date:
+            lines.append(f"- In-game date: {date}")
+    error = _text(test.error, clean)
+    if error:
+        lines.extend(["", "Error:", "", *_fenced(error)])
+    if test.game_errors:
+        errors = _lines(test.game_errors, clean)
+        shown = list(errors["shown"])
+        if errors["more"]:
+            shown.append(f"... and {errors['more']} more line(s)")
+        lines.extend(["", "New game errors:", "", *_fenced("\n".join(shown))])
+    return "\n".join(lines) + "\n"
+
+
+def _test_data(test: TestRecord, run: RunInfo, output_dir: Path, clean: _Clean) -> dict[str, Any]:
     file, separator, name = test.nodeid.partition("::")
-    failed = next((step for step in test.steps if step.number == test.failed_step), None)
+    failed = _failed_step(test)
     slow = any(step.slow for step in test.steps) or any(timing.slow for timing in test.timings)
     return {
         "name": clean(name if separator else test.nodeid),
@@ -174,6 +226,8 @@ def _test_data(test: TestRecord, output_dir: Path, clean: _Clean) -> dict[str, A
         "fresh_save": test.fresh_save is not None and test.fresh_save.status != "failed",
         "skip_reason": _text(test.skip_reason, clean),
         "error": _text(test.error, clean),
+        "commands": _searched_commands(test, clean),
+        "summary": _summary(test, run, clean),
         "step_count": len(test.steps),
         "failed_step": failed.number if failed is not None else None,
         "failed_in_step": failed is not None and test.failed_in_step,
@@ -191,7 +245,7 @@ def report_data(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> dict
     clean = _cleaner(Path(output_dir))
     return {
         "run": _run_data(run, Path(output_dir), clean),
-        "tests": [_test_data(test, Path(output_dir), clean) for test in tests],
+        "tests": [_test_data(test, run, Path(output_dir), clean) for test in tests],
     }
 
 
