@@ -448,7 +448,7 @@ def compare(
 | `arms` | *(required)* | One function per case, called right after the reload (`None` does nothing). It must not advance time. The first arm is the baseline; a single arm is only described. |
 | `measure` | *(required)* | Called at the end of each run. Returns a non-empty dict of finite numbers, `True`/`False` (1 and 0), or `None` for a missing value. |
 | `days` | *(required)* | Days to advance between the preparation and the measure (`0` or more). The date is checked. |
-| `repeat` | `10` | Runs per arm. Fewer than 5 give no conclusion. |
+| `repeat` | `10` | Runs per arm. Fewer than 5 give no conclusion. With the AI off, runs of one arm are copies of each other `[T]`: 2 are enough to check it. |
 | `vary_start` | `0` | Days added before the preparation at each new round. Adds one run that checks whether the game replays the same chance. |
 | `path` | `None` | JSON Lines results file, continued when it exists. By default, a new file in `game.output`. |
 | `printer` | standard output | Receives the cost, one line per run, and the warnings. |

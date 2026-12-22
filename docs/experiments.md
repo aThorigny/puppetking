@@ -4,7 +4,7 @@ Does an event really bring in more gold over a year? Does a mod slow the game do
 
 See also the [API Reference](api.md#compare-and-compare_launches), [Reading and Checking Saves](saves.md), and the [Documentation Index](README.md).
 
-> **Not run in the game yet `[?]`.** This part has only been tested with a fake game. In particular, nobody has measured whether CK3 draws the same random events again after a save is reloaded. Read [Does the game replay the same chance?](#does-the-game-replay-the-same-chance) first.
+> **Read this first `[T]`.** With the AI off, which is the default of `Game.launch`, the game replays **exactly the same history** each time the same save is reloaded, and also after a new launch (CK3 1.21.1.1, 22 December 2026). Repeating a run then adds nothing: ten runs are ten copies. Puppet King detects it and gives no conclusion. With the AI on, it is not measured yet `[?]`. See [Does the game replay the same chance?](#does-the-game-replay-the-same-chance).
 
 ## A First Experiment
 
@@ -29,7 +29,7 @@ with Game.launch("MyThrowaway_1066_09_15", output="results") as game:
         arms={"control": None, "gift": give_gold},
         measure=read_player,
         days=360,
-        repeat=10,
+        repeat=2,     # the AI is off: the second run only checks that it is a copy
         path="results/gift.jsonl",
     )
 
@@ -46,7 +46,7 @@ This example is also in [`examples/compare_gold.py`](../examples/compare_gold.py
 
 ## Know the Cost First
 
-Reloading took 36 to 72 s each time it was measured ([Measured Game Facts](measured-facts.md)). Two arms repeated 10 times need 20 reloads: **12 to 24 minutes for the reloads alone**. Puppet King prints this before it starts, then the time left after each run.
+Reloading took 36 to 72 s each time it was measured ([Measured Game Facts](measured-facts.md)). Two arms repeated 10 times, for runs that differ, need 20 reloads: **12 to 24 minutes for the reloads alone**. Puppet King prints this before it starts, then the time left after each run.
 
 Each reload borrows the mouse several times and needs the `screen` extra and the English user interface: see [What Reloading Needs](pytest.md#what-reloading-needs). Run long experiments when you do not use the computer.
 
@@ -54,7 +54,7 @@ With the AI on, event windows for the played character can block a long advance 
 
 ## Reading the Result
 
-The numbers below are invented.
+With the AI off, expect `identical runs, no conclusion`: the difference shown is exact for this save and these days, and says nothing about other ones. The rest of this section is about runs that do differ. The numbers below are invented.
 
 ```text
 | Measure | Arm | Runs | Mean | Median | Min | Max |
@@ -95,7 +95,15 @@ The interval inverts a permutation test on the difference of the means: it keeps
 
 ## Does the Game Replay the Same Chance?
 
-Ten identical runs are not ten measurements. If CK3 draws the same random events again after a reload, repeating shows the same history ten times. Whether it does is not known yet `[?]`, and it may depend on the AI or on the game version.
+Ten identical runs are not ten measurements. If CK3 draws the same random events again after a reload, repeating shows the same history ten times.
+
+| Setup | Does the same history come back? |
+|---|---|
+| AI off, save reloaded in the same launch | Yes, 5 runs out of 5 `[T]` |
+| AI off, a new launch for each run | Yes, 3 runs out of 3, and the same history as after a reload `[T]` |
+| AI on (`Game.launch(..., ai=True)`) | Not known `[?]`: only one run could be finished |
+
+Measured on one save, over 360 days in observe mode, by comparing every living character of the saves (CK3 1.21.1.1). Another version of the game may behave differently.
 
 `compare` checks this in every experiment by comparing the runs made in the same conditions (`result.replayed`). When they all give exactly the same values, it says so during the run, gives no interval, and concludes `identical runs, no conclusion`. Then either the game replays the same chance, or your values do not depend on chance. To find out, also measure something that usually changes, such as the gold of several characters.
 
@@ -103,6 +111,7 @@ The game could also replay the same chance only sometimes. Then a few runs are c
 
 If the game does replay the same chance:
 
+- `repeat=2` is enough: the second run only confirms the replay;
 - the difference shown is real for that one history, but nothing says how much of it is due to chance;
 - compare the arms from **several starting saves**, one experiment per save;
 - `vary_start=1` prepares each new round one day later. It shows whether the difference holds on other days, but it does **not** create independent runs: an arm that changes nothing follows the same history, read a few days later. One extra run checks whether the game replays the same chance, and the notes give the range of the difference over the start days. If that check run fails, nothing tells copies from measurements, so the result is `replay not checked, no conclusion`.
@@ -140,6 +149,8 @@ result = compare_launches(
 )
 print(result)
 ```
+
+A new launch does not bring new chance either: with the AI off, the same save gives the same history after each launch `[T]`. Repeating is useful here for the speed of the game, which can vary from one launch to the next, not for what happens in it.
 
 Each function receives the output folder of the run and must pass it to `Game.launch`. The game is closed after each run. If the player files may not be fully restored after a run, the experiment stops before the next launch: follow [Save Safety and Crash Recovery](safety.md).
 

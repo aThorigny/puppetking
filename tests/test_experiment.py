@@ -249,8 +249,8 @@ def test_the_cost_is_announced_first_and_the_time_left_after_each_run(
     run(FakeGame(tmp_path), repeat=10)
     assert lines[0].startswith("20 runs to do.")
     assert "12 min to 24 min in total" in lines[0]
-    assert lines[2].startswith("[1/20] control, round 1: gold=")
-    assert lines[2].endswith(" - about 19 min left")
+    assert lines[3].startswith("[1/20] control, round 1: gold=")
+    assert lines[3].endswith(" - about 19 min left")
     assert "left" not in lines[-1]
 
 
@@ -325,8 +325,24 @@ def test_identical_runs_are_not_presented_as_separate_measurements(tmp_path, run
     text = str(result)
     assert CLEAR not in text
     assert "count as one measurement per arm" in text
+    assert "The AI was off" in text
+    assert [i for i, line in enumerate(lines) if "repeat=2 is enough" in line] == [1]
     warnings = [i for i, line in enumerate(lines) if line.startswith("WARNING")]
-    assert warnings == [6], "once, as soon as both arms were repeated"
+    assert warnings == [7], "once, as soon as both arms were repeated"
+
+
+def test_identical_runs_with_the_ai_on_are_not_explained_by_the_ai(tmp_path, run, lines) -> None:
+    game = FakeGame(tmp_path, replay=True)
+    game.process.args.remove("-disable_ai")
+    text = str(run(game))
+    assert "The AI was off" not in text
+    assert "To tell the two cases apart" in text
+    assert not any("The AI is off" in line or "the AI is off" in line for line in lines)
+
+
+def test_no_note_about_the_ai_for_two_runs(tmp_path, run, lines) -> None:
+    run(FakeGame(tmp_path, replay=True), repeat=2)
+    assert not any("the AI is off" in line for line in lines)
 
 
 def test_varied_runs_are_not_reported_as_replayed(tmp_path, run, lines) -> None:

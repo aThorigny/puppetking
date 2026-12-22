@@ -3,6 +3,10 @@
 Usage:
     python examples/compare_gold.py "MyThrowaway_1066_09_15"
 
+The AI is off, so the game replays the same history after each reload: the second
+run only checks that it is a copy of the first, and the result holds for this save
+alone. Start again from other saves to know more (see docs/experiments.md).
+
 Use a throwaway, non-Ironman save with a played character. Every run reloads the
 save: the mouse is borrowed several times, so leave the computer alone. Needs
 ``pip install "puppetking[screen]"`` and the English user interface. Run the
@@ -17,7 +21,7 @@ from puppetking import Game, Save, compare
 SAVE_NAME = "MySave"  # fallback when no save name is given on the command line
 OUTPUT_DIR = Path("results")
 DAYS = 360
-REPEAT = 5
+REPEAT = 2
 
 
 def give_gold(game: Game) -> None:

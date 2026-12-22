@@ -46,7 +46,7 @@ Runnable scripts demonstrating Puppet King workflows. `pip` does not install the
   ```
 
   See [`docs/values.md`](../docs/values.md).
-- [`compare_gold.py`](compare_gold.py) — Repeats a year from the same save, 5 times with a gift of 100 gold and 5 times without, prints the comparison, and writes a CSV file. Each run reloads the save, so expect at least 6 to 12 minutes for the reloads alone (requires `pip install "puppetking[screen]"` and the English user interface; not run in the game yet):
+- [`compare_gold.py`](compare_gold.py) — Repeats a year from the same save, twice with a gift of 100 gold and twice without, prints the comparison, and writes a CSV file. Each run reloads the save, so expect at least 3 to 5 minutes for the reloads alone (requires `pip install "puppetking[screen]"` and the English user interface; not run in the game yet):
 
   ```bash
   python examples/compare_gold.py "MyThrowaway_1066_09_15"

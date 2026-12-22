@@ -315,18 +315,25 @@ class Experiment:
 
     def _replay_notes(self) -> list[str]:
         if self.replayed:
+            cause = (
+                "The AI was off, and in that case the game replays the same chance after a "
+                "reload or a new launch (measured on CK3 1.21.1.1). "
+                if self.setup.get("ai") is False
+                else "Either the game replays the same chance after a reload, or these values do "
+                "not depend on chance. "
+            )
             out = [
-                "Runs made in the same conditions gave exactly the same values. Either the game "
-                "replays the same chance after a reload, or these values do not depend on chance. "
+                f"Runs made in the same conditions gave exactly the same values. {cause}"
                 "Repeating adds nothing here: the runs count as one measurement per arm, and "
                 "nothing says how much of a difference is due to chance."
             ]
             if not self.setup["vary_start"]:
-                out.append(
-                    "To tell the two cases apart, also measure a value that usually changes, "
-                    "such as the gold of several characters. To go further, compare the arms "
-                    "from several starting saves."
-                )
+                if self.setup.get("ai") is not False:
+                    out.append(
+                        "To tell the two cases apart, also measure a value that usually changes, "
+                        "such as the gold of several characters."
+                    )
+                out.append("To go further, compare the arms from several starting saves.")
                 return out
             out.append(
                 "Starting later does not make the runs independent: an arm that changes nothing "
@@ -526,6 +533,12 @@ def compare(
             f"{RELOAD_SECONDS[1]} s per run when it was measured: {low} to {high} in total, "
             "plus the days to advance and the measures."
         )
+        if setup["ai"] is False and repeat > 2 and not vary_start:
+            printer(
+                "Note: the AI is off. The game then replays the same chance after each reload "
+                "(measured on CK3 1.21.1.1), so the runs of one arm should be copies of each "
+                "other: repeat=2 is enough to check it."
+            )
     return _run_all(experiment, repeat, one_run, printer, lambda: _exit_reason(game))
 
 
