@@ -14,6 +14,7 @@ of points small::
             every=30,
             csv="results/stress.csv",
         )
+    track.to_svg("results/stress.svg")
 
 :func:`track_saves` builds the same table from saves that already exist, without the
 game. This module imports no Windows-only module.
@@ -100,6 +101,26 @@ class Track:
             writer = _CsvRows(stream, self.names)
             for point in self.points:
                 writer.add(point)
+        return target
+
+    def to_svg(
+        self,
+        path: str | os.PathLike[str],
+        names: Iterable[str] | None = None,
+        *,
+        title: str | None = None,
+    ) -> Path:
+        """Write an SVG line chart with one panel per value and return its path.
+
+        ``names`` selects and orders the panels (default: every value holding numbers).
+        See :func:`puppetking.track_chart.render_svg`.
+        """
+        from .track_chart import render_svg
+
+        text = render_svg(self, names, title)
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
         return target
 
 
