@@ -137,6 +137,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
 | Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
 | Tests sans code, dans un petit fichier TOML : `python -m puppetking run` ([Scénarios](docs/scenarios.md), en anglais) | — |
+| Enregistrer un test : tapez vos commandes dans la console du jeu et obtenez le fichier de scénario, `python -m puppetking record` ([Enregistrement](docs/recording.md), en anglais) | — |
 
 Seules la capture d'écran et l'OCR demandent `pip install "puppetking[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.
 

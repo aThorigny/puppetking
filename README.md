@@ -137,6 +137,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | HTML and Markdown test reports, with a step-by-step replay of failed tests ([Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md)) | — |
 | Offline save reading (`Save`, `Character`, `Save.diff`) & soft checks ([Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md)) | — |
 | Tests without code, in a small TOML file: `python -m puppetking run` ([Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md)) | — |
+| Record a test: type commands in the game console and get the scenario file, `python -m puppetking record` ([Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md)) | — |
 
 Only screen capture and OCR require `pip install "puppetking[screen]"`; mouse loans and named shortcuts use only the Python standard library.
 

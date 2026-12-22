@@ -41,6 +41,8 @@ See also [Getting Started](getting-started.md) (installation, first run), [Testi
 
 The result of each step is printed, and the saves and `report.md` go to `puppetking-results/gold_event/`. A ready-made file is in [`examples/scenarios/`](../examples/scenarios/sample_effect.ck3test.toml).
 
+You can also [record a scenario](recording.md): type the commands in the game console, and Puppet King writes the file.
+
 ### How to Write the File
 
 - One setting per line: `key = value`.

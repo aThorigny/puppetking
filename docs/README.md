@@ -6,6 +6,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 
 - [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
 - [Testing a Mod Without Writing Code](scenarios.md) — describe a test in a small `.ck3test.toml` file, check it, and run it with `python -m puppetking run` or pytest.
+- [Recording a Test](recording.md) — type commands in the game console and get the matching scenario file or Python script with `python -m puppetking record`.
 - [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
 - [Reading the HTML Report](report.md) — finding a failed test in `report.html`, replaying it step by step, choosing a `--ck3-trace` mode, and what to know before you share a report.
 - [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, and reading `error.log`.
