@@ -42,7 +42,7 @@ Sur le web, ce problème est réglé depuis longtemps. Des outils comme **Playwr
 Comme Playwright, il veut être deux choses à la fois :
 
 - 🧪 **Un outil simple de tests de bout en bout** pour les créateurs de mods et de contenus, pour travailler plus vite, avec plus de contrôle et plus de sérénité.
-- 🤖 **Une porte d'entrée sûre pour les agents d'IA** qui veulent piloter et observer le jeu : des scripts Python aujourd'hui, un [serveur MCP](ROADMAP.md#later) demain.
+- 🤖 **Une porte d'entrée sûre pour les agents d'IA** qui veulent piloter et observer le jeu : avec des scripts Python ou par le [serveur MCP](docs/mcp.md) optionnel, dans les limites que vous fixez.
 
 ## À qui s'adresse-t-il ?
 

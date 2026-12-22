@@ -42,7 +42,7 @@ On the web, this problem was solved long ago. Tools like **Playwright** and **Se
 Like Playwright, it is meant to be two things at once:
 
 - 🧪 **A simple end-to-end testing tool** for mod and content creators, so they can work faster, with more control and more peace of mind.
-- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, starting with Python scripts today and an [MCP server](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#later) tomorrow.
+- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, from Python scripts or through the optional [MCP server](https://github.com/aThorigny/puppetking/blob/main/docs/mcp.md), with limits you set.
 
 ## Who Is It For?
 

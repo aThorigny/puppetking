@@ -1,7 +1,8 @@
 """Command-line entry point for Puppet King.
 
-Only two commands launch the game: ``run``, once for each scenario file, and
-``record``, once to record a new one.
+Only three commands launch the game: ``run``, once for each scenario file,
+``record``, once to record a new one, and ``mcp``, when the connected AI agent
+asks for it.
 """
 
 from __future__ import annotations
@@ -284,7 +285,20 @@ def run_record(args: argparse.Namespace) -> int:
         return 130
 
 
+def run_mcp(argv: list[str]) -> int:
+    """Serve the MCP tools for an AI agent; needs the ``mcp`` extra."""
+    try:
+        from .agent.server import main as serve
+    except ImportError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 1
+    return serve(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["mcp"]:  # its options are declared by the optional module
+        return run_mcp(args_in[1:])
     parser = argparse.ArgumentParser(prog="python -m puppetking")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser(
@@ -323,7 +337,11 @@ def main(argv: list[str] | None = None) -> int:
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
     cleanup_cli.add_commands(subparsers)
-    args = parser.parse_args(argv)
+    subparsers.add_parser(
+        "mcp",
+        help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
+    )
+    args = parser.parse_args(args_in)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
