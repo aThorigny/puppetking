@@ -15,6 +15,7 @@ from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
 from puppetking.guardian import Report
 from puppetking.load_check import LoadCheckResult, check_load
+from puppetking.system_tool import system_tool
 
 _HISTORY_OK_LOG = (
     "[00:00:10] [pdx_mod.cpp:100]: My Mod|mod/my_mod.mod|Enabled\n"
@@ -204,7 +205,7 @@ def test_check_load_timeout_kills_process_restores_and_raises(tmp_path, monkeypa
     with pytest.raises(PilotError, match=r"did not exit after 12 s: terminated, player files"):
         check_load(output=output, timeout=12)
 
-    assert killed == [["taskkill", "/PID", "4321", "/F"]]
+    assert killed == [[system_tool("taskkill"), "/PID", "4321", "/F"]]
     assert settings.read_text(encoding="utf-8") == "original-settings"
     assert not (output / "_guardian_backup").exists()
 
@@ -229,7 +230,7 @@ def test_check_load_keyboard_interrupt_kills_restores_and_reraises(tmp_path, mon
     with pytest.raises(KeyboardInterrupt):
         check_load(output=output)
 
-    assert killed == [["taskkill", "/PID", "4321", "/F"]]
+    assert killed == [[system_tool("taskkill"), "/PID", "4321", "/F"]]
     assert settings.read_text(encoding="utf-8") == "original-settings"
     assert not (output / "_guardian_backup").exists()
 
@@ -254,7 +255,7 @@ def test_check_load_double_timeout_skips_restore_and_keeps_backups(tmp_path, mon
     with pytest.raises(PilotError, match="restore skipped"):
         check_load(output=output, timeout=10)
 
-    assert killed == [["taskkill", "/PID", "4321", "/F"]]
+    assert killed == [[system_tool("taskkill"), "/PID", "4321", "/F"]]
     assert settings.read_text(encoding="utf-8") == "modified-during-run"
     assert (output / "_guardian_backup").exists()
 

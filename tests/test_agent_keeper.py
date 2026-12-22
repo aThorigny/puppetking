@@ -12,6 +12,7 @@ from agent_fakes import START, FakeBackend, make_user_dir, player_files
 
 from puppetking.agent import keeper
 from puppetking.guardian import Guardian
+from puppetking.system_tool import system_tool
 
 
 @pytest.fixture
@@ -154,7 +155,7 @@ def test_end_game_checks_the_name_of_the_process(monkeypatch):
     calls = []
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: calls.append(args))
     keeper._end_game(12)
-    assert calls == [["taskkill", "/PID", "12", "/FI", "IMAGENAME eq ck3.exe", "/F"]]
+    assert calls == [[system_tool("taskkill"), "/PID", "12", "/FI", "IMAGENAME eq ck3.exe", "/F"]]
 
 
 def test_main_refuses_other_arguments():

@@ -1,0 +1,34 @@
+"""Tests for the full paths of the Windows tools."""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from puppetking import game
+from puppetking.system_tool import system_tool
+
+
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        (r"D:\Win", r"D:\Win\System32\taskkill.exe"),
+        ("", r"C:\Windows\System32\taskkill.exe"),
+    ],
+)
+def test_full_path_in_the_system_folder(monkeypatch, root, expected):
+    monkeypatch.setenv("SystemRoot", root)
+    assert system_tool("taskkill") == expected
+
+
+def test_tasklist_is_started_with_its_full_path(monkeypatch):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="ck3.exe 4242")
+
+    monkeypatch.setattr(game.subprocess, "run", run)
+    assert game.is_game_running()
+    assert calls[0][0] == system_tool("tasklist")

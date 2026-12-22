@@ -17,6 +17,7 @@ from puppetking.agent import keeper as keeper_mod  # noqa: E402
 from puppetking.agent.driver import GameBackend  # noqa: E402
 from puppetking.agent.policy import Policy  # noqa: E402
 from puppetking.agent.session import AgentSession, SessionError  # noqa: E402
+from puppetking.system_tool import system_tool  # noqa: E402
 
 REAL_SLEEP = time.sleep
 
@@ -88,7 +89,7 @@ def machine(tmp_path, monkeypatch):
         return SimpleNamespace(pid=77, returncode=0, poll=lambda: state.exit, wait=wait)
 
     def run(args, **kwargs):
-        if args[0] == "taskkill":
+        if args[0] == system_tool("taskkill"):
             state.exit, state.started = 0, False
         return SimpleNamespace(stdout="", returncode=0)
 

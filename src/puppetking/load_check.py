@@ -24,6 +24,7 @@ from pathlib import Path
 from .debug_log import DebugLog
 from .game import PilotError, _missing_mods, find_exe, find_user_dir, is_game_running
 from .guardian import Guardian, Report
+from .system_tool import system_tool
 
 _HISTORY_DONE_MARKER = "Completed running through post-history."
 
@@ -90,7 +91,7 @@ def _wait_exit(proc: subprocess.Popen, timeout: float) -> int:
 def _terminate(proc: subprocess.Popen, guardian: Guardian) -> None:
     """Force-terminate CK3 and wait up to 60 s for it to exit."""
     subprocess.run(  # noqa: S603  fixed argument list, no shell
-        ["taskkill", "/PID", str(proc.pid), "/F"],  # noqa: S607  Windows tool on PATH
+        [system_tool("taskkill"), "/PID", str(proc.pid), "/F"],
         check=False,
         capture_output=True,
     )

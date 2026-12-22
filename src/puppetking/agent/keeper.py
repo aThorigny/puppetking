@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ..guardian import ROOT_FILES, Guardian, Report
+from ..system_tool import system_tool
 
 RECORD_NAME = "agent_session.json"
 LOCK_NAME = "agent_recovery.lock"
@@ -173,7 +174,7 @@ def recover_all(output: Path, *, is_running: Callable[[], bool]) -> list[Leftove
 def _end_game(pid: int) -> None:
     """End the game started by this session; the name filter guards against a reused PID."""
     subprocess.run(  # noqa: S603  fixed argument list, no shell
-        ["taskkill", "/PID", str(pid), "/FI", "IMAGENAME eq ck3.exe", "/F"],  # noqa: S607
+        [system_tool("taskkill"), "/PID", str(pid), "/FI", "IMAGENAME eq ck3.exe", "/F"],
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
