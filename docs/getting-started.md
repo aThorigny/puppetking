@@ -141,6 +141,7 @@ CK3 expects `run/` files to be saved in UTF-8 with BOM, so save your own effect 
 ## Next Steps
 
 - Browse all runnable examples in [`examples/README.md`](../examples/README.md).
+- Write a test without code: [Testing a Mod Without Writing Code](scenarios.md).
 - Read the full [API Reference](api.md).
 - Review [Save Safety and Crash Recovery](safety.md) and [Keyboard Handling](keyboard.md).
 - Check [Frequently Asked Questions](faq.md) for Ironman, mods, Steam Cloud, and game updates.

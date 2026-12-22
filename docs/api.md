@@ -1195,6 +1195,10 @@ When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) i
 
 With `--ck3-retries`, a test tried again is one `TestRecord`: its last attempt, numbered `attempt`, with the failed ones before it in `earlier_attempts`. Its `outcome` is `"flaky"` unless the last attempt failed too, and `last_outcome` says how that attempt ended (`"passed"`, `"skipped"`, or `"interrupted"` by Ctrl+C).
 
+### Scenario files
+
+The plugin collects `*.ck3test.toml` files as tests that use `game`. See [Running Scenarios with pytest](scenarios.md#running-scenarios-with-pytest).
+
 ### Loading and turning off the plugin
 
 Python entry points cannot depend on an extra, so the plugin is active wherever `puppetking` and `pytest` are installed together, even in a project that never uses Puppet King. In every pytest run of that environment it adds:
@@ -1249,3 +1253,9 @@ python -m puppetking status FOLDER
 ```
 
 Print the progress of a series from `FOLDER/status.json`, with a `stale` line when the run is no longer alive. Returns `1` when there is no readable `status.json`.
+
+```bash
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output DIR] [--option=OPTION ...] [--series NAME] [--no-failure-save]
+```
+
+Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
