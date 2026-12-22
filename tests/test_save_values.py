@@ -127,7 +127,8 @@ def test_invalid_entries_are_refused_before_opening_the_save(values, error, mess
 
 def test_import_loads_no_windows_module():
     code = (
-        "import sys, puppetking.save_values;"
+        # Python itself may load winreg at startup on Windows
+        "import sys; sys.modules.pop('winreg', None); import puppetking.save_values;"
         "sys.exit(any(m in sys.modules for m in ('winreg', 'puppetking.game')))"
     )
     done = subprocess.run([sys.executable, "-c", code], check=False)  # noqa: S603

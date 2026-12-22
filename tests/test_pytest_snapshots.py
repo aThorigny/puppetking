@@ -123,7 +123,9 @@ def test_file_names():
 
 def test_import_loads_no_windows_module():
     code = (
-        "import sys, puppetking.pytest_plugin, puppetking.pytest_snapshots;"
+        # Python itself may load winreg at startup on Windows
+        "import sys; sys.modules.pop('winreg', None);"
+        "import puppetking.pytest_plugin, puppetking.pytest_snapshots;"
         "sys.exit(any(m in sys.modules for m in ('winreg', 'puppetking.game')))"
     )
     done = subprocess.run([sys.executable, "-c", code], check=False)  # noqa: S603
