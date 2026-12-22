@@ -4326,3 +4326,146 @@ def test_steps_and_captures_of_a_real_game_object(tmp_path, monkeypatch):
     ]
     failure = collector.failures["t.py::a"]
     assert (failure.step, failure.in_step) == (5, True)
+
+
+# --- Record of output files & cleanup before a launch --------------------------
+
+
+def _game_with_output(tmp_path) -> Game:
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    return Game(
+        _FakeRunningProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        "1066.9.15",
+    )
+
+
+def test_save_is_recorded(tmp_path, monkeypatch):
+    from puppetking.output_files import check_file, read_record
+
+    game = _game_with_output(tmp_path)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        game,
+        "run",
+        lambda cmd: _write(game.guardian.saves_dir / "a.ck3", "meta_date=1066.9.15\n"),
+    )
+    game.save("a")
+    (entry,) = read_record(game.output)
+    assert (entry.path, entry.kind) == ("a.ck3", "save")
+    assert check_file(game.output, entry) is None
+
+
+def test_save_survives_a_record_that_cannot_be_written(tmp_path, monkeypatch):
+    game = _game_with_output(tmp_path)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        game,
+        "run",
+        lambda cmd: _write(game.guardian.saves_dir / "a.ck3", "meta_date=1066.9.15\n"),
+    )
+
+    def _fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(game_mod.output_files, "record_file", _fail)
+    assert game.save("a").is_file()
+    log = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "a.ck3 not recorded: OSError: disk full" in log
+
+
+def test_close_records_captures_but_not_the_saves_it_moves(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from puppetking.output_files import read_record
+
+    game = _game_with_output(tmp_path)
+    game.process = _FakeStoppedProcess()
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    game.guardian.saves_dir.mkdir(parents=True)
+    game.guardian.protect()
+    _write(game.guardian.saves_dir / "synced_from_cloud.ck3", "player")
+    _write(game.output / "captures" / "failure_1.png", "png")
+    game.screen = SimpleNamespace(
+        captures=[SimpleNamespace(path=game.output / "captures" / "failure_1.png")],
+        close=lambda: None,
+    )
+    game.close()
+    assert (game.output / "synced_from_cloud.ck3").is_file()
+    assert [entry.path for entry in read_record(game.output)] == ["captures/failure_1.png"]
+
+
+def _old_run(output: Path, monkeypatch, *names: str) -> None:
+    """Record one ended run per name in ``output``."""
+    from puppetking import output_files
+
+    for i, name in enumerate(names):
+        _write(output / name, name)
+        run = (os.getpid(), f"2026120{i + 1}-100000-7", 1.0)
+        monkeypatch.setattr(output_files, "_current", run)
+        output_files.record_file(output, output / name, "save")
+
+
+def _prepare_launch(tmp_path, monkeypatch) -> Path:
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "missing_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    return (tmp_path / "out").resolve()
+
+
+def test_launch_cleans_the_output_only_when_asked(tmp_path, monkeypatch):
+    from puppetking.cleanup import CleanupPolicy
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    _old_run(output, monkeypatch, "a.ck3", "b.ck3")
+    for cleanup in (None, CleanupPolicy()):
+        with pytest.raises(PilotError, match="failed to launch"):
+            Game.launch("my_save", output=output, cleanup=cleanup)
+        assert (output / "a.ck3").is_file()
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output, cleanup=CleanupPolicy(max_runs=1))
+    assert not (output / "a.ck3").exists()
+    assert (output / "b.ck3").is_file()
+
+
+def test_launch_never_cleans_a_folder_that_was_not_restored(tmp_path, monkeypatch):
+    from puppetking.cleanup import CleanupPolicy
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    _old_run(output, monkeypatch, "a.ck3", "b.ck3")
+    _write(output / "_guardian_backup" / "snapshot.json", "{}")
+    _write(output / "_guardian_backup" / "save games" / "autosave.ck3", "the only copy")
+    with pytest.raises(FileExistsError):
+        Game.launch("my_save", output=output, cleanup=CleanupPolicy(max_runs=1))
+    assert (output / "a.ck3").is_file()
+    assert (output / "_guardian_backup" / "save games" / "autosave.ck3").is_file()
+    assert "cleanup skipped" in (output / "pilot_log.txt").read_text(encoding="utf-8")
+
+
+def test_a_failed_cleanup_does_not_stop_the_launch(tmp_path, monkeypatch):
+    from puppetking import cleanup as cleanup_mod
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    _old_run(output, monkeypatch, "a.ck3")
+
+    def _fail(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cleanup_mod, "run_cleanup", _fail)
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output, cleanup=cleanup_mod.CleanupPolicy(max_runs=1))
+    log = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "cleanup skipped: RuntimeError: boom" in log
+
+
+def test_launch_with_cleanup_and_no_output_yet(tmp_path, monkeypatch):
+    from puppetking.cleanup import CleanupPolicy
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output, cleanup=CleanupPolicy(max_runs=1))

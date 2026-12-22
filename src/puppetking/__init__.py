@@ -14,6 +14,11 @@ from typing import TYPE_CHECKING
 __version__ = "0.2.0"
 
 _EXPORTS = {
+    "CleanupPlan": "cleanup",
+    "CleanupPolicy": "cleanup",
+    "CleanupResult": "cleanup",
+    "plan_cleanup": "cleanup",
+    "run_cleanup": "cleanup",
     "Game": "game",
     "HistoryEntry": "game",
     "PilotError": "game",
@@ -57,6 +62,9 @@ __all__ = [
     "CaptureEntry",
     "Change",
     "Character",
+    "CleanupPlan",
+    "CleanupPolicy",
+    "CleanupResult",
     "Game",
     "Guardian",
     "HistoryEntry",
@@ -85,8 +93,10 @@ __all__ = [
     "find_exe",
     "find_user_dir",
     "is_game_running",
+    "plan_cleanup",
     "read_status",
     "read_values",
+    "run_cleanup",
     "save_date",
     "soft_checks",
     "text_matches",
@@ -95,6 +105,13 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
+    from .cleanup import (
+        CleanupPlan,
+        CleanupPolicy,
+        CleanupResult,
+        plan_cleanup,
+        run_cleanup,
+    )
     from .game import (
         Game,
         HistoryEntry,
