@@ -37,8 +37,14 @@ MAX_COMMAND_LENGTH = 500
 _COMMAND_WORD_RE = re.compile(r"[A-Za-z0-9_.]+")
 _RUN_FILE_RE = re.compile(r"[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*\.txt")
 _SAVE_NAME_RE = re.compile(r"[A-Za-z0-9_\-]{1,64}")
+_NOT_IN_SAVE_NAME = re.compile(r'[/\\:"\x00-\x1f]|\.\.')
 # Device names that Windows resolves in any folder, whatever the extension.
 _WINDOWS_DEVICES = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])", re.IGNORECASE)
+
+
+def _is_save_name(name: str) -> bool:
+    """Return True if ``name`` can only be a file directly inside ``save games``."""
+    return bool(name.strip()) and _NOT_IN_SAVE_NAME.search(name) is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +74,7 @@ class Policy:
         if not self.saves:
             raise PolicyError("allow at least one save, for example --save MyTest_1066_09_15")
         for pattern in self.saves:
-            if not pattern.strip() or any(ch in pattern for ch in '/\\:"') or ".." in pattern:
+            if not _is_save_name(pattern):
                 raise PolicyError(
                     f"not a save name: {pattern!r} (name inside 'save games', without a folder)"
                 )
@@ -97,7 +103,12 @@ class Policy:
         return self.mouse != "keyboard_only"
 
     def allows_save(self, name: str) -> bool:
-        """Return True if ``name`` (without ``.ck3``) matches one of the allowed saves."""
+        """Return True if ``name`` (without ``.ck3``) matches one of the allowed saves.
+
+        A name with a folder never matches, whatever the patterns.
+        """
+        if not _is_save_name(name):
+            return False
         folded = name.casefold()
         return any(fnmatch.fnmatchcase(folded, pattern.casefold()) for pattern in self.saves)
 

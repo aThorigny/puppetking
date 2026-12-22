@@ -90,6 +90,17 @@ def test_invalid_limits(tmp_path, changes):
         make(tmp_path, **changes)
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["", " ", "PK_/../Mine", "PK_\\..\\Mine", "PK_x/Mine", "PK_x:Mine", 'PK_"x', "PK_..", "PK_\n"],
+)
+@pytest.mark.parametrize("pattern", ["PK_*", "*"])
+def test_a_starting_save_is_a_plain_name(tmp_path, pattern, name):
+    policy = make(tmp_path, saves=(pattern,))
+    assert policy.allows_save("PK_my test-1.0")
+    assert not policy.allows_save(name)
+
+
 def test_saves_days_and_mods(tmp_path):
     policy = make(tmp_path, max_days=30, mods=("mod/a.mod", "mod/b.mod"))
     assert policy.allows_save("pk_test") and not policy.allows_save("MyRealCampaign")

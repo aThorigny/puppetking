@@ -72,6 +72,13 @@ def test_one_operation_at_a_time(session):
     assert finish(session.submit("other", "other", lambda: 5)) == 5
 
 
+@pytest.mark.parametrize("name", ["MyRealCampaign", "PK_Test/../MyRealCampaign", ""])
+def test_a_save_that_is_not_allowed_is_not_launched(session, name):
+    with pytest.raises(PolicyError, match="not allowed"):
+        session.launch(name, False, ())
+    assert session.running() is None and session.folder is None
+
+
 def test_close_stops_a_running_operation(session):
     launch(session)
     inside = threading.Event()
