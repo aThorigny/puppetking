@@ -208,6 +208,7 @@ def test_timeout_must_be_positive(player, capsys):
 def test_default_streams(player, loader):
     out = io.StringIO()
     args = main_mod.argparse.Namespace(
+        command="errors",
         baseline=None, save_baseline=None, overwrite=False, no_mods=True, mod=None,
         output="o", timeout=5,
     )

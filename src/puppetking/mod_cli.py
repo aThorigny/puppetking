@@ -1,12 +1,13 @@
-"""Command line that loads mods to look for problems: ``errors``.
+"""Command lines that load mods to look for problems: ``errors`` and ``find-mod``.
 
-It launches the game without a window, in a separate user folder: the player's mod list and
+They launch the game without a window, in a separate user folder: the player's mod list and
 saves are never written to.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -15,7 +16,17 @@ from pathlib import Path
 from typing import TextIO
 
 from .error_baseline import Comparison, compare, read_baseline, write_baseline
-from .error_groups import ErrorGroup, group_errors, without_time
+from .error_groups import ErrorGroup, group_errors, signature, without_time
+from .mod_search import Trial, find_smallest_group
+from .mod_trials import (
+    Journal,
+    TrialResult,
+    Trials,
+    dependencies,
+    describe_result,
+    fewest_launches_left,
+    mod_fingerprint,
+)
 from .mods import ModDescriptorError
 from .separate_load import (
     ModInfo,
@@ -85,6 +96,57 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
         help="close the game if it is still loading after that long (default: %(default)s)",
     )
 
+    find = subparsers.add_parser(
+        "find-mod",
+        help="Find which mods make the game crash, or write an error, while loading",
+        description=(
+            "Launch the game again and again without a window, with fewer and fewer mods, to "
+            "find the smallest group with which it crashes while loading (or writes the error "
+            "given with --error). Your mod list and your saves are never written to. Press "
+            "Ctrl+C to stop; the same command goes on later. Exit code: 0 when a group is "
+            "found, 1 when there is no sure answer, 2 on an error."
+        ),
+    )
+    find.add_argument(
+        "--error",
+        default=None,
+        metavar="TEXT",
+        help="look for this text in error.log instead of a crash (line numbers do not matter)",
+    )
+    find.add_argument(
+        "--mod",
+        action="append",
+        default=None,
+        metavar="mod/NAME.mod",
+        help="mod to test instead of your current mod list (repeat for all, in load order)",
+    )
+    find.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        metavar="mod/NAME.mod",
+        help="mod that stays loaded in every launch (repeat for several)",
+    )
+    find.add_argument(
+        "--without",
+        action="append",
+        default=[],
+        metavar="mod/NAME.mod",
+        help="mod to leave out, for example one already found (repeat for several)",
+    )
+    find.add_argument(
+        "--output",
+        default="puppetking-results/find-mod",
+        help="folder for the journal and the logs (default: %(default)s)",
+    )
+    find.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=600,
+        metavar="SECONDS",
+        help="close the game if it is still loading after that long (default: %(default)s)",
+    )
+
 
 def run_command(
     args: argparse.Namespace, out: TextIO | None = None, err: TextIO | None = None
@@ -95,11 +157,13 @@ def run_command(
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     try:
-        return _run_errors(args, out, err)
+        run = _run_find_mod if args.command == "find-mod" else _run_errors
+        return run(args, out, err)
     except (CommandError, PilotError, PlayerFilesChanged, OSError, ValueError) as exc:
         err.write(f"error: {exc}\n")
     except KeyboardInterrupt:
-        err.write("Stopped.\n")
+        again = " Run the same command to go on." if args.command == "find-mod" else ""
+        err.write(f"Stopped.{again}\n")
         return 130
     return 2
 
@@ -269,3 +333,126 @@ def _load_problem(result) -> str | None:
     if result.missing_mods:
         return f"the game did not load {', '.join(result.missing_mods)}"
     return None
+
+
+def _descriptor(name: str) -> str:
+    try:
+        return normalize_descriptor(name)
+    except ModDescriptorError:
+        return name
+
+
+def _file_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    except FileNotFoundError:
+        return None
+
+
+def _run_find_mod(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from . import game
+
+    if args.error is not None and not signature(args.error):
+        raise CommandError("--error needs a text")
+    player_dir, exe, output = game.find_user_dir(), game.find_exe(), Path(args.output)
+    if output.resolve().is_relative_to(player_dir.resolve()):
+        raise CommandError(f"the output folder cannot be inside the CK3 user folder: {output}")
+    mods, disabled_dlcs = chosen_mods(player_dir, args.mod, err)
+    left_out = {normalize_descriptor(name) for name in args.without}
+    for name in sorted(left_out - {mod.descriptor for mod in mods}):
+        raise CommandError(f"--without {name}: this mod is not in the list to test")
+    mods = [mod for mod in mods if mod.descriptor not in left_out]
+    if not mods:
+        raise CommandError("no mod to test: your current mod list is empty (or use --mod)")
+    names = {mod.descriptor: mod.name for mod in mods}
+    keep = [normalize_descriptor(name) for name in args.keep]
+    for name in keep:
+        if name not in names:
+            raise CommandError(f"--keep {name}: this mod is not in the list to test")
+    needs, warnings = dependencies(mods)
+    for warning in warnings:
+        err.write(f"warning: {warning}\n")
+    conditions = missing_settings(player_dir)
+    if args.mod is None:
+        tested = {mod.descriptor for mod in mods} | left_out
+        unread = [name for name in read_playset(player_dir).mods if _descriptor(name) not in tested]
+        if unread:
+            conditions.append(
+                f"{_count(len(unread), 'mod')} of your list could not be read and "
+                f"{'was' if len(unread) == 1 else 'were'} never loaded: {', '.join(unread)}"
+            )
+    for note in missing_settings(player_dir):
+        err.write(f"warning: {note}\n")
+
+    installed = exe.stat()
+    settings = player_dir / "pdx_settings.txt"
+    journal = Journal(
+        output,
+        {
+            "mods": [[mod.descriptor, mod_fingerprint(player_dir, mod, output)] for mod in mods],
+            "settings": _file_digest(settings),
+            "disabled_dlcs": list(disabled_dlcs),
+            "keep": sorted(set(keep)),
+            "needs": needs,
+            "error": args.error,
+            "game": [installed.st_size, installed.st_mtime_ns],
+        },
+    )
+    journal.open()
+    if journal.moved_to:
+        out.write(f"New search. The earlier one is kept in {journal.moved_to}\n")
+    elif journal.trials:
+        out.write(f"Going on with the search in {output}.\n")
+    problem = "this error" if args.error else "a crash while loading"
+    out.write(
+        f"Looking for {problem} with {_count(len(mods), 'mod')}. The game is launched many times, "
+        "without a window: do not start CK3 meanwhile. Ctrl+C stops, and the same command goes "
+        "on later.\n"
+    )
+
+    def on_start(trial: Trial, number: int, seconds: float | None) -> None:
+        left = fewest_launches_left(trial)
+        time = f", {max(1, round(left * seconds / 60))} min or more" if seconds else ""
+        what = {
+            "all": "the full list",
+            "none": "only the mods to keep" if keep else "no mod",
+            "confirm": "the group found, once more",
+            "others": "the full list without this group",
+        }.get(trial.purpose, f"{trial.suspects} still in question")
+        out.write(
+            f"Launch {number}: {_count(len(trial.mods), 'mod')}, {what} "
+            f"(at best {left} {'launch' if left == 1 else 'launches'} left{time})\n"
+        )
+        out.flush()
+
+    def on_end(trial: Trial, result: TrialResult) -> None:
+        verdict = {"bad": "problem", "good": "no problem", "unknown": "no answer"}[result.outcome]
+        detail = "" if result.outcome == "good" else f" ({result.reason})"
+        known = f"Already done: {_count(len(trial.mods), 'mod')}, " if result.resumed else "  "
+        out.write(f"{known}{verdict}{detail}\n")
+        out.flush()
+
+    trials = Trials(
+        output,
+        journal,
+        player_dir=player_dir,
+        mods=mods,
+        disabled_dlcs=disabled_dlcs,
+        next_folder=next_run_folder,
+        timeout=args.timeout,
+        error=args.error,
+        on_start=on_start,
+        on_end=on_end,
+    )
+    result = find_smallest_group(names, trials, requires=needs, keep=keep)
+    journal.finish(result)
+    lines = describe_result(
+        result, names=names, problem=problem, keep=keep, results=trials.results
+    )
+    if conditions:
+        lines += ["", "Launches made in a separate user folder, with these differences:"]
+        lines += [f"  - {note}" for note in conditions]
+    text = "\n".join(lines)
+    (output / "find-mod-result.txt").write_text(text + "\n", encoding="utf-8")
+    out.write(f"\n{text}\n\nJournal and logs of each launch: {output}\n")
+    return 0 if result.status == "found" else 1

@@ -1,8 +1,8 @@
 """Command-line entry point for Puppet King.
 
 These commands launch the game: ``run``, once for each scenario file, ``record``, once
-to record a new one, ``errors``, once to load the mods, and ``mcp``, when the connected
-AI agent asks for it.
+to record a new one, ``errors`` and ``find-mod``, to load mods, and ``mcp``, when the
+connected AI agent asks for it.
 """
 
 from __future__ import annotations
@@ -360,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_record(args)
     if args.command in ("clean", "unpack"):
         return cleanup_cli.run_command(args)
-    if args.command == "errors":
+    if args.command in ("errors", "find-mod"):
         return mod_cli.run_command(args)
     parser.print_help()
     return 0
