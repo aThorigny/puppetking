@@ -106,6 +106,10 @@ $env:CK3_USER_DIR = "C:/ck3-test/user"
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-option=-userdir=C:/ck3-test/user/
 ```
 
+## Cleaning Old Runs
+
+Deleting the files of old runs is off by default and never touches guardian backups or a file Puppet King did not record. See [Disk Space and Old Runs](disk-space.md).
+
 ## Network Traffic
 
 Puppet King opens no network port and runs no server: progress is shared through the `status.json` file. The only network traffic is the optional outgoing message to a Discord webhook, sent only when you set `PUPPETKING_DISCORD_WEBHOOK` or pass `discord_webhook=` to `Series` (see [Discord Webhook](timing.md#discord-webhook)).

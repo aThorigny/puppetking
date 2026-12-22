@@ -15,6 +15,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.
 - [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
 - [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
+- [Disk Space and Old Runs](disk-space.md) — showing and deleting the files of old runs, size limit, compressed saves, and what a cleanup never touches.
 - [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.
 - [Measured Game Facts](measured-facts.md) — verified game-file facts (`[V]`), in-game measurements (`[T]` on CK3 1.21.1.1), and open measurements (`[?]`).
 - [Frequently Asked Questions](faq.md) — Ironman, multiplayer, Steam achievements, Steam Cloud, macOS/Linux, mods, game updates, and crash recovery.

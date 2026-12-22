@@ -135,6 +135,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
 | Series timing, duration estimates, progress file & optional Discord alerts ([Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md)) | — |
 | HTML and Markdown test reports, with a step-by-step replay of failed tests ([Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md)) | — |
+| Optional cleanup of old runs, with a preview, a size limit & compressed saves ([Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md)) | — |
 | Offline save reading (`Save`, `Character`, `Save.diff`) & soft checks ([Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md)) | — |
 | Tests without code, in a small TOML file: `python -m puppetking run` ([Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md)) | — |
 | Record a test: type commands in the game console and get the scenario file, `python -m puppetking record` ([Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md)) | — |

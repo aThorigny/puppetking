@@ -96,6 +96,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore your files and end the run. See [Look Around After a Failure](#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
 | `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
+| `--ck3-max-runs N`, `--ck3-max-age-days DAYS`, `--ck3-max-size SIZE`, `--ck3-compress` | Before the launch, delete or compress the files of old runs in the output folder. Off by default. See [Disk Space and Old Runs](disk-space.md). |
 | `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
 | `--ck3-update-snapshots` | Write the reference files of `ck3_snapshot` that are missing or different, instead of failing. See [Snapshots](values.md#snapshots). |
 
