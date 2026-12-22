@@ -69,12 +69,14 @@ class CleanupPolicy:
         max_age_days: Delete the files of runs older than this many days.
         max_size: Delete the oldest files until those recorded fit in this size
             (bytes, or a text such as ``"5GB"``).
+        compress: Replace the text saves that are kept with ``.ck3.gz`` archives.
         keep: File name patterns that a cleanup never touches, such as ``"baseline_*"``.
     """
 
     max_runs: int | None = None
     max_age_days: float | None = None
     max_size: int | str | None = None
+    compress: bool = False
     keep: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -93,9 +95,9 @@ class CleanupPolicy:
 
     @property
     def active(self) -> bool:
-        """True when at least one limit is set."""
+        """True when at least one limit is set, or ``compress``."""
         limits = (self.max_runs, self.max_age_days, self.max_size)
-        return any(limit is not None for limit in limits)
+        return self.compress or any(limit is not None for limit in limits)
 
     def keeps(self, entry: OutputFile) -> bool:
         name = entry.name.casefold()
@@ -104,7 +106,7 @@ class CleanupPolicy:
 
 @dataclass(frozen=True)
 class CleanupItem:
-    """A file with the reason why it is deleted or kept."""
+    """A file with the reason why it is deleted, compressed or kept."""
 
     path: str
     size: int
@@ -114,14 +116,17 @@ class CleanupItem:
 
 @dataclass
 class CleanupPlan:
-    """What a cleanup would do. Nothing outside ``delete`` and ``over_size`` is
-    ever touched.
+    """What a cleanup would do. Nothing outside ``delete``, ``compress`` and ``over_size``
+    is ever touched.
 
     Attributes:
         folder: Real path of the output folder.
         blocked: Why nothing can be cleaned at all, or ``None``.
         delete: Files over ``max_runs`` or ``max_age_days``, and unfinished archives.
+        compress: Saves to replace with an archive.
         over_size: Files to delete, in this order, until the rest fits in ``max_size``.
+            Counted without the space that compressing would free, so a cleanup can
+            stop earlier in this list, never later.
         kept: Recorded files left alone although a limit applies to them, or because
             they changed.
         unknown: Saves and archives in the folder that Puppet King did not record.
@@ -132,6 +137,7 @@ class CleanupPlan:
     folder: Path
     blocked: str | None = None
     delete: list[CleanupItem] = field(default_factory=list)
+    compress: list[CleanupItem] = field(default_factory=list)
     over_size: list[CleanupItem] = field(default_factory=list)
     kept: list[CleanupItem] = field(default_factory=list)
     unknown: list[CleanupItem] = field(default_factory=list)
@@ -150,6 +156,7 @@ class CleanupResult:
     folder: Path
     blocked: str | None = None
     deleted: list[CleanupItem] = field(default_factory=list)
+    compressed: list[CleanupItem] = field(default_factory=list)
     kept: list[CleanupItem] = field(default_factory=list)
     freed: int = 0
 
@@ -240,6 +247,8 @@ def plan_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupPlan:
     Raises ``OSError`` when the folder or its record cannot be read, or ``ValueError``
     when it cannot be an output folder.
     """
+    from .save_archive import is_compressible
+
     root = output_files.check_folder(folder)
     plan = CleanupPlan(root)
     if session_in_folder(root):
@@ -265,6 +274,12 @@ def plan_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupPlan:
             plan.delete.append(CleanupItem(entry.path, entry.size, expired[entry.run], entry))
         else:
             remaining.append(entry)
+    if policy.compress:
+        plan.compress = [
+            CleanupItem(entry.path, entry.size, "text save of an earlier run", entry)
+            for entry in remaining
+            if entry.kind == "save" and is_compressible(root / entry.path)
+        ]
     if policy.max_size is not None:
         deleted = {item.path for item in plan.delete}
         total = sum(entry.size for entry in files if entry.path not in deleted)
@@ -319,6 +334,7 @@ class _Run:
         self.root = plan.folder
         self.result = CleanupResult(plan.folder)
         self.total = plan.recorded_size
+        self.archives: dict[str, OutputFile] = {}  # path of a compressed save -> its archive
 
     def log(self, message: str) -> None:
         if output_files.is_plain_or_missing(self.root / "pilot_log.txt"):
@@ -333,7 +349,30 @@ class _Run:
         self.result.kept.append(CleanupItem(item.path, item.size, problem))
         self.log(f"kept {item.path}: {problem}")
 
+    def compress(self, item: CleanupItem) -> None:
+        from .save_archive import ArchiveError, compress_save
+
+        if item.entry is None or self._session_started():
+            return
+        try:
+            archive = compress_save(self.root, item.entry, lambda: session_in_folder(self.root))
+        except (ArchiveError, OSError) as exc:
+            if not self._session_started():
+                self._keep(item, f"not compressed: {exc}")
+            return
+        self.archives[item.path] = archive
+        self.total -= item.size - archive.size
+        self.result.freed += item.size - archive.size
+        self.result.compressed.append(item)
+        self.log(
+            f"compressed {item.path} to {archive.path} "
+            f"({format_size(item.size)} to {format_size(archive.size)})"
+        )
+
     def delete(self, item: CleanupItem) -> None:
+        if item.path in self.archives:
+            archive = self.archives[item.path]
+            item = CleanupItem(archive.path, archive.size, item.reason, archive)
         if item.entry is None or self._session_started():
             return
         problem = remove_file(self.root, item.entry)
@@ -360,7 +399,7 @@ def run_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupResult:
     :func:`plan_cleanup`.
     """
     if not policy.active:
-        raise ValueError("nothing to do: set max_runs, max_age_days or max_size")
+        raise ValueError("nothing to do: set max_runs, max_age_days, max_size or compress")
     root = output_files.check_folder(folder)
     with _lock(root) as alone:
         if not alone:
@@ -372,6 +411,9 @@ def run_cleanup(folder: str | Path, policy: CleanupPolicy) -> CleanupResult:
         for item in plan.delete:
             if run.result.blocked is None:
                 run.delete(item)
+        for item in plan.compress:
+            if run.result.blocked is None:
+                run.compress(item)
         for item in plan.over_size:
             if run.result.blocked is not None or run.total <= policy.max_size:
                 break

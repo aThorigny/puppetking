@@ -128,7 +128,7 @@ def test_without_a_limit_nothing_is_done(out):
     out.add("a.ck3", 900)
     out.add("b.ck3", 1)
     plan = plan_cleanup(out.root, CleanupPolicy())
-    assert plan.delete == plan.over_size == []
+    assert plan.delete == plan.compress == plan.over_size == []
     assert plan.recorded_size == 200
     with pytest.raises(ValueError, match="nothing to do"):
         run_cleanup(out.root, CleanupPolicy())
@@ -138,14 +138,14 @@ def test_a_plan_writes_nothing(out):
     out.add("a.ck3", 9)
     out.add("b.ck3", 1)
     before = {p.name: p.stat().st_mtime_ns for p in out.root.iterdir()}
-    policy = CleanupPolicy(max_runs=1, max_age_days=2, max_size=1)
+    policy = CleanupPolicy(max_runs=1, max_age_days=2, max_size=1, compress=True)
     assert _paths(plan_cleanup(out.root, policy).delete) == ["a.ck3"]
     assert {p.name: p.stat().st_mtime_ns for p in out.root.iterdir()} == before
 
 
 def test_a_folder_without_a_record_is_left_alone(out):
     (out.root / "old.ck3").write_bytes(b"x" * 500)
-    policy = CleanupPolicy(max_runs=1, max_age_days=1, max_size=1)
+    policy = CleanupPolicy(max_runs=1, max_age_days=1, max_size=1, compress=True)
     plan = plan_cleanup(out.root, policy)
     assert _paths(plan.unknown) == ["old.ck3"]
     assert run_cleanup(out.root, policy).deleted == []
@@ -269,10 +269,10 @@ def test_guardian_backups_block_everything(out):
     backup = out.root / "_guardian_backup" / "save games"
     backup.mkdir(parents=True)
     (backup / "autosave.ck3").write_bytes(b"the only copy")
-    policy = CleanupPolicy(max_runs=1, max_size=1)
+    policy = CleanupPolicy(max_runs=1, max_size=1, compress=True)
     plan = plan_cleanup(out.root, policy)
     assert "_guardian_backup" in (plan.blocked or "")
-    assert plan.delete == plan.over_size == []
+    assert plan.delete == plan.compress == plan.over_size == []
     result = run_cleanup(out.root, policy)
     assert result.blocked == plan.blocked
     assert out.names() == {"a.ck3", "last.ck3", "_guardian_backup/save games/autosave.ck3"}
