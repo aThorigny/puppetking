@@ -1154,6 +1154,9 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |
+| `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save (needs the screen extra). A test that then passes is flaky, and the run still fails. Default: `0`. See [Testing a Mod with pytest](pytest.md#try-a-failed-test-again---ck3-retries). |
+| `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
+| `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore the player files and end the run. See [Testing a Mod with pytest](pytest.md#look-around-after-a-failure---ck3-keep-open). |
 
 ```python
 def test_console_answers(game):
@@ -1189,6 +1192,8 @@ def test_gold_is_added(game):
 Tests that use the fixture get the `game` marker, so `-m "not game"` leaves them out. The fixtures `ck3_save`, `ck3_output`, `ck3_mods` and `ck3_options` give the option values.
 
 When `--run-game` is passed, the plugin writes a Markdown report (`report.md`) in the output folder at the end of the session, listing each test's status, duration, commands, failure captures and error. It writes `report.html` next to it from the same data (see [Reading the HTML Report](report.md)); if one of the two cannot be written, the other still is. When the body of a test that uses `game` fails and the screen extra is installed, the plugin captures the screen to `report-files/captures/<test>_failure.webp` and links to it (pass `--ck3-no-failure-capture` to turn this off); without a capture, the report gives the reason. It then saves the game to the output folder (`failure_<test>_<n>.ck3`, waiting at most 120 s per save) and links to it in `report.md` (pass `--ck3-no-failure-save` to turn this off). If the game process has exited, the report notes that no save could be written; if saving fails, the error is recorded in `report.md` and in pytest's output without masking the test failure, and no further failure saves are attempted for the rest of the session.
+
+With `--ck3-retries`, a test tried again is one `TestRecord`: its last attempt, numbered `attempt`, with the failed ones before it in `earlier_attempts`. Its `outcome` is `"flaky"` unless the last attempt failed too, and `last_outcome` says how that attempt ended (`"passed"`, `"skipped"`, or `"interrupted"` by Ctrl+C).
 
 ### Loading and turning off the plugin
 

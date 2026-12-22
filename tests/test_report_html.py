@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from puppetking.guardian import Report
+from puppetking.keep_open import KeptOpen
 from puppetking.report import DiskUsage, FreshSave, RunInfo, TestRecord
 from puppetking.report_html import render_html, report_data, write_html_report
 from puppetking.trace import TraceCommand, TraceStep
@@ -448,3 +449,22 @@ def test_captures_to_play_only_when_the_test_has_some(tmp_path: Path):
     # The page offers the slideshow from these three fields only.
     assert data[2]["image_start"] is None
     assert not {"before", "after"} & set(data[2]["steps"][0])
+
+
+def test_every_attempt_of_a_retried_test_has_its_entry(tmp_path: Path):
+    first = _test(outcome="failed", error="AssertionError: not this time")
+    last = _test(
+        outcome="flaky", last_outcome="passed", attempt=2, earlier_attempts=[first]
+    )
+    kept = KeptOpen("t.py::test_x", 75.0, "you pressed Enter")
+    data = report_data(_run(retries=1, kept_open=kept), [_test("test_a"), last], tmp_path)
+
+    plain, failed, flaky = data["tests"]
+    assert "attempt" not in plain
+    assert (failed["attempt"], failed["superseded"], failed["outcome"]) == (1, True, "failed")
+    assert (flaky["attempt"], flaky["superseded"], flaky["outcome"]) == (2, False, "flaky")
+    assert "not this time" in failed["summary"]
+    assert flaky["summary"] is None
+    assert "1 flaky" in data["run"]["retries"]
+    assert data["run"]["kept_open"]["ended_by"] == "you pressed Enter"
+    assert report_data(_run(), [], tmp_path)["run"]["retries"] is None

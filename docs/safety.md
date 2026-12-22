@@ -46,6 +46,17 @@ When `game.close()` runs (automatically on exiting the `with` block):
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
 6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
 
+## When the Game Is Left Open
+
+With [`--ck3-keep-open`](pytest.md#look-around-after-a-failure---ck3-keep-open), the game stays open after a failed test, and your files are restored only when it closes. Closing the terminal at that moment kills Python at once, so Puppet King first starts a second, invisible Python process that does not belong to the terminal:
+
+- If the run ends normally, this process ends with it and does nothing.
+- If the run is killed (terminal closed, stop button of an editor, Task Manager), it waits until you quit the game, then does the same restore as `game.close()`. The result is written to `pilot_log.txt` in the output folder.
+- It restores nothing while another CK3 is running, as `game.close()` does. The backup is then kept: follow the recovery steps below.
+- If this process cannot start, the game is not left open.
+
+If Windows shuts down or you sign out while the game is open, this process ends too. The backup is then kept, and the recovery steps below apply.
+
 ## Recovery After a Crash or Interrupted Script
 
 If your Python script was killed before `game.close()` ran (or if `close()` refused to restore because another CK3 window was open), your backups remain intact in `<output>/_guardian_backup`.

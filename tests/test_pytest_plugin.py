@@ -2659,3 +2659,466 @@ def test_no_html_report_without_run_game(pytester, run, fake_game):
     run().assert_outcomes(skipped=1)
 
     assert not (pytester.path / "puppetking-results" / "report.html").exists()
+
+
+# --- tests tried again (--ck3-retries) ---------------------------------------------------
+
+FLAKY_TESTS = """
+tries = []
+
+def test_before(game):
+    game.run("before")
+
+def test_flaky(game):
+    tries.append(1)
+    print(f"output of try {len(tries)}")
+    game.run(f"try {len(tries)}")
+    assert len(tries) == 2, "not this time"
+
+def test_after(game):
+    game.run("after")
+"""
+
+RETRY = ("--run-game", "--ck3-save", "s", "--ck3-retries", "1")
+
+
+def _counts(result) -> dict[str, int]:
+    return {k: v for k, v in result.parseoutcomes().items() if k not in ("warnings", "warning")}
+
+
+def test_retry_reloads_and_reports_a_flaky_test(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS)
+    result = run(*RETRY, "--ck3-journal", "j.jsonl")
+
+    assert _counts(result) == {"passed": 2, "flaky": 1}
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(
+        [
+            "*test_flaky failed, trying again from the starting save (attempt 2 of 2)*",
+            "*tests tried again*",
+            "*::test_flaky: attempt 1 failed in call (flaky)",
+            "*not this time*",
+            "1 flaky test: the run fails; pass --ck3-allow-flaky*",
+        ]
+    )
+    # one reload, and the game stays open until the last test
+    assert [c[0] for c in fake_game] == ["launch", "save", "reload", "close"]
+
+    content = _report(pytester)
+    assert "- Results: 2 passed, 0 failed, 0 skipped, 0 error, 1 flaky" in content
+    assert "- Retries: up to 1 per test (1 test tried again, 1 flaky, " in content
+    assert "- Isolation: none\n" in content
+    section = _section(content, "test_flaky")
+    assert "Status: flaky (passed on attempt 2, after 1 failed attempt)" in section
+    first, second = section.split("#### Attempt 2: passed")
+    assert "- `try 1`" in first
+    assert "`try 2`" not in first
+    assert "Failure save: " in first
+    assert "Failure capture: " in first
+    assert "not this time" in first
+    assert "Fresh save: reloaded" in second
+    assert "- `reload_probe` (step: reload)" in second
+    assert "- `try 2`" in second
+    assert "`try 1`" not in second
+    assert "#### Error" not in second
+
+    outcomes = {
+        r.scenario.split("::")[-1]: r.outcome
+        for r in _journal_records(pytester.path / "j.jsonl")
+        if r.kind == "scenario"
+    }
+    # its longer duration never feeds the estimates
+    assert outcomes == {"test_before": "passed", "test_flaky": "failed", "test_after": "passed"}
+
+
+def test_allow_flaky_only_changes_the_exit_code(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS)
+    result = run(*RETRY, "--ck3-allow-flaky")
+    assert result.ret == pytest.ExitCode.OK
+    assert _counts(result) == {"passed": 2, "flaky": 1}
+    result.stdout.fnmatch_lines(["1 flaky test: accepted with --ck3-allow-flaky"])
+    assert "Status: flaky" in _report(pytester)
+
+
+def test_retry_of_the_last_test_does_not_close_the_game(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS.split("def test_after")[0])
+    result = run(*RETRY)
+    assert _counts(result) == {"passed": 1, "flaky": 1}
+    assert [c[0] for c in fake_game] == ["launch", "save", "reload", "close"]
+
+
+def test_retry_that_fails_again_fails_once(pytester, run, fake_game):
+    pytester.makepyfile("def test_boom(game):\n    game.run('x')\n    assert False, 'always'\n")
+    result = run("--run-game", "--ck3-save", "s", "--ck3-retries", "2")
+    assert _counts(result) == {"failed": 1}
+    result.stdout.fnmatch_lines(["*attempt 1 failed in call (failed again)*"])
+    section = _section(_report(pytester), "test_boom")
+    assert "Status: failed (3 attempts)" in section
+    assert [f"Attempt {n}: failed" in section for n in (1, 2, 3)] == [True] * 3
+    # each attempt keeps its own image and its own save
+    assert "test_boom_failure.webp" in section
+    assert "test_boom_attempt_2_failure.webp" in section
+    assert "test_boom_attempt_3_failure.webp" in section
+    assert len({c[1] for c in fake_game if c[0] == "save"}) == 3
+
+
+def test_retry_with_a_failing_function_fixture(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+tries = []
+
+@pytest.fixture
+def ready(game):
+    tries.append("up")
+    game.run("prepare")
+    assert tries.count("up") == 2
+    yield
+    tries.append("down")
+
+def test_it(ready, tmp_path):
+    pass
+
+def test_teardown_ran(game):
+    assert tries == ["up", "up", "down"]
+"""
+    )
+    result = run(*RETRY)
+    assert _counts(result) == {"passed": 1, "flaky": 1}
+    result.stdout.fnmatch_lines(["*attempt 1 failed in setup (flaky)*"])
+    assert "#### Attempt 1: error" in _report(pytester)
+
+
+@pytest.mark.parametrize("scope", ["module", "session"])
+def test_no_retry_when_a_shared_fixture_failed(pytester, run, fake_game, scope):
+    pytester.makepyfile(
+        f"""
+import pytest
+
+@pytest.fixture(scope="{scope}")
+def world(game):
+    game.run("prepare")
+    assert False, "broken world"
+
+def test_it(world):
+    pass
+"""
+    )
+    result = run(*RETRY)
+    assert _counts(result) == {"errors": 1}
+    result.stdout.no_fnmatch_line("*trying again*")
+
+
+def test_no_retry_when_the_game_is_gone(pytester, run, fake_game):
+    pytester.makepyfile("def test_it(game):\n    game.process.returncode = 1\n    assert False\n")
+    result = run(*RETRY)
+    assert _counts(result) == {"failed": 1}
+    result.stdout.no_fnmatch_line("*trying again*")
+
+
+def test_failed_reload_of_a_retry_stops_the_game_tests(pytester, run, fake_game):
+    FakeGame.reload_error = RuntimeError("no menu")
+    pytester.makepyfile(FLAKY_TESTS)
+    result = run(*RETRY)
+    assert _counts(result) == {"passed": 1, "errors": 2}
+    result.stdout.fnmatch_lines(["*attempt 1 failed in call (failed again)*", "*not this time*"])
+    assert "Status: error (2 attempts)" in _report(pytester)
+    assert [c[0] for c in fake_game].count("reload") == 1
+
+
+def test_a_skip_on_the_second_attempt_does_not_hide_the_failure(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+tries = []
+
+def test_it(game):
+    tries.append(1)
+    if len(tries) == 2:
+        pytest.skip("not now")
+    assert False
+"""
+    )
+    result = run(*RETRY)
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    assert _counts(result) == {"flaky": 1}
+    assert "Status: flaky (skipped on attempt 2, after 1 failed attempt)" in _report(pytester)
+
+
+def test_ctrl_c_during_a_retry_is_not_flaky(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+tries = []
+
+def test_it(game):
+    tries.append(1)
+    if len(tries) == 2:
+        raise KeyboardInterrupt
+    assert False
+"""
+    )
+    result = run(*RETRY, ctrl_c=True)
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    content = _report(pytester)
+    assert "Status: failed (2 attempts)" in content
+    assert "#### Attempt 2: interrupted" in content
+    assert fake_game[-1] == ("close",)
+
+
+def test_maxfail_counts_a_test_once(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS + "\ndef test_boom(game):\n    assert False\n")
+    result = run(*RETRY, "-x")
+    assert _counts(result) == {"passed": 2, "flaky": 1, "failed": 1}
+
+
+def test_captured_output_of_the_attempt_before_is_dropped(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS.replace("== 2,", "== 3,"))
+    out = run(*RETRY).stdout.str()
+    assert "output of try 2" in out
+    assert "output of try 1" not in out
+
+
+def test_retry_is_recorded_in_the_junit_file(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS)
+    run(*RETRY, "--junitxml=r.xml")
+    suite = ElementTree.parse(pytester.path / "r.xml").getroot().find("testsuite")  # noqa: S314
+    assert (suite.get("tests"), suite.get("failures")) == ("3", "0")
+    case = next(c for c in suite.iter("testcase") if c.get("name") == "test_flaky")
+    properties = {p.get("name"): p.get("value") for p in case.iter("property")}
+    assert properties == {"ck3_attempts": "2", "ck3_flaky": "true"}
+    # the failure of the first attempt is there, as Maven Surefire writes it
+    (flaky,) = case.findall("flakyFailure")
+    assert flaky.get("message").startswith("AssertionError: not this time")
+    assert "not this time" in flaky.find("stackTrace").text
+    assert case.find("failure") is None
+    others = [c for c in suite.iter("testcase") if c.get("name") != "test_flaky"]
+    assert all(not list(c) for c in others)
+
+
+def test_junit_keeps_every_failed_attempt(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+import pytest
+
+tries = []
+
+@pytest.fixture
+def ready(game):
+    tries.append(1)
+    assert len(tries) != 1, "setup broke"
+
+def test_boom(ready):
+    assert False, f"try {len(tries)}"
+"""
+    )
+    run("--run-game", "--ck3-save", "s", "--ck3-retries", "2", "--junitxml=r.xml")
+    suite = ElementTree.parse(pytester.path / "r.xml").getroot().find("testsuite")  # noqa: S314
+    assert (suite.get("tests"), suite.get("failures"), suite.get("errors")) == ("1", "1", "0")
+    case = suite.find("testcase")
+    assert [child.tag for child in case if child.tag != "properties"] == [
+        "failure",
+        "rerunError",
+        "rerunFailure",
+    ]
+    assert "try 3" in case.find("failure").get("message")
+    assert "setup broke" in case.find("rerunError").get("message")
+    assert "try 2" in case.find("rerunFailure").get("message")
+
+
+RERUNS_OPTION = """
+def pytest_addoption(parser):
+    parser.addoption("--reruns", type=int, default=0)  # as pytest-rerunfailures
+"""
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (("--ck3-retries", "1"), "*--reruns does not apply to tests that use the game*"),
+        ((), "*--reruns runs a failed game test again without reloading the save*"),
+    ],
+)
+def test_warning_with_pytest_rerunfailures(pytester, run, fake_game, args, expected):
+    pytester.makeconftest(RERUNS_OPTION)
+    pytester.makepyfile("def test_it(game):\n    pass\n")
+    result = run("--run-game", "--ck3-save", "s", "--reruns", "2", *args)
+    result.stdout.fnmatch_lines([expected])
+
+
+def test_no_warning_without_reruns(pytester, run, fake_game):
+    pytester.makeconftest(RERUNS_OPTION)
+    pytester.makepyfile("def test_it(game):\n    pass\n")
+    result = run("--run-game", "--ck3-save", "s", "--ck3-retries", "1")
+    result.stdout.no_fnmatch_line("*--reruns*")
+
+
+def test_trace_keeps_the_images_of_both_attempts(pytester, run, fake_game):
+    pytester.makepyfile(FLAKY_TESTS)
+    run(*RETRY, "--ck3-trace=on-failure")
+    folders = [p for p in _captures_dir(pytester).iterdir() if p.is_dir()]
+    assert len(folders) == 2
+    assert all((folder / "000_start.webp").is_file() for folder in folders)
+
+
+def test_retries_leave_other_tests_to_pytest(pytester, run, fake_game):
+    pytester.makepyfile("def test_offline():\n    assert False\n")
+    result = run(*RETRY)
+    assert _counts(result) == {"failed": 1}
+    assert fake_game == []
+
+
+def test_retries_need_the_screen_extra(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(plugin, "missing_screen_modules", lambda: ["winocr"])
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run(*RETRY)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-retries, and Game.reload() needs the screen extra*"])
+    assert fake_game == []
+
+
+def test_negative_retries_are_refused(pytester, run, fake_game):
+    result = run("--run-game", "--ck3-save", "s", "--ck3-retries=-1")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+
+
+# --- game left open after a failure (--ck3-keep-open) -------------------------------------
+
+KEEP = ("--run-game", "--ck3-save", "s", "--ck3-keep-open")
+
+KEEP_TESTS = """
+import pytest
+
+@pytest.fixture
+def world(game):
+    yield game
+    game.run("undo")
+
+def test_good(game):
+    pass
+
+def test_bad(world):
+    world.run("break")
+    assert False, "broken"
+
+def test_never_run(game):
+    pass
+"""
+
+
+@pytest.fixture
+def visit(fake_game, monkeypatch):
+    """Replace the wait by a player who looks around; record what happens around it."""
+    monkeypatch.delenv("CI", raising=False)
+    events = fake_game
+    seen = types.SimpleNamespace(guarded=True, act=lambda game: None)
+
+    def guard(game):
+        events.append(("guard",))
+        return "watcher" if seen.guarded else None
+
+    def wait(game, test, say):
+        events.append(("wait", test, [entry.command for entry in game.history]))
+        say("looking around")
+        seen.act(game)
+        return plugin.keep_open.KeptOpen(test, 75.0, "you pressed Enter")
+
+    monkeypatch.setattr(plugin.keep_open, "guard", guard)
+    monkeypatch.setattr(plugin.keep_open, "wait", wait)
+    monkeypatch.setattr(
+        plugin.restore_watch, "release", lambda watcher: events.append(("release", watcher))
+    )
+    return seen
+
+
+def test_keep_open_waits_before_the_teardown_then_ends_the_run(pytester, run, fake_game, visit):
+    visit.act = lambda game: FakeGame.error_lines.append("typed by the player")
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP, "--ck3-fail-on-errors", "--ck3-journal", "j.jsonl")
+
+    assert _counts(result) == {"passed": 1, "failed": 1}
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(["looking around", "*the game was left open after a failure*"])
+    names = [c[0] for c in fake_game]
+    assert names == ["launch", "save", "guard", "wait", "close", "release"]
+    wait = fake_game[3]
+    assert wait[1].endswith("::test_bad")
+    assert "undo" not in wait[2]  # the fixtures of the test were still in place
+
+    content = _report(pytester)
+    assert "- Left open: 1 min 15 s after `" in content
+    assert "failed, until you pressed Enter; the run stopped there" in content
+    assert "typed by the player" not in content
+    records = _journal_records(pytester.path / "j.jsonl")
+    assert [r.outcome for r in records if r.kind == "series"] == ["failed"]
+
+
+def test_keep_open_does_nothing_without_a_failure(pytester, run, fake_game, visit):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    assert _counts(run(*KEEP)) == {"passed": 2}
+    assert [c[0] for c in fake_game] == ["launch", "close"]
+    assert "Left open" not in _report(pytester)
+
+
+def test_keep_open_after_a_failed_setup(pytester, run, fake_game, visit):
+    pytester.makepyfile(KEEP_TESTS.replace("    yield game", "    assert False\n    yield game"))
+    assert _counts(run(*KEEP)) == {"passed": 1, "errors": 1}
+    assert "wait" in [c[0] for c in fake_game]
+
+
+def test_keep_open_needs_a_running_game(pytester, run, fake_game, visit):
+    pytester.makepyfile(
+        "def test_it(game):\n    game.process.returncode = 1\n    assert False\n\n"
+        "def test_offline():\n    assert False\n"
+    )
+    assert _counts(run(*KEEP)) == {"failed": 2}
+    assert [c[0] for c in fake_game] == ["launch", "close"]
+
+
+def test_game_is_not_left_open_when_nothing_would_restore_the_files(
+    pytester, run, fake_game, visit
+):
+    visit.guarded = False
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP)
+    result.stdout.fnmatch_lines(["*the game is not left open*"])
+    assert _counts(result) == {"passed": 2, "failed": 1}
+    assert [c[0] for c in fake_game] == ["launch", "save", "guard", "close"]
+
+
+def test_watcher_is_not_released_when_the_files_were_not_restored(
+    pytester, run, fake_game, visit
+):
+    FakeGame.close_error = RuntimeError("another CK3 instance is running")
+    pytester.makepyfile(KEEP_TESTS)
+    run(*KEEP)
+    assert "release" not in [c[0] for c in fake_game]
+
+
+def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
+    def boom(game):
+        raise OSError("no terminal")
+
+    visit.act = boom
+    pytester.makepyfile(KEEP_TESTS)
+    result = run(*KEEP)
+    assert _counts(result) == {"passed": 1, "failed": 1}
+    assert [c[0] for c in fake_game][-2:] == ["close", "release"]
+
+
+def test_keep_open_only_after_the_last_attempt(pytester, run, fake_game, visit):
+    pytester.makepyfile(FLAKY_TESTS + "\ndef test_boom(game):\n    assert False\n")
+    result = run(*KEEP, "--ck3-retries", "1")
+    assert _counts(result) == {"passed": 2, "flaky": 1, "failed": 1}
+    names = [c[0] for c in fake_game]
+    assert names.count("wait") == 1
+    assert names.index("wait") > len(names) - 1 - names[::-1].index("reload")
+
+
+def test_keep_open_is_refused_in_ci(pytester, run, fake_game, visit, monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run(*KEEP)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-keep-open waits for a person*"])

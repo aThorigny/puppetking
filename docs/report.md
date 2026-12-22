@@ -38,6 +38,8 @@ Tests that failed come first, each with its error, the step where it failed, and
 
 Use the search box to find a test by its name or by a command it sent, and the buttons to show only failed, passed, or skipped tests. Tests in error are counted with the failed ones. `xfailed` and `xpassed` tests are only under **All**.
 
+With [`--ck3-retries`](pytest.md#try-a-failed-test-again---ck3-retries), a test that was tried again has one line per attempt (`attempt 1`, `attempt 2`), each with its own replay. When the last attempt did not fail, its line says **Flaky**. The results at the top count the test once.
+
 The closed sections at the bottom show what takes disk space, which player files the guardian put back, and the errors the game wrote while loading or closing.
 
 If the game did not start, the page says so and shows the launch error first.

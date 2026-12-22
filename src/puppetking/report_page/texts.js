@@ -7,6 +7,7 @@ const TEXT = {
     skipped: "– Skipped",
     xfailed: "– xfailed",
     xpassed: "! xpassed",
+    flaky: "! Flaky",
   },
   counts: {
     passed: "passed",
@@ -15,6 +16,7 @@ const TEXT = {
     skipped: "skipped",
     xfailed: "xfailed",
     xpassed: "xpassed",
+    flaky: "flaky",
   },
   title: {
     notStarted: "The game did not start",
@@ -22,6 +24,7 @@ const TEXT = {
     noFailure: "No test failed",
     failures: (failed, total) =>
       `${failed} of ${total} ${total === 1 ? "test" : "tests"} failed`,
+    flaky: (count) => `${count} flaky ${count === 1 ? "test" : "tests"}, no other failure`,
   },
   facts: {
     results: "Results",
@@ -105,6 +108,10 @@ const TEXT = {
   moreLines: (count) => `... and ${count} more ${count === 1 ? "line" : "lines"}`,
   puppetking: "Puppet King",
   isolation: "Isolation",
+  attempt: (number) => `attempt ${number}`,
+  retries: "Retries",
+  keptOpen: "Game left open",
+  keptOpenText: (time, test, endedBy) => `${time} after ${test} failed, until ${endedBy}`,
   replay: {
     open: "Replay this test",
     back: "Back to all tests",

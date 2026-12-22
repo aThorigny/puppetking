@@ -34,6 +34,14 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
 ``--ck3-isolation {none,reload}``
     ``reload`` reloads the starting save before every game test, as if each one
     were marked ``fresh_save``. ``none`` (default) reloads only marked tests.
+``--ck3-retries N``
+    Try a failed game test again, up to N times, each time from the starting save. A
+    test that then passes is reported as flaky (default: 0, needs the ``[screen]`` extra).
+``--ck3-allow-flaky``
+    Do not fail the run because of flaky tests.
+``--ck3-keep-open``
+    After the first failed game test, leave the game open until you press Enter or quit
+    the game (30 minutes at most), then restore your files and end the run.
 ``--ck3-series NAME``
     Series name in the timing journal (default: name of the pytest root folder).
 ``--ck3-journal PATH``
@@ -73,10 +81,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from xml.etree import ElementTree
 
 import pytest
 
-from puppetking import __version__
+from puppetking import __version__, keep_open, restore_watch
+from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
@@ -144,6 +154,12 @@ class _SessionState:
     game_tests: dict[str, str | None] = field(default_factory=dict)  # test -> previous one
     last_game_test: str | None = None
     trace_note: str | None = None
+    attempts: dict[str, int] = field(default_factory=dict)  # tests tried again only
+    attempt_timings: dict[str, int] = field(default_factory=dict)  # attempt -> first timing
+    ended: set[str] = field(default_factory=set)  # attempts not cut short by Ctrl+C
+    kept_open: keep_open.KeptOpen | None = None
+    watcher: Any = None  # restores the files if this process is killed
+    earlier_reports: list[tuple[str, int, pytest.TestReport]] = field(default_factory=list)
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -198,12 +214,63 @@ def _new_errors(state: _SessionState, game: object) -> list[str]:
     return new
 
 
+def _attempt_key(nodeid: str, attempt: int) -> str:
+    return nodeid if attempt == 1 else f"{nodeid} (attempt {attempt})"
+
+
+def _key(state: _SessionState, nodeid: str) -> str:
+    """Name of the current attempt of a test: its node id, unless it was tried again.
+
+    Records, steps, images, commands and timings are filed under it, so that those of two
+    attempts never mix.
+    """
+    return _attempt_key(nodeid, state.attempts.get(nodeid, 1))
+
+
 def _record_for(state: _SessionState, nodeid: str) -> TestRecord:
-    record = state.records.get(nodeid)
+    """Record of the current attempt of a test."""
+    key = _key(state, nodeid)
+    record = state.records.get(key)
     if record is None:
-        record = TestRecord(nodeid=nodeid, outcome="passed", duration=0.0)
-        state.records[nodeid] = record
+        record = TestRecord(
+            nodeid=nodeid, outcome="passed", duration=0.0, attempt=state.attempts.get(nodeid, 1)
+        )
+        state.records[key] = record
     return record
+
+
+def _is_flaky(state: _SessionState, record: TestRecord) -> bool:
+    """Whether the last attempt of a test did not fail, after one that did."""
+    return (
+        record.attempt > 1
+        and record.outcome not in ("failed", "error")
+        and _attempt_key(record.nodeid, record.attempt) in state.ended
+    )
+
+
+def _flaky_tests(state: _SessionState) -> list[str]:
+    last = [state.records.get(_key(state, nodeid)) for nodeid in state.attempts]
+    return [record.nodeid for record in last if record is not None and _is_flaky(state, record)]
+
+
+def _tests_for_report(state: _SessionState) -> list[TestRecord]:
+    """One record per test: its last attempt, holding the ones before it."""
+    tests: dict[str, TestRecord] = {}
+    for record in state.records.values():
+        before = tests.pop(record.nodeid, None)
+        if before is not None:
+            record.earlier_attempts = [*before.earlier_attempts, before]
+            before.earlier_attempts = []
+        tests[record.nodeid] = record
+    for nodeid in state.attempts:
+        record = tests.get(nodeid)
+        if record is None or record.outcome in ("failed", "error"):
+            continue
+        if _is_flaky(state, record):
+            record.last_outcome, record.outcome = record.outcome, "flaky"
+        else:
+            record.last_outcome, record.outcome = "interrupted", "failed"
+    return list(tests.values())
 
 
 def _failure_save_name(nodeid: str, index: int) -> str:
@@ -321,8 +388,11 @@ def _end_scenario(state: _SessionState, *, interrupted: bool = False) -> None:
     nodeid = state.scenario_nodeid
     state.scenario = None
     state.scenario_nodeid = None
-    record = state.records.get(nodeid) if nodeid else None
-    failed = record is not None and record.outcome in ("failed", "error")
+    record = state.records.get(_key(state, nodeid)) if nodeid else None
+    # A test tried again counts as failed: its longer time must not feed the estimates.
+    failed = record is not None and (
+        record.outcome in ("failed", "error") or record.attempt > 1
+    )
     with suppress(Exception):
         if interrupted:
             scenario.__exit__(KeyboardInterrupt, KeyboardInterrupt(), None)
@@ -342,7 +412,7 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         if state is None or state.game is None or not _uses_plugin_game(item):
             return nullcontext()
-        return _plugin_step(state.game, item.nodeid)
+        return _plugin_step(state.game, _key(state, item.nodeid))
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtestloop(self, session: pytest.Session) -> Iterator[None]:
@@ -377,11 +447,12 @@ class _RunCollector:
             or self.config.getoption("--ck3-trace") != "on-failure"
         ):
             return
-        record = state.records.get(nodeid)
-        if record is not None and record.outcome in ("failed", "error"):
-            return
+        key = _key(state, nodeid)
+        record = state.records.get(key)
+        if record is not None and (record.outcome in ("failed", "error") or record.attempt > 1):
+            return  # both attempts of a flaky test are worth comparing
         with suppress(Exception):
-            collector.camera.discard(nodeid, collector.tests.get(nodeid, []))
+            collector.camera.discard(key, collector.tests.get(key, []))
 
     def _start_series(self, session: pytest.Session) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
@@ -446,6 +517,8 @@ class _RunCollector:
                 series.__exit__(KeyboardInterrupt, KeyboardInterrupt(), None)
             elif state.launch_error is not None:
                 series.__exit__(_GameDidNotStart, _GameDidNotStart(), None)
+            elif state.kept_open is not None:  # the time you took is not that of the tests
+                series.__exit__(_TestFailed, _TestFailed(), None)
             else:
                 series.__exit__(None, None, None)
 
@@ -469,10 +542,7 @@ class _RunCollector:
         state.pending_errors = []
         if not new:
             return
-        record = state.records.get(item.nodeid)
-        if record is None:
-            record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
-            state.records[item.nodeid] = record
+        record = _record_for(state, item.nodeid)
         record.game_errors.extend(new)
         if self.config.getoption("--ck3-fail-on-errors") and report.passed:
             preview = "\n".join(new[:_ERROR_MAX_LINES])
@@ -486,25 +556,27 @@ class _RunCollector:
         if state is None or state.collector is None or not _uses_plugin_game(item):
             return
         collector = state.collector
+        key = _key(state, item.nodeid)
         if phase == "setup" and state.game is not None:
             collector.skip_game_errors()  # those of the test before
             if collector.camera is not None:
                 with suppress(Exception):
                     if state.reload_failed_in is None:
-                        collector.camera.begin(item.nodeid)
+                        collector.camera.begin(key)
                     else:  # not trusted: its steps must not reuse the images of another test
                         collector.camera.idle()
-        collector.enter(item.nodeid, phase)
+        collector.enter(key, phase)
         if phase == "body":
-            _note_game_test(state, item.nodeid)
+            _note_game_test(state, key)
 
     def _leave_phase(self, item: pytest.Item) -> None:
         state = self.config.stash.get(_STATE_KEY, None)
         if state is None or state.collector is None:
             return
         state.collector.leave()
-        if item.nodeid in state.collector.tests:  # its fixtures acted on the game
-            _note_game_test(state, item.nodeid)
+        key = _key(state, item.nodeid)
+        if key in state.collector.tests:  # its fixtures acted on the game
+            _note_game_test(state, key)
 
     def _note_failure(
         self, item: pytest.Item, call: pytest.CallInfo[object], report: pytest.TestReport
@@ -518,7 +590,7 @@ class _RunCollector:
         # pytest.fail() after a failed reload carries no link to the reload's error
         in_reload = phase == "setup" and state.reload_failed_in == item.nodeid
         exc = call.excinfo.value if call.excinfo is not None else None
-        state.collector.failed(item.nodeid, phase, exc, in_step=in_reload)
+        state.collector.failed(_key(state, item.nodeid), phase, exc, in_step=in_reload)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item: pytest.Item) -> Iterator[None]:
@@ -579,10 +651,7 @@ class _RunCollector:
         state.errors_seen = len(errors)
         if not new:
             return
-        record = state.records.get(item.nodeid)
-        if record is None:
-            record = TestRecord(nodeid=item.nodeid, outcome="passed", duration=0.0)
-            state.records[item.nodeid] = record
+        record = _record_for(state, item.nodeid)
         record.game_errors.extend(new)
 
     def _maybe_capture_on_failure(self, item: pytest.Item, report: pytest.TestReport) -> None:
@@ -613,7 +682,7 @@ class _RunCollector:
                 record.failure_capture_note = "the game window was not found"
                 return
             files = _capture_files(state, state.game)
-            name = f"{files.name_for(item.nodeid)}_failure.webp"
+            name = f"{files.name_for(_key(state, item.nodeid))}_failure.webp"
             record.failure_capture = files.write(screen.capture(), name)
         except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
             record.failure_capture_note = f"capture failed: {type(exc).__name__}: {exc}"
@@ -630,11 +699,7 @@ class _RunCollector:
         if state is None or state.game is None:
             return
 
-        record = state.records.get(item.nodeid)
-        if record is None:
-            record = TestRecord(nodeid=item.nodeid, outcome="failed", duration=0.0)
-            state.records[item.nodeid] = record
-
+        record = _record_for(state, item.nodeid)
         returncode = state.game.process.poll()
         if returncode is not None:
             record.failure_save_note = (
@@ -659,7 +724,7 @@ class _RunCollector:
         state.failure_save_names.add(filename)
 
         try:
-            with _plugin_step(state.game, item.nodeid):
+            with _plugin_step(state.game, _key(state, item.nodeid)):
                 saved_path = state.game.save(name, timeout=FAILURE_SAVE_TIMEOUT, check_date=False)
         except Exception as exc:  # noqa: BLE001 - never hide the test's own failure
             state.failure_save_failed = True
@@ -673,11 +738,12 @@ class _RunCollector:
         state = self.config.stash.get(_STATE_KEY, None)
         if state is None:
             return
-        record = state.records.get(report.nodeid)
-        if record is None:
-            record = TestRecord(nodeid=report.nodeid, outcome="passed", duration=0.0)
-            state.records[report.nodeid] = record
+        with suppress(Exception):  # never hide the test's own outcome
+            _junit_earlier_attempts(self.config, state, report)
+        record = _record_for(state, report.nodeid)
         record.duration += float(report.duration)
+        if report.when == "call" or not report.passed:
+            state.ended.add(_key(state, report.nodeid))
         wasxfail = hasattr(report, "wasxfail")
         if report.outcome == "failed":
             if report.when == "call":
@@ -693,6 +759,120 @@ class _RunCollector:
             record.skip_reason = _skip_reason(report)
         elif report.outcome == "passed" and wasxfail and record.outcome == "passed":
             record.outcome = "xpassed"
+
+    # --- tests tried again (--ck3-retries) -------------------------------------
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_report_teststatus(
+        self, report: pytest.TestReport
+    ) -> tuple[str, str, tuple[str, dict[str, bool]]] | None:
+        """Show a test that did not fail on a later attempt as flaky, never as passed."""
+        if getattr(report, "puppetking_attempt", 1) == 1 or report.failed:
+            return None
+        if report.when == "call" or (report.when == "setup" and report.skipped):
+            return "flaky", "f", ("FLAKY", {"yellow": True})
+        return None
+
+    def wants_retry(self, item: pytest.Item, attempt: int) -> bool:
+        """Whether to try a failed test again (see :func:`puppetking.attempts.run_test`)."""
+        state = self.config.stash.get(_STATE_KEY, None)
+        return (
+            state is not None
+            and attempt <= self.config.getoption("--ck3-retries")
+            and state.game is not None
+            and not state.game_closed
+            and state.reload_failed_in is None
+            and state.game.process.poll() is None  # a dead game cannot reload
+            and not item.session.shouldstop
+            and not item.session.shouldfail
+            and not _shared_fixture_failed(item)
+        )
+
+    def start_retry(self, item: pytest.Item, attempt: int) -> None:
+        state = self.config.stash[_STATE_KEY]
+        state.attempts[item.nodeid] = attempt
+        key = _key(state, item.nodeid)
+        state.attempt_timings[key] = len(getattr(state.game, "timings", ()) or ())
+        total = self.config.getoption("--ck3-retries") + 1
+        _write_line(
+            self.config,
+            f"Puppet King: {item.nodeid} failed, trying again from the starting save "
+            f"(attempt {attempt} of {total})",
+        )
+
+    def note_report(self, report: pytest.TestReport) -> None:
+        state = self.config.stash[_STATE_KEY]
+        self.pytest_runtest_logreport(report)
+        if report.failed:
+            attempt = state.attempts.get(report.nodeid, 1)
+            state.earlier_reports.append((report.nodeid, attempt, report))
+
+    # --- game left open after a failure (--ck3-keep-open) -----------------------
+    def before_teardown(self, item: pytest.Item, report: pytest.TestReport) -> None:
+        """Leave the game open after a failed test, then stop the run. Never raises."""
+        state = self.config.stash.get(_STATE_KEY, None)
+        if (
+            not report.failed
+            or not self.config.getoption("--ck3-keep-open")
+            or state is None
+            or state.game is None
+            or state.game.process.poll() is not None
+        ):
+            return
+        _end_scenario(state)  # its duration, and the Discord message, do not wait for you
+        capture = self.config.pluginmanager.get_plugin("capturemanager")
+        if capture is not None:
+            capture.suspend_global_capture(in_=True)
+        try:
+            state.watcher = keep_open.guard(state.game)
+            if state.watcher is None:
+                _write_line(
+                    self.config,
+                    "Puppet King: the game is not left open, because nothing would restore "
+                    "your files if this window were closed (the watching process did not start)",
+                )
+                return
+            state.kept_open = keep_open.wait(
+                state.game, item.nodeid, lambda line: _write_line(self.config, line)
+            )
+        except Exception as exc:  # noqa: BLE001 - the game must still be closed
+            _write_line(self.config, f"Puppet King: {type(exc).__name__}: {exc}")
+        finally:
+            if capture is not None:
+                capture.resume_global_capture()
+        # You may have changed anything in the game: no other test can trust it.
+        item.session.shouldfail = "the game was left open after a failure (--ck3-keep-open)"
+        _new_errors(state, state.game)  # those of your visit belong to no test
+        if state.collector is not None:
+            state.collector.skip_game_errors()
+
+    def _check_flaky(self, session: pytest.Session) -> None:
+        state = session.config.stash.get(_STATE_KEY, None)
+        if state is None or session.config.getoption("--ck3-allow-flaky"):
+            return
+        if session.exitstatus == 0 and _flaky_tests(state):
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        """Show the failures that a later attempt would otherwise hide."""
+        state = self.config.stash.get(_STATE_KEY, None)
+        if state is None or not state.earlier_reports:
+            return
+        tr = terminalreporter
+        tr.section("Puppet King: tests tried again")
+        flaky = _flaky_tests(state)
+        for nodeid, attempt, report in state.earlier_reports:
+            verdict = "flaky" if nodeid in flaky else "failed again"
+            tr.write_line(f"{nodeid}: attempt {attempt} failed in {report.when} ({verdict})")
+            for line in (_tail_lines(report.longreprtext) or "").splitlines():
+                tr.write_line(f"    {line}")
+        if flaky:
+            noun = "test" if len(flaky) == 1 else "tests"
+            effect = (
+                "accepted with --ck3-allow-flaky"
+                if self.config.getoption("--ck3-allow-flaky")
+                else "the run fails; pass --ck3-allow-flaky to accept them"
+            )
+            tr.write_line(f"{len(flaky)} flaky {noun}: {effect}")
 
     def _check_mod_loading_errors(self, session: pytest.Session) -> None:
         if not session.config.getoption("--ck3-fail-on-mod-loading-errors"):
@@ -726,6 +906,7 @@ class _RunCollector:
             session._puppetking_interrupted = True  # type: ignore[attr-defined]
         self._finish_series(session)
         self._check_mod_loading_errors(session)
+        self._check_flaky(session)
         try:
             yield
         finally:
@@ -748,13 +929,12 @@ class _RunCollector:
             captures = getattr(screen, "captures", ()) if screen is not None else ()
 
             _attach_log(state)
-            tests: list[TestRecord] = []
-            for record in state.records.values():
+            for key, record in state.records.items():
                 commands: list[str] = []
                 command_steps: list[tuple[str, ...]] = []
                 command_probes: list[bool] = []
                 for entry in history:
-                    steps = _steps_inside(entry, record.nodeid, state.records)
+                    steps = _steps_inside(entry, key, state.records)
                     if steps is not None:
                         commands.append(entry.command)
                         command_steps.append(steps)
@@ -766,15 +946,16 @@ class _RunCollector:
                 record_captures: list[Path] = []
                 capture_steps: list[tuple[str, ...]] = []
                 for entry in captures:
-                    steps = _steps_inside(entry, record.nodeid, state.records)
+                    steps = _steps_inside(entry, key, state.records)
                     if steps is not None:
                         record_captures.append(Path(entry.path))
                         capture_steps.append(steps)
                 record.captures = record_captures
                 record.capture_steps = capture_steps
-                record.timings = _step_timings(state, record.nodeid)
-                _add_steps(state, record)
-                tests.append(record)
+                record.timings = _step_timings(state, record)
+                _add_steps(state, key, record)
+            run_disk = _disk_usage(state)
+            tests = _tests_for_report(state)
 
             run_info = RunInfo(
                 puppetking_version=__version__,
@@ -791,20 +972,25 @@ class _RunCollector:
             )
             reloads = [
                 r.fresh_save
-                for r in tests
-                if r.fresh_save is not None and r.fresh_save.status != "not needed"
+                for r in state.records.values()
+                if r.attempt == 1
+                and r.fresh_save is not None and r.fresh_save.status != "not needed"
             ]
             if state.series_t0 is not None:
                 run_info.total_seconds = time.monotonic() - state.series_t0
+                if state.kept_open is not None:
+                    run_info.total_seconds -= state.kept_open.seconds
                 run_info.estimate = state.estimate
             run_info.started_at = state.started_at
             run_info.series = _series_name(session.config)
             run_info.game_version = state.game_version
-            run_info.disk = _disk_usage(state)
+            run_info.disk = run_disk
             run_info.trace_mode = session.config.getoption("--ck3-trace")
             camera = state.collector.camera if state.collector is not None else None
             run_info.trace_note = state.trace_note or (camera.note if camera else None)
             run_info.isolation = session.config.getoption("--ck3-isolation")
+            run_info.kept_open = state.kept_open
+            run_info.retries = session.config.getoption("--ck3-retries")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
         except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
@@ -840,6 +1026,55 @@ class _RunCollector:
             tr.write_line(msg)
         else:
             sys.stderr.write(msg + "\n")
+
+
+def _junit_earlier_attempts(
+    config: pytest.Config, state: _SessionState, report: pytest.TestReport
+) -> None:
+    """Add the failed attempts of a test tried again to its JUnit XML test case.
+
+    They are written as Maven Surefire does: ``flakyFailure`` (or ``flakyError`` for a
+    failed setup) when the last attempt did not fail, ``rerunFailure`` (``rerunError``)
+    when it did. Without them, the test case of a flaky test would look like a pass.
+    """
+    if getattr(report, "puppetking_attempt", 1) == 1:
+        return
+    if not (report.when == "call" or (report.when == "setup" and not report.passed)):
+        return  # once per test: its last attempt, from its call or its failed setup
+    from _pytest.junitxml import bin_xml_escape, xml_key
+
+    xml = config.stash.get(xml_key, None)
+    if xml is None:
+        return
+    reporter = xml.node_reporter(report)
+    prefix = "rerun" if report.failed else "flaky"
+    for nodeid, _attempt, earlier in state.earlier_reports:
+        if nodeid != report.nodeid:
+            continue
+        kind = "Failure" if earlier.when == "call" else "Error"
+        crash = getattr(earlier.longrepr, "reprcrash", None)
+        text = earlier.longreprtext
+        message = crash.message if crash is not None else (text.strip().splitlines() or [""])[-1]
+        element = ElementTree.Element(f"{prefix}{kind}", message=bin_xml_escape(message))
+        trace = ElementTree.SubElement(element, "stackTrace")
+        trace.text = bin_xml_escape(text)
+        reporter.nodes.append(element)  # not counted: the test counts once
+
+
+def _shared_fixture_failed(item: pytest.Item) -> bool:
+    """Whether a class, module or session fixture of the test failed.
+
+    pytest keeps such a failure for every test that shares the fixture: trying again
+    would only raise it again.
+    """
+    fixtureinfo = getattr(item, "_fixtureinfo", None)
+    return any(
+        fixturedef.scope != "function"
+        and fixturedef.cached_result is not None
+        and fixturedef.cached_result[2] is not None
+        for fixturedefs in getattr(fixtureinfo, "name2fixturedefs", {}).values()
+        for fixturedef in fixturedefs
+    )
 
 
 def _capture_files(state: _SessionState, game: Game) -> CaptureFiles:
@@ -921,31 +1156,35 @@ def _note_game_test(state: _SessionState, nodeid: str) -> None:
     state.last_game_test = nodeid
 
 
-def _add_steps(state: _SessionState, record: TestRecord) -> None:
-    """Fill in the steps of a test and where it failed."""
-    record.uses_game = record.nodeid in state.game_tests
-    record.previous_test = state.game_tests.get(record.nodeid)
+def _add_steps(state: _SessionState, key: str, record: TestRecord) -> None:
+    """Fill in the steps of an attempt of a test and where it failed."""
+    record.uses_game = key in state.game_tests
+    previous = state.records.get(state.game_tests.get(key) or "")
+    record.previous_test = previous.nodeid if previous is not None else None
     if state.collector is None:
         return
-    record.steps = state.collector.tests.get(record.nodeid, [])
+    record.steps = state.collector.tests.get(key, [])
     camera = state.collector.camera
     if camera is not None:
-        record.images = camera.status(record.nodeid)
-        record.image_start = camera.start.get(record.nodeid)
-    failure = state.collector.failures.get(record.nodeid)
+        record.images = camera.status(key)
+        record.image_start = camera.start.get(key)
+    failure = state.collector.failures.get(key)
     if failure is not None:
         record.failed_step = failure.step
         record.failed_in_step = failure.in_step
         record.failed_phase = failure.phase
 
 
-def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
-    """Timed steps of the game recorded inside the scenario of ``nodeid``."""
+def _step_timings(state: _SessionState, attempt: TestRecord) -> list[StepTiming]:
+    """Timed steps of the game recorded inside the scenario of a test, for one attempt."""
+    nodeid = attempt.nodeid
     name = state.scenario_names.get(nodeid)
     if name is None or state.game is None:
         return []
     timings: list[StepTiming] = []
-    for record in getattr(state.game, "timings", ()) or ():
+    start = state.attempt_timings.get(_attempt_key(nodeid, attempt.attempt))
+    end = state.attempt_timings.get(_attempt_key(nodeid, attempt.attempt + 1))
+    for record in (getattr(state.game, "timings", ()) or ())[start:end]:
         if getattr(record, "scenario", None) != name:
             continue
         timings.append(
@@ -957,6 +1196,13 @@ def _step_timings(state: _SessionState, nodeid: str) -> list[StepTiming]:
             )
         )
     return timings
+
+
+def _retry_count(value: str) -> int:
+    count = int(value)
+    if count < 0:
+        raise ValueError("a number of retries cannot be negative")
+    return count
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -1047,6 +1293,31 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     group.addoption(
+        "--ck3-retries",
+        type=_retry_count,
+        default=0,
+        metavar="N",
+        help=(
+            "try a failed game test again up to N times, each time from the starting save; "
+            "a test that then passes is flaky and still fails the run (default: 0)"
+        ),
+    )
+    group.addoption(
+        "--ck3-allow-flaky",
+        action="store_true",
+        default=False,
+        help="do not fail the run because of flaky tests",
+    )
+    group.addoption(
+        "--ck3-keep-open",
+        action="store_true",
+        default=False,
+        help=(
+            "after the first failed game test, leave the game open until you press Enter "
+            "or quit the game (30 minutes at most), then restore your files and end the run"
+        ),
+    )
+    group.addoption(
         "--ck3-series",
         default=None,
         metavar="NAME",
@@ -1066,6 +1337,19 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+class _AttemptRunner:
+    """Runs the game tests itself, to act between a test and its teardown."""
+
+    def __init__(self, collector: _RunCollector) -> None:
+        self.collector = collector
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> object:
+        if not _uses_plugin_game(item):
+            return None
+        return run_test(item, nextitem, self.collector)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
@@ -1083,9 +1367,34 @@ def pytest_configure(config: pytest.Config) -> None:
                 f"--run-game needs a throwaway save: pass --ck3-save NAME or set {SAVE_ENV}"
             )
         _parse_milestones(config.getoption("--ck3-milestones"))
+        if config.getoption("--ck3-keep-open") and os.environ.get("CI"):
+            raise pytest.UsageError("--ck3-keep-open waits for a person: not for a CI run")
         config.stash[_STATE_KEY] = _SessionState(save=save)
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
-            config.pluginmanager.register(_RunCollector(config), name="puppetking-report")
+            collector = _RunCollector(config)
+            config.pluginmanager.register(collector, name="puppetking-report")
+            needed = config.getoption("--ck3-retries") or config.getoption("--ck3-keep-open")
+            if needed and not config.getoption("setuponly", False):
+                config.pluginmanager.register(_AttemptRunner(collector), name="puppetking-attempts")
+        _warn_about_reruns(config)
+
+
+def _warn_about_reruns(config: pytest.Config) -> None:
+    """Warn when pytest-rerunfailures would also run game tests again."""
+    if not getattr(config.option, "reruns", None):
+        return
+    if config.getoption("--ck3-retries"):
+        message = (
+            "--reruns does not apply to tests that use the game: --ck3-retries tries them "
+            "again. It still applies to the other tests."
+        )
+    else:
+        message = (
+            "--reruns runs a failed game test again without reloading the save, and the "
+            "Puppet King reports then show it as passed if it passes: use --ck3-retries for "
+            "tests that use the game."
+        )
+    config.issue_config_time_warning(pytest.PytestConfigWarning(message), stacklevel=2)
 
 
 def _uses_plugin_game(item: pytest.Item) -> bool:
@@ -1122,10 +1431,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 def _wants_fresh_save(item: pytest.Item) -> bool:
     """Whether a test that uses the plugin's ``game`` asks for a fresh save.
 
-    True for a test marked ``fresh_save`` and for every game test with
-    ``--ck3-isolation=reload``: both go through the same reload path.
+    True for a test marked ``fresh_save``, for every game test with
+    ``--ck3-isolation=reload`` and for a test tried again: all go through the same
+    reload path.
     """
     if item.config.getoption("--ck3-isolation") == "reload":
+        return True
+    state = item.config.stash.get(_STATE_KEY, None)
+    if state is not None and item.nodeid in state.attempts:
         return True
     return item.get_closest_marker(FRESH_SAVE_MARKER) is not None
 
@@ -1139,16 +1452,20 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         if not hasattr(config, "workerinput"):
             _print_estimate(session)
         return
-    marked = [i for i in session.items if _uses_plugin_game(i) and _wants_fresh_save(i)]
+    retries = config.getoption("--ck3-retries") > 0
+    marked = [
+        i for i in session.items if _uses_plugin_game(i) and (retries or _wants_fresh_save(i))
+    ]
     if not marked:
         return
     missing = missing_screen_modules()
     if missing:
-        reason = (
-            "--ck3-isolation=reload"
-            if config.getoption("--ck3-isolation") == "reload"
-            else f"{marked[0].nodeid} needs a fresh save"
-        )
+        if config.getoption("--ck3-isolation") == "reload":
+            reason = "--ck3-isolation=reload"
+        elif retries:
+            reason = "--ck3-retries"
+        else:
+            reason = f"{marked[0].nodeid} needs a fresh save"
         raise pytest.UsageError(
             f"{reason}, and Game.reload() needs the screen "
             f"extra: missing {', '.join(missing)} ({SCREEN_INSTALL})"
@@ -1201,10 +1518,11 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
     """Reload the starting save before a test needing a fresh save.
 
-    Applies to tests marked ``fresh_save`` and to every game test when
-    ``--ck3-isolation=reload`` is passed. Function-scoped and autouse, so it runs
-    after the session ``game`` fixture and the class, module and session fixtures
-    (sorted first by pytest), and before the test's own function-scoped fixtures.
+    Applies to tests marked ``fresh_save``, to every game test when
+    ``--ck3-isolation=reload`` is passed, and to a test tried again. Function-scoped
+    and autouse, so it runs after the session ``game`` fixture and the class, module
+    and session fixtures (sorted first by pytest), and before the test's own
+    function-scoped fixtures.
     Tests that do not use the plugin's ``game`` are left alone and never launch the
     game.
     """
@@ -1233,8 +1551,8 @@ def _puppetking_fresh_save(request: pytest.FixtureRequest) -> None:
     record.fresh_save = fresh
     outer = (
         nullcontext()
-        if item.nodeid in getattr(running, "current_step_path", ())
-        else _plugin_step(running, item.nodeid)
+        if _key(state, item.nodeid) in getattr(running, "current_step_path", ())
+        else _plugin_step(running, _key(state, item.nodeid))
     )
     start = time.monotonic()
     try:
@@ -1362,6 +1680,8 @@ def game(
         close_error: BaseException | None = None
         try:
             running.close()
+            if state.watcher is not None:
+                restore_watch.release(state.watcher)
         except BaseException as exc:
             close_error = exc
             raise

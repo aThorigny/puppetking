@@ -89,6 +89,9 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
+| `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save. A test that then passes is reported as flaky, and the run still fails. Default: `0`. Needs the screen extra. See [Try a Failed Test Again](#try-a-failed-test-again---ck3-retries). |
+| `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
+| `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore your files and end the run. See [Look Around After a Failure](#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
 | `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
 | `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
@@ -165,6 +168,34 @@ The reload runs during setup **after** the `game` fixture and any session-, modu
 - Whatever a class-, module-, or session-scoped fixture changed in the game is **undone** by the reload (and any Python state held in those fixtures is not reset).
 - Put in-game setup needed by isolated tests in **function-scoped fixtures**, or do not mark tests that rely on wider-scoped in-game setup with `fresh_save` (and do not run them with `--ck3-isolation=reload`).
 - Keyboard shortcuts and mouse actions are not recorded in `game.history`, so on the first game test a wider-scoped fixture that only used them will not trigger a reload.
+
+## Try a Failed Test Again (`--ck3-retries`)
+
+A test can fail for a reason that has nothing to do with your mod: an event that came first, a slow screen. To find out, try it again from a clean start:
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-retries 1
+```
+
+When a game test fails, Puppet King reloads the starting save, as for [`fresh_save`](#isolating-one-test-pytestmarkfresh_save), and runs the test again with new function-scoped fixtures. A test that fails and then passes is **flaky**.
+
+A retry never hides a failure:
+
+- A flaky test is shown as `FLAKY`, not as passed, and **the run still ends with exit code 1**. Pass `--ck3-allow-flaky` to end with 0 when flaky tests are the only problem; they are reported all the same.
+- pytest prints the error of each failed attempt at the end of the run, under `Puppet King: tests tried again`.
+- `report.md` and `report.html` show every attempt, each with its own steps, commands, error, failure capture and failure save. With `--ck3-trace=on-failure`, the images of all the attempts of a flaky test are kept, so you can compare the one that failed with the one that passed.
+- In the [timing journal](timing.md), `status.json` and Discord messages, a flaky test counts as failed, so the time of its two attempts does not disturb the estimates.
+- With `--junitxml`, each failed attempt is in the test case, as Maven Surefire writes it: `flakyFailure` (or `flakyError` for a failed setup) when the last attempt did not fail, `rerunFailure` (`rerunError`) when it did. The test case also has the properties `ck3_attempts` and `ck3_flaky`. As with Surefire, a flaky test is not counted in `failures`: a tool that does not know these elements shows it as passed, even though the run failed.
+
+Before you use it:
+
+- **A retry changes the game for the tests that follow.** With the shared game, they continue from the starting save plus what the retried test did, and no longer from what the earlier tests left. The reload also undoes what class-, module- and session-scoped fixtures changed in the game. If your tests depend on one of these, use `--ck3-isolation=reload` or mark them `fresh_save`.
+- A test can also pass the second time because it needed a clean start all along. If it is always flaky, mark it `fresh_save`, or look for the earlier test that disturbs it.
+- Each retry costs one reload (see [Cost and Rule of Thumb](#cost-and-rule-of-thumb)) plus the duration of the test, and has the [same needs](#what-reloading-needs) as a reload.
+
+**pytest-rerunfailures.** Its `--reruns` option does not apply to the tests that use the game when `--ck3-retries` is passed: Puppet King tries them again itself, and pytest-rerunfailures still handles the other tests. Without `--ck3-retries`, `--reruns` runs a failed game test again in the same game, without reloading the save, and `report.md` shows it as passed if it passes then; pytest warns about it at the start of the run.
+
+A test is not tried again when its teardown fails, when a class-, module- or session-scoped fixture failed, when only subtests failed, or when the game is no longer running. If the reload before a retry fails, the remaining game tests stop, as described in [When a Reload Fails](#when-a-reload-fails).
 
 ## Timing and Progress
 
@@ -281,6 +312,22 @@ Puppet King then captures the game window when a game test starts and after each
 - Without the screen extra, one warning is printed and the run goes on without captures. After 3 capture errors in a row, captures stop for the run and `report.md` says so.
 - The time spent capturing is left out of the step durations, so the warnings about slow steps do not change. It is part of the duration of each test and of the whole run: after you change the mode, the estimate is off for the first runs.
 - These images are shown in `report.html`, where you can [replay a test](report.md#replay-a-failed-test), not in `report.md`, which only shows the mode on its `Step captures` line.
+
+### Look Around After a Failure (`--ck3-keep-open`)
+
+```bash
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-keep-open
+```
+
+At the first game test that fails in its setup or its body, Puppet King stops sending commands and leaves the game open, as the test left it: open windows, use the console, let time pass. The failure capture and the failure save are already written, and the fixtures of the test have not been torn down yet. With `--ck3-retries`, this happens only after the last attempt.
+
+When you have seen enough, press Enter in the terminal or quit the game. Puppet King then closes the game, restores your files, writes the reports and ends the run. **The remaining tests do not run**: you may have changed anything in the game. If nobody answers, the game is closed after 30 minutes, so that a run left alone still ends.
+
+- **Your files are still protected.** They are restored only once the game is closed, so do not start CK3 again, or play one of your campaigns in that window, before the run has ended. Saves you make while looking around are moved to the output folder.
+- If you close the terminal, the game stays open and your files are restored when you quit it. See [When the Game Is Left Open](safety.md#when-the-game-is-left-open).
+- Without a terminal that can read the keyboard (the test panel of an editor, some Git Bash windows), quit the game to go on.
+- The time you spend looking is shown on its own line in the report (`Left open: ...`). It is not part of the durations or of the estimates.
+- The option is refused when the `CI` environment variable is set, because nobody would be there to go on.
 
 ### Reopen the Game at the Point of Failure
 

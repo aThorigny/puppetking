@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
+from puppetking.keep_open import KeptOpen
 from puppetking.trace import TraceStep
 
 
@@ -66,6 +67,11 @@ class TestRecord:
     ``images`` says whether the captures of the steps were ``"kept"``, ``"deleted"``
     (``--ck3-trace=on-failure`` on a test that did not fail) or never taken (``"none"``),
     and ``image_start`` is the screen when the test started.
+
+    With ``--ck3-retries``, a test tried again is one record: its last attempt, numbered
+    ``attempt``, with the failed ones before it in ``earlier_attempts``. ``outcome`` is
+    then ``"flaky"`` unless the last attempt failed too, and ``last_outcome`` keeps how
+    that last attempt ended (``"passed"``, ``"skipped"``, or ``"interrupted"`` by Ctrl+C).
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -95,6 +101,9 @@ class TestRecord:
     skip_reason: str | None = None
     images: str = "none"
     image_start: Path | None = None
+    attempt: int = 1
+    earlier_attempts: list[TestRecord] = field(default_factory=list)
+    last_outcome: str | None = None
 
 
 @dataclass
@@ -120,7 +129,10 @@ class RunInfo:
     ``started_at`` is the local start time with its UTC offset. ``game_version`` is
     the version of the game that ran, ``None`` when it could not be read.
     ``trace_mode`` is the ``--ck3-trace`` option and ``trace_note`` says why captures of
-    the steps are missing or stopped.
+    the steps are missing or stopped. ``retries`` is the ``--ck3-retries`` option;
+    ``reload_count`` and ``reload_seconds`` leave out the reloads made for a retry.
+    ``kept_open`` is the time the game was left open after a failure, which
+    ``total_seconds`` leaves out.
     """
 
     puppetking_version: str
@@ -145,6 +157,8 @@ class RunInfo:
     disk: DiskUsage | None = None
     trace_mode: str = "off"
     trace_note: str | None = None
+    retries: int = 0
+    kept_open: KeptOpen | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -311,7 +325,9 @@ def _format_disk(disk: DiskUsage) -> str:
     return f"{format_size(disk.total_bytes)}: {', '.join(parts)}"
 
 
-def _fresh_save_lines(fresh: FreshSave, output_dir: Path) -> list[str]:
+def _fresh_save_lines(
+    fresh: FreshSave, output_dir: Path, heading: str = "####"
+) -> list[str]:
     if fresh.status == "not needed":
         return ["", "Fresh save: not needed, the game had just loaded the starting save"]
     took = f" in {format_duration(fresh.duration)}" if fresh.duration is not None else ""
@@ -325,11 +341,121 @@ def _fresh_save_lines(fresh: FreshSave, output_dir: Path) -> list[str]:
         lines.extend(
             [
                 "",
-                "#### Game errors during reload",
+                f"{heading} Game errors during reload",
                 "",
                 *_render_game_errors_block(fresh.game_errors, output_dir),
             ]
         )
+    return lines
+
+
+def _format_retries(retries: int, tests: list[TestRecord]) -> str:
+    again = [test for test in tests if test.earlier_attempts]
+    text = f"up to {retries} per test"
+    if not again:
+        return f"{text} (none needed)"
+    noun = "test" if len(again) == 1 else "tests"
+    flaky = sum(test.outcome == "flaky" for test in again)
+    reloads = [
+        attempt.fresh_save.duration or 0.0
+        for test in again
+        for attempt in (*test.earlier_attempts[1:], test)
+        if attempt.fresh_save is not None
+    ]
+    return (
+        f"{text} ({len(again)} {noun} tried again, {flaky} flaky, "
+        f"{format_duration(sum(reloads))} of reloads)"
+    )
+
+
+def _test_lines(test: TestRecord, output_dir: Path) -> list[str]:
+    """Section of one test, with a part for each attempt when it was tried again."""
+    title = ["", f"### {_inline_code(test.nodeid)}", ""]
+    if not test.earlier_attempts:
+        return [
+            *title,
+            f"Status: {test.outcome} ({test.duration:.2f} s)",
+            *_detail_lines(test, output_dir),
+        ]
+    attempts = [*test.earlier_attempts, test]
+    last = test.last_outcome or test.outcome
+    if test.outcome == "flaky":
+        failed = len(test.earlier_attempts)
+        noun = "attempt" if failed == 1 else "attempts"
+        status = f"Status: flaky ({last} on attempt {test.attempt}, after {failed} failed {noun})"
+    else:
+        status = f"Status: {test.outcome} ({len(attempts)} attempts)"
+    lines = [*title, status]
+    for attempt in attempts:
+        outcome = last if attempt is test else attempt.outcome
+        lines.extend(
+            ["", f"#### Attempt {attempt.attempt}: {outcome} ({attempt.duration:.2f} s)"]
+        )
+        lines.extend(_detail_lines(attempt, output_dir, "#####"))
+    return lines
+
+
+def _detail_lines(test: TestRecord, output_dir: Path, heading: str = "####") -> list[str]:
+    lines: list[str] = []
+    if test.fresh_save is not None:
+        lines.extend(_fresh_save_lines(test.fresh_save, output_dir, heading))
+    if test.failure_capture is not None:
+        target = Path(test.failure_capture)
+        rel = _relative(target, output_dir)
+        lines.extend(["", f"Failure capture: {_markdown_link(target.name, rel)}"])
+    elif test.failure_capture_note:
+        note = " ".join(
+            _sanitize(test.failure_capture_note, output_dir).splitlines()
+        ).strip()
+        if note:
+            lines.extend(["", f"No failure capture: {note}"])
+    if test.failure_save is not None:
+        target = Path(test.failure_save)
+        rel = _relative(target, output_dir)
+        lines.extend(["", f"Failure save: {_markdown_link(target.name, rel)}"])
+    elif test.failure_save_note:
+        note = " ".join(_sanitize(test.failure_save_note, output_dir).splitlines()).strip()
+        if note:
+            lines.extend(["", f"No failure save: {note}"])
+    if test.timings:
+        lines.extend(["", f"{heading} Step timings", ""])
+        for timing in test.timings:
+            label = " ".join(_sanitize(timing.label, output_dir).splitlines()).strip()
+            slow = " **slow**" if timing.slow else ""
+            lines.append(
+                f"- {_inline_code(label or timing.kind)} ({timing.kind}): "
+                f"{format_duration(timing.seconds)}{slow}"
+            )
+    if test.commands:
+        lines.extend(["", f"{heading} Commands", ""])
+        for i, cmd in enumerate(test.commands):
+            is_probe = i < len(test.command_probes) and bool(test.command_probes[i])
+            probe_mark = " (probe)" if is_probe else ""
+            steps = test.command_steps[i] if i < len(test.command_steps) else ()
+            suffix = _step_suffix(steps, output_dir)
+            lines.append(f"- {_inline_code(cmd)}{probe_mark}{suffix}")
+    if test.captures:
+        lines.extend(["", f"{heading} Captures", ""])
+        for i, capture in enumerate(test.captures):
+            target = Path(capture)
+            rel = _relative(target, output_dir)
+            steps = test.capture_steps[i] if i < len(test.capture_steps) else ()
+            suffix = _step_suffix(steps, output_dir)
+            lines.append(f"- {_markdown_link(target.name, rel)}{suffix}")
+    if test.game_errors:
+        lines.extend(
+            [
+                "",
+                f"{heading} Game errors",
+                "",
+                *_render_game_errors_block(test.game_errors, output_dir),
+            ]
+        )
+    if test.error:
+        sanitized_error = _sanitize(test.error, output_dir).strip()
+        if sanitized_error:
+            fence = _code_fence(sanitized_error)
+            lines.extend(["", f"{heading} Error", "", f"{fence}text", sanitized_error, fence])
     return lines
 
 
@@ -352,6 +478,7 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         "error": 0,
         "xfailed": 0,
         "xpassed": 0,
+        "flaky": 0,
     }
     for test in tests:
         if test.outcome in counts:
@@ -367,6 +494,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         result_parts.append(f"{counts['xfailed']} xfailed")
     if counts["xpassed"]:
         result_parts.append(f"{counts['xpassed']} xpassed")
+    if counts["flaky"]:
+        result_parts.append(f"{counts['flaky']} flaky")
 
     lines: list[str] = [
         "# Puppet King report",
@@ -389,6 +518,12 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         lines.append(
             f"- Duration: {format_duration(run.total_seconds)}, {run.estimate or 'no estimate'}"
         )
+    if run.kept_open is not None:
+        kept = run.kept_open
+        lines.append(
+            f"- Left open: {format_duration(kept.seconds)} after {_inline_code(kept.test)} "
+            f"failed, until {kept.ended_by}; the run stopped there"
+        )
     if run.isolation is not None:
         isolation = f"- Isolation: {run.isolation}"
         if run.reload_count:
@@ -397,6 +532,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
                 f" ({run.reload_count} {noun} reloaded, {format_duration(run.reload_seconds)})"
             )
         lines.append(isolation)
+    if run.retries:
+        lines.append(f"- Retries: {_format_retries(run.retries, tests)}")
     if run.trace_mode != "off":
         note = " ".join(_sanitize(run.trace_note or "", output_dir).split())
         lines.append(f"- Step captures: {run.trace_mode}" + (f" ({note})" if note else ""))
@@ -483,73 +620,7 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         lines.extend(["", "No tests recorded."])
     else:
         for test in tests:
-            lines.extend(
-                [
-                    "",
-                    f"### {_inline_code(test.nodeid)}",
-                    "",
-                    f"Status: {test.outcome} ({test.duration:.2f} s)",
-                ]
-            )
-            if test.fresh_save is not None:
-                lines.extend(_fresh_save_lines(test.fresh_save, output_dir))
-            if test.failure_capture is not None:
-                target = Path(test.failure_capture)
-                rel = _relative(target, output_dir)
-                lines.extend(["", f"Failure capture: {_markdown_link(target.name, rel)}"])
-            elif test.failure_capture_note:
-                note = " ".join(
-                    _sanitize(test.failure_capture_note, output_dir).splitlines()
-                ).strip()
-                if note:
-                    lines.extend(["", f"No failure capture: {note}"])
-            if test.failure_save is not None:
-                target = Path(test.failure_save)
-                rel = _relative(target, output_dir)
-                lines.extend(["", f"Failure save: {_markdown_link(target.name, rel)}"])
-            elif test.failure_save_note:
-                note = " ".join(_sanitize(test.failure_save_note, output_dir).splitlines()).strip()
-                if note:
-                    lines.extend(["", f"No failure save: {note}"])
-            if test.timings:
-                lines.extend(["", "#### Step timings", ""])
-                for timing in test.timings:
-                    label = " ".join(_sanitize(timing.label, output_dir).splitlines()).strip()
-                    slow = " **slow**" if timing.slow else ""
-                    lines.append(
-                        f"- {_inline_code(label or timing.kind)} ({timing.kind}): "
-                        f"{format_duration(timing.seconds)}{slow}"
-                    )
-            if test.commands:
-                lines.extend(["", "#### Commands", ""])
-                for i, cmd in enumerate(test.commands):
-                    is_probe = i < len(test.command_probes) and bool(test.command_probes[i])
-                    probe_mark = " (probe)" if is_probe else ""
-                    steps = test.command_steps[i] if i < len(test.command_steps) else ()
-                    suffix = _step_suffix(steps, output_dir)
-                    lines.append(f"- {_inline_code(cmd)}{probe_mark}{suffix}")
-            if test.captures:
-                lines.extend(["", "#### Captures", ""])
-                for i, capture in enumerate(test.captures):
-                    target = Path(capture)
-                    rel = _relative(target, output_dir)
-                    steps = test.capture_steps[i] if i < len(test.capture_steps) else ()
-                    suffix = _step_suffix(steps, output_dir)
-                    lines.append(f"- {_markdown_link(target.name, rel)}{suffix}")
-            if test.game_errors:
-                lines.extend(
-                    [
-                        "",
-                        "#### Game errors",
-                        "",
-                        *_render_game_errors_block(test.game_errors, output_dir),
-                    ]
-                )
-            if test.error:
-                sanitized_error = _sanitize(test.error, output_dir).strip()
-                if sanitized_error:
-                    fence = _code_fence(sanitized_error)
-                    lines.extend(["", "#### Error", "", f"{fence}text", sanitized_error, fence])
+            lines.extend(_test_lines(test, output_dir))
 
     return "\n".join(lines) + "\n"
 
