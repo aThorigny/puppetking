@@ -152,6 +152,14 @@ The following behaviors are plausible or partially inferred, and remain to be me
 - `[?]` **Place of dread, county control, and development in a save**: public save tools read dread under `landed_data` of a living character, and `county_control` under `county_manager` > `counties` > `<county key>`; they disagree on `development`, which one says was replaced by `prosperity` in CK3 1.20. None of this has been checked on a CK3 1.21.1.1 save, nor whether these keys are left out at their default value.
 - `[?]` **Cost of one save per point when following values**: the time `Game.save` takes to write a 167 to 336 MB save, and whether saving every few days slows the game down over a long run, remain to be measured.
 - `[?]` **Effect of `debug_saves` in `pdx_settings.txt`**: `debug_saves` is a numeric setting (`value=3` in the test copy), not a boolean flag; whether changing it affects the format of saves written without `-debug_mode` remains to be measured.
+- `[?]` **Live questions (`Game.is_true`, `value`, `values`, `explain`)**: written from measured facts (`run` files, held-back lines), but never run in the game. To be measured with `tests/test_live_query_game.py`:
+  - what `debug_log = "<text>"` writes around the text from a `run` file, and whether it writes anything in observe mode;
+  - whether the effect `error_log = "<text>"` writes to `error.log` at once while the game is paused (each question waits for that mark);
+  - whether an unknown trigger, or a trigger in the wrong scope, writes an `error.log` line that names the `run/` file and its line number (the line of the trigger, or the one next to it), and what an empty `OR = { }` and an empty `limit = { }` are worth (the checks do not rely on them);
+  - whether `root.<link>` works in a `run` file;
+  - how `[GetGlobalVariable('<name>').GetValue]` writes negative numbers, numbers above 999, and decimals, and in other languages than English;
+  - whether a global variable set and removed in the same file leaves a trace in the save, or an `error.log` line;
+  - the time taken by one question, and by thirty in one file.
 
 ## See Also
 

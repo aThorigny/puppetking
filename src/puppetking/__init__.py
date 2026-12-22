@@ -29,6 +29,8 @@ _EXPORTS = {
     "save_date": "game",
     "Guardian": "guardian",
     "Report": "guardian",
+    "Explanation": "live_explain",
+    "LiveQueryError": "live_query",
     "LoadCheckResult": "load_check",
     "check_load": "load_check",
     "Mouse": "mouse",
@@ -65,9 +67,11 @@ __all__ = [
     "CleanupPlan",
     "CleanupPolicy",
     "CleanupResult",
+    "Explanation",
     "Game",
     "Guardian",
     "HistoryEntry",
+    "LiveQueryError",
     "LoadCheckResult",
     "Mouse",
     "PilotError",
@@ -123,6 +127,8 @@ if TYPE_CHECKING:
         save_date,
     )
     from .guardian import Guardian, Report
+    from .live_explain import Explanation
+    from .live_query import LiveQueryError
     from .load_check import LoadCheckResult, check_load
     from .mouse import Mouse
     from .save import Save
