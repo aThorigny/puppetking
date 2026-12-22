@@ -76,6 +76,15 @@ def _problems(source: str):
     return caught.value.problems
 
 
+def test_run_accepts_a_semicolon_in_the_text_of_an_effect():
+    command = 'effect debug_log = "gold; stress"'
+    assert parse_scenario(f"[[step]]\nrun = '{command}'").steps[0].value == command
+
+
+def test_run_accepts_the_command_that_reads_game_files_again():
+    assert parse_scenario('[[step]]\nrun = "reload gui"').steps[0].value == "reload gui"
+
+
 def test_full_scenario():
     scenario = parse_scenario(FULL, "folder/gold.ck3test.toml")
     assert scenario.name == "My event gives 100 gold"
@@ -184,6 +193,14 @@ INVALID = [
     ('[[step]]\nrun = "tick_day 30"', 2, "does not wait", "advance = 30"),
     ('[[step]]\nrun = "TICK_DAY"', 2, "does not wait", "advance = 1"),
     ('[[step]]\nrun = "save my save"', 2, "cannot be checked", 'save = "my_save"'),
+    ('[[step]]\nrun = "autosave"', 2, "chooses the file", 'save = "after"'),
+    ('[[step]]\nrun = "Pause_and_save_on 1070.1.1"', 2, "chooses the file", 'save = "after"'),
+    ('[[step]]\nrun = "load_game other"', 2, "only plays its starting save", "reload = true"),
+    ('[[step]]\nrun = "quit"', 2, "close the game", "remove this step"),
+    ('[[step]]\nrun = "observe; save x"', 2, "cannot be checked", 'save = "x"'),
+    ('[[step]]\nrun = "observe;tick_day 5"', 2, "does not wait", "advance = 5"),
+    ('[[step]]\nrun = "observe; run ../x.txt"', 2, "run folder", "run my_event.txt"),
+    ('[[step]]\nrun = "observe\u200b"', 2, "invisible character", 'run = "observe"'),
     ('[[step]]\nrun = "SAVE"', 2, "cannot be checked", 'save = "after"'),
     ('[[step]]\nrun = "run ../../x.txt"', 2, "run folder", "run my_event.txt"),
     ('[[step]]\nrun = "run sub/../../x.txt"', 2, "run folder", "run my_event.txt"),

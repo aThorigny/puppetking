@@ -1573,7 +1573,9 @@ def test_save_works_when_the_output_is_on_another_drive(tmp_path, monkeypatch):
     assert list(game.guardian.saves_dir.iterdir()) == []
 
 
-@pytest.mark.parametrize("command", ["save", "save campaign"])
+@pytest.mark.parametrize(
+    "command", ["save", "save campaign", "pause_and_save_on 1070.1.1", "observe; save campaign"]
+)
 def test_run_does_not_type_a_save_that_may_hit_a_player_save(tmp_path, monkeypatch, command):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     _write(guardian.saves_dir / "campaign.ck3", "player")
@@ -1583,8 +1585,21 @@ def test_run_does_not_type_a_save_that_may_hit_a_player_save(tmp_path, monkeypat
     )
     typed: list[str] = []
     monkeypatch.setattr(game, "_type_command", typed.append)
-    with pytest.raises(PilotError, match="not sent"):
+    with pytest.raises(PilotError, match=r"not sent: .*game\.save.*game\.advance_to"):
         game.run(command, timeout=0)
+    assert typed == []
+
+
+@pytest.mark.parametrize("char", ["\n", "\r", "\b", "\t", "\x1b", "\u2028", "\u200b", "\U0001000d"])
+def test_run_does_not_type_unsafe_characters(tmp_path, monkeypatch, char):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    typed: list[str] = []
+    monkeypatch.setattr(game, "_type_command", typed.append)
+    with pytest.raises(ValueError, match="single non-empty line"):
+        game.run(f"observe{char}save campaign", timeout=0)
     assert typed == []
 
 

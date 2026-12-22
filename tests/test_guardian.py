@@ -309,6 +309,18 @@ def protected(tmp_path) -> Guardian:
         "save ../last_save",
         "save ..\\last_save",
         "save C:last_save",
+        "autosave",
+        "Pause_And_Save_On 1070.1.1",
+        "save My_Campaign; observe",
+        "save checkpoint;",
+        "observe;save My_Campaign",
+        "observe ; ; SAVE\tcheckpoint",
+        "observe; autosave",
+        'effect debug_log = "x; save My_Campaign"',
+        'effect debug_log = "x;"save My_Campaign"',
+        '"save My_Campaign"',
+        "save=My_Campaign",
+        "(autosave)",
     ],
 )
 def test_a_console_save_that_may_hit_a_player_save_is_refused(protected, command):
@@ -318,7 +330,20 @@ def test_a_console_save_that_may_hit_a_player_save_is_refused(protected, command
 
 @pytest.mark.parametrize(
     "command",
-    ["save checkpoint", "save loaded", "save autosave_1", "observe", "save_all", "run save.txt"],
+    [
+        "save checkpoint",
+        "save loaded",
+        "save autosave_1",
+        "observe",
+        "save_all",
+        "run save.txt",
+        ";",
+        "tick_day 3; observe",
+        'effect debug_log = "gold; stress; saved"',
+        "effect = { save_scope_as = target }",
+        "effect = { every_vassal = { save_temporary_scope_as = v } }",
+        "reload gui",
+    ],
 )
 def test_other_commands_are_allowed(protected, command):
     assert protected.why_not_save(command) is None

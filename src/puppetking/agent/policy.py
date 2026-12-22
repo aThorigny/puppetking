@@ -12,6 +12,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..console_rules import EXIT_COMMANDS, LOAD_COMMANDS, SAVE_COMMANDS
+
 
 class PolicyError(ValueError):
     """Raised when a request goes beyond what the person allowed."""
@@ -24,17 +26,11 @@ DEFAULT_COMMANDS = ("AI.Enabled", "effect", "event", "observe", "play", "run", "
 
 #: Commands that stay refused even with ``--allow-command``, and what to do instead.
 FORBIDDEN_COMMANDS = {
-    "save": "it could overwrite a player save; use the save_game tool",
-    "autosave": "it could overwrite a player save; use the save_game tool",
-    "pause_and_save_on": "it writes a save outside Puppet King's control; use the save_game tool",
+    **dict.fromkeys(SAVE_COMMANDS, "it could overwrite a player save; use the save_game tool"),
     "tick_day": "the in-game date would no longer be tracked; use the advance_days tool",
-    "load": "a session only plays the save it was launched with",
-    "load_game": "a session only plays the save it was launched with",
-    "loadsave": "a session only plays the save it was launched with",
+    **dict.fromkeys(LOAD_COMMANDS, "a session only plays the save it was launched with"),
     "reload": "a session only plays the save it was launched with",
-    "reloadsave": "a session only plays the save it was launched with",
-    "exit": "use the close_game tool, which restores the player's files",
-    "quit": "use the close_game tool, which restores the player's files",
+    **dict.fromkeys(EXIT_COMMANDS, "use the close_game tool, which restores the player's files"),
 }
 
 MAX_COMMAND_LENGTH = 500
