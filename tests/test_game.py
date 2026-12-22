@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ import pytest
 
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
+from puppetking import safe_move
 from puppetking.debug_log import DebugLog, LogTimeout
 from puppetking.game import (
     Game,
@@ -1491,6 +1493,144 @@ def test_save_check_date_false_accepts_mismatch_and_updates_date(tmp_path, monke
     assert dest.is_file()
     assert not (guardian.saves_dir / "failure_001.ck3").exists()
     assert game.date == "1067.1.1"
+
+
+def _game_writing_saves(tmp_path, monkeypatch, run: str) -> Game:
+    """A game whose console writes ``save games/<name>.ck3`` with ``run`` as its content."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(),
+        DebugLog(tmp_path / "debug.log"),
+        guardian,
+        tmp_path / "out",
+        "1066.9.15",
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+
+    def _fake_run(cmd: str, timeout: float = 15, probe: bool = False) -> None:
+        name = cmd.removeprefix("save ")
+        _write(guardian.saves_dir / f"{name}.ck3", f"meta_date=1066.9.15\n{run}\n")
+
+    monkeypatch.setattr(game, "_run", _fake_run)
+    return game
+
+
+def test_save_keeps_a_player_save_already_in_the_output(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    _write(output / "campaign.ck3", "player save moved here by the guardian")
+    game = _game_writing_saves(tmp_path, monkeypatch, "run")
+
+    dest = game.save("campaign")
+
+    assert dest == output / "campaign.ck3"
+    assert "run" in dest.read_text(encoding="utf-8")
+    kept = output / "campaign_kept1.ck3"
+    assert kept.read_text(encoding="utf-8") == "player save moved here by the guardian"
+    log = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert "campaign.ck3 already existed: kept as campaign_kept1.ck3" in log
+
+
+def test_running_a_script_again_replaces_its_own_saves(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    for run in ("first", "second", "third"):
+        dest = _game_writing_saves(tmp_path, monkeypatch, run).save("checkpoint")
+        assert run in dest.read_text(encoding="utf-8")
+    assert [p.name for p in output.glob("*.ck3")] == ["checkpoint.ck3"]
+
+
+def test_save_retries_while_the_game_holds_the_file(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    _write(output / "campaign.ck3", "player")
+    game = _game_writing_saves(tmp_path, monkeypatch, "run")
+    real_replace = os.replace
+    attempts = []
+
+    def _busy(src, dest):
+        if Path(dest).name == "campaign.ck3" and len(attempts) < 3:
+            attempts.append(dest)
+            raise PermissionError("in use")
+        real_replace(src, dest)
+
+    monkeypatch.setattr(safe_move.os, "replace", _busy)
+    game.save("campaign")
+    assert len(attempts) == 3
+    assert sorted(p.name for p in output.glob("*.ck3")) == ["campaign.ck3", "campaign_kept1.ck3"]
+    assert (output / "campaign_kept1.ck3").read_text(encoding="utf-8") == "player"
+
+
+def test_save_works_when_the_output_is_on_another_drive(tmp_path, monkeypatch):
+    game = _game_writing_saves(tmp_path, monkeypatch, "run")
+    real_replace = os.replace
+
+    def _other_drive(src, dest):
+        if Path(src).parent != Path(dest).parent:
+            raise OSError(errno.EXDEV, "not the same drive")
+        real_replace(src, dest)
+
+    monkeypatch.setattr(safe_move.os, "replace", _other_drive)
+    dest = game.save("checkpoint")
+    assert "run" in dest.read_text(encoding="utf-8")
+    assert list(game.guardian.saves_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["save", "save campaign"])
+def test_run_does_not_type_a_save_that_may_hit_a_player_save(tmp_path, monkeypatch, command):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guardian.saves_dir / "campaign.ck3", "player")
+    guardian.protect()
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    typed: list[str] = []
+    monkeypatch.setattr(game, "_type_command", typed.append)
+    with pytest.raises(PilotError, match="not sent"):
+        game.run(command, timeout=0)
+    assert typed == []
+
+
+def test_closing_again_after_another_game_keeps_the_player_autosave(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    with pytest.raises(PilotError, match="another CK3 instance"):
+        game.close()
+    _write(autosave, "played in the other window")
+
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    report = game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    assert [p.read_text(encoding="utf-8") for p in report.kept] == ["played in the other window"]
+
+
+def test_closing_again_after_another_game_leaves_a_dlc_load_it_cannot_move(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    dlc_load = guardian.user_dir / "dlc_load.json"
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._dlc_load_created = dlc_load
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    with pytest.raises(PilotError, match="another CK3 instance"):
+        game.close()
+    _write(dlc_load, '{"enabled_mods": ["chosen by the player"]}')
+
+    def _locked(*_args):
+        raise PermissionError("open in the launcher")
+
+    monkeypatch.setattr("puppetking.guardian.move_file", _locked)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    report = game.close()
+    assert dlc_load.exists()
+    assert any("could not move created dlc_load.json" in a for a in report.anomalies)
 
 
 # --- Error log ---------------------------------------------------------------

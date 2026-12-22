@@ -100,6 +100,8 @@ Confirmation always comes from `console_history.txt` (flushed immediately). If `
 
 Raises `ValueError` if `command` is empty or contains a newline, or `PilotError` on timeout or process exit.
 
+A console `save` that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), a name with a path, or the name of a save that already exists in `save games` without a backup. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
+
 #### `Game.response`
 
 ```python
@@ -215,6 +217,8 @@ def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> P
 ```
 
 Write save `name`, wait for completion, verify its date, and move it to `output`.
+
+If `output` already holds `<name>.ck3`, it is replaced only when an earlier run wrote it; any other file is renamed to `<name>_kept<N>.ck3` first (see [Files Already in the Output Folder](safety.md#files-already-in-the-output-folder)).
 
 `name` must match `[A-Za-z0-9_\-]+` (`ValueError` otherwise). Raises `PilotError` if `<name>.ck3` already exists in `save games`, times out, has a `meta_date` mismatch against `self.date` (unless `check_date=False`, in which case `self.date` is updated to the save's date without raising), or cannot be moved.
 
@@ -668,15 +672,17 @@ Snapshot and back up player files. Must be called while CK3 is closed. Raises `F
 def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian
 ```
 
-Reload a guardian from its saved snapshot after an interrupted run.
+Reload a guardian from its saved snapshot after an interrupted run. Because you may have played since, `restore` then moves each file it replaces to `<output>/_replaced_by_restore/` instead of overwriting it (listed in `Report.kept`).
 
 #### `Guardian.restore`
 
 ```python
-def restore(self, output_dir: Path) -> Report
+def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report
 ```
 
-Restore player files and move newly produced saves. Call while CK3 is closed.
+Restore player files and move newly produced saves. Call while CK3 is closed. A new save that cannot be moved, or a backed-up file that cannot be copied back (disk full, file open in another program), is reported in `anomalies`, and the other files are still restored.
+
+`commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it.
 
 ### `Report`
 
@@ -687,9 +693,10 @@ class Report:
     moved: list[Path]
     anomalies: list[str]
     removed: list[str]
+    kept: list[Path]
 ```
 
-Summary returned by `Guardian.restore`.
+Summary returned by `Guardian.restore`. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
 
 ---
 

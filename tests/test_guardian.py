@@ -184,7 +184,7 @@ def test_guardian_reports_anomaly_when_moving_created_dlc_load_fails(tmp_path, m
     def _fail_move(*_args, **_kwargs):
         raise OSError("permission denied")
 
-    monkeypatch.setattr(guardian_mod.shutil, "move", _fail_move)
+    monkeypatch.setattr(guardian_mod, "move_file", _fail_move)
 
     report = guardian.restore(output)
     assert report.removed == []
@@ -209,3 +209,209 @@ def test_guardian_same_instance_moves_created_dlc_load(tmp_path):
     assert (output / "dlc_load.created.json").read_text(encoding="utf-8") == content
     assert report.removed == ["dlc_load.json"]
     assert report.anomalies == []
+
+
+# --- files already in the output directory ------------------------------------
+def test_guardian_keeps_a_file_already_in_the_output(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    saves = user_dir / "save games"
+    saves.mkdir(parents=True)
+    _write(output / "campaign.ck3", "player save moved here after a crash")
+
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(saves / "campaign.ck3", "another save")
+
+    report = guardian.restore(output)
+    assert (output / "campaign.ck3").read_text(encoding="utf-8") == "another save"
+    kept = output / "campaign_kept1.ck3"
+    assert kept.read_text(encoding="utf-8") == "player save moved here after a crash"
+    assert report.moved == [output / "campaign.ck3"]
+    assert report.kept == [kept]
+    assert report.anomalies == []
+
+
+def test_guardian_replaces_a_save_typed_by_an_earlier_run(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    (user_dir / "save games").mkdir(parents=True)
+    for run in ("first", "second", "third"):
+        guardian = Guardian(user_dir, tmp_path / f"backups_{run}")
+        guardian.protect()
+        _write(user_dir / "save games" / "Typed.ck3", f"{run} run")
+        report = guardian.restore(output, commands=["observe", "save Typed"])
+        assert report.kept == []
+    assert (output / "Typed.ck3").read_text(encoding="utf-8") == "third run"
+    assert [p.name for p in output.glob("*.ck3")] == ["Typed.ck3"]
+
+
+def test_guardian_restores_the_rest_when_a_new_save_cannot_be_moved(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(autosave, "overwritten by run")
+    _write(user_dir / "save games" / "locked.ck3", "run save")
+
+    def _locked(*_args):
+        raise PermissionError("open in another program")
+
+    monkeypatch.setattr(guardian_mod, "move_file", _locked)
+    report = guardian.restore(tmp_path / "output")
+    assert autosave.read_text(encoding="utf-8") == "player"
+    assert report.moved == []
+    assert len(report.anomalies) == 1
+    assert "could not move new save locked.ck3" in report.anomalies[0]
+
+
+def test_guardian_keeps_a_different_dlc_load_already_in_the_output(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    user_dir.mkdir()
+    for run, content in enumerate(["{mine}", "{run}", "{run}"]):
+        guardian = Guardian(user_dir, tmp_path / f"backups_{run}")
+        guardian.protect()
+        _write(user_dir / "dlc_load.json", content)
+        report = guardian.restore(output)
+        assert report.removed == ["dlc_load.json"]
+    assert (output / "dlc_load.created.json").read_text(encoding="utf-8") == "{run}"
+    kept = [p.name for p in output.iterdir() if "_kept" in p.name]
+    assert kept == ["dlc_load.created_kept1.json"]
+    assert (output / kept[0]).read_text(encoding="utf-8") == "{mine}"
+
+
+# --- console `save` commands ----------------------------------------------------
+@pytest.fixture
+def protected(tmp_path) -> Guardian:
+    saves = tmp_path / "ck3" / "save games"
+    for name in ("loaded", "autosave_1", "My_Campaign", "old game", "My"):
+        _write(saves / f"{name}.ck3", "player")
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect(loaded_save=saves / "loaded.ck3")
+    return guardian
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "save",
+        " SAVE ",
+        "save\tMy_Campaign",
+        'save ""',
+        "save My_Campaign",
+        "save  My_Campaign ",
+        "save My_Campaign.ck3",
+        'save "My_Campaign"',
+        "save old game",
+        "save My other name",
+        "save ../last_save",
+        "save ..\\last_save",
+        "save C:last_save",
+    ],
+)
+def test_a_console_save_that_may_hit_a_player_save_is_refused(protected, command):
+    assert protected.why_not_save(command)
+    assert protected.why_not_save(command, [command])  # typed before: still not the run's own
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["save checkpoint", "save loaded", "save autosave_1", "observe", "save_all", "run save.txt"],
+)
+def test_other_commands_are_allowed(protected, command):
+    assert protected.why_not_save(command) is None
+
+
+def test_a_run_may_write_its_own_save_again(protected):
+    _write(protected.saves_dir / "checkpoint.ck3", "run")
+    assert protected.why_not_save("save checkpoint") is not None
+    assert protected.why_not_save("save checkpoint", ["observe", "save checkpoint"]) is None
+
+
+# --- restoring after the player has played again --------------------------------
+def test_resume_keeps_what_the_player_did_since_the_crash(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    campaign = user_dir / "save games" / "campaign.ck3"
+    _write(campaign, "year 1100")
+    _write(user_dir / "pdx_settings.txt", "old settings")
+    guardian = Guardian(user_dir, output / "_guardian_backup")
+    guardian.protect(loaded_save=campaign)
+    _write(campaign, "played on to year 1150")  # after a crash of the script
+    campaign.with_name("year_1160.ck3").write_text("new save", encoding="utf-8")
+
+    report = Guardian.resume(user_dir, output / "_guardian_backup").restore(output)
+
+    assert campaign.read_text(encoding="utf-8") == "year 1100"
+    newer = output / guardian_mod.REPLACED_DIR / "campaign.ck3"
+    assert newer.read_text(encoding="utf-8") == "played on to year 1150"
+    assert report.kept == [newer]  # the unchanged settings are left alone
+    assert (output / "year_1160.ck3").read_text(encoding="utf-8") == "new save"
+    assert report.anomalies == []
+
+
+def test_resume_twice_keeps_both_versions(tmp_path):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "before")
+    Guardian(user_dir, tmp_path / "backups").protect()
+    for text in ("first", "second!"):
+        _write(autosave, text)
+        Guardian.resume(user_dir, tmp_path / "backups").restore(output)
+        assert autosave.read_text(encoding="utf-8") == "before"
+    folder = output / guardian_mod.REPLACED_DIR
+    assert {p.read_text(encoding="utf-8") for p in folder.iterdir()} == {"first", "second!"}
+
+
+def test_resume_does_not_replace_a_file_it_cannot_keep(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "before")
+    Guardian(user_dir, tmp_path / "backups").protect()
+    _write(autosave, "played since")
+
+    def _full(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(guardian_mod, "move_file", _full)
+    report = Guardian.resume(user_dir, tmp_path / "backups").restore(tmp_path / "output")
+    assert autosave.read_text(encoding="utf-8") == "played since"
+    assert report.restored == []
+    assert "autosave.ck3 not restored" in report.anomalies[0]
+
+
+def test_a_normal_restore_keeps_no_copy_of_the_autosaves(tmp_path):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "autosave.ck3", "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(user_dir / "save games" / "autosave.ck3", "written by the run")
+    report = guardian.restore(tmp_path / "output")
+    assert report.kept == []
+    assert not (tmp_path / "output" / guardian_mod.REPLACED_DIR).exists()
+
+
+def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    saves = user_dir / "save games"
+    for name in ("autosave_1.ck3", "autosave_2.ck3"):
+        _write(saves / name, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    for name in ("autosave_1.ck3", "autosave_2.ck3"):
+        _write(saves / name, "written by the run")
+    real_copy = guardian_mod.shutil.copy2
+
+    def _full(src, dest, *args, **kwargs):
+        if Path(dest).name == "autosave_1.ck3":
+            raise OSError(28, "disk full")
+        return real_copy(src, dest, *args, **kwargs)
+
+    monkeypatch.setattr(guardian_mod.shutil, "copy2", _full)
+    report = guardian.restore(tmp_path / "output")
+    assert report.restored == ["autosave_2.ck3"]
+    assert (saves / "autosave_2.ck3").read_text(encoding="utf-8") == "player"
+    assert "could not restore autosave_1.ck3" in report.anomalies[0]

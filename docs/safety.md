@@ -12,6 +12,21 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
 5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup.
 
+## Console `save` Commands
+
+`Guardian` backs up only the loaded save and the autosaves, because copying every save could take many gigabytes. So `game.run("save ...")` is refused when it could overwrite another of your saves: without a name, with a path, or with the name of a save that is already in `save games`. Use `game.save("<name>")`, which checks the name and moves the save to `output`.
+
+This check covers the commands typed by Puppet King. It cannot see a save made with the mouse or the keyboard in the pause menu, or a `save` line inside a file run by the game with the console command `run <file>.txt`.
+
+## Files Already in the Output Folder
+
+The output folder can hold one of your own saves: `Guardian` moves every save that appeared in `save games` during a run there, whoever wrote it. So Puppet King never replaces a file it does not recognise:
+
+- A save written by an earlier run with `game.save("<name>")` or the console command `save <name>` is replaced by the new `<name>.ck3`, so you can run the same script again in the same folder. Puppet King recognises it from the size and modification time noted in `<output>/puppetking-saves.json`.
+- Any other `<name>.ck3` is renamed to `<name>_kept1.ck3` (then `_kept2`, and so on) before the new save takes its name. `pilot_log.txt` says so, and `game.report.kept` lists the files renamed when the game closed.
+
+Saves written before this list existed are not recognised: each one is kept once under a new name. Delete `_kept` files yourself when you no longer need them.
+
 ## What Is Backed Up and Restored
 
 Before launch, `Guardian.protect()` records the size and timestamp of every file in `save games` and copies:
@@ -25,7 +40,7 @@ If `dlc_load.json` did not exist before launch (for example, if you have never e
 When `game.close()` runs (automatically on exiting the `with` block):
 
 1. It waits for CK3 to exit and verifies that no other `ck3.exe` is running.
-2. Any new saves created during the run are moved out of `save games` into `output`.
+2. Any new saves created during the run are moved out of `save games` into `output` (see [Files Already in the Output Folder](#files-already-in-the-output-folder)).
 3. Every backed-up file that changed or disappeared is copied back in place.
 4. If `dlc_load.json` was absent before launch and created during the run, it is moved out of the user directory to `<output>/dlc_load.created.json` (moved rather than deleted, so nothing is lost) and listed under `Removed` in the report.
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
@@ -46,6 +61,13 @@ print(report)
 ```
 
 3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
+
+**If you played since the crash**, the restoration puts back the files as they were before the run, but nothing you did is lost:
+
+- The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`.
+- New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
+
+`report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
 
 If `dlc_load.json` was absent before launch and created during the interrupted run, `Guardian.resume(...).restore(output)` also moves it out to `<output>/dlc_load.created.json`.
 

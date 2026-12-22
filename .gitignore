@@ -15,3 +15,4 @@ _guardian_backup/
 puppetking-results/
 pilot_log.txt
 .env*
+puppetking-saves.json

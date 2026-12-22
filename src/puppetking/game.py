@@ -807,6 +807,9 @@ class Game:
         ``effect debug_log_date=yes`` when repeating that probe) so the command
         is confirmed through ``console_history.txt`` like any other. The
         separator is also recorded in ``self.history`` with ``probe=True``.
+
+        Refuses a ``save`` command that could overwrite a player save: without a name,
+        with a path, or with the name of a save that has no backup.
         """
         with self._timed("run", command):
             self._run(command, timeout, probe=False)
@@ -814,6 +817,12 @@ class Game:
     def _run(self, command: str, timeout: float = 15, probe: bool = False) -> None:
         if "\n" in command or not command.strip():
             raise ValueError("expected a single non-empty line command")
+        refusal = self.guardian.why_not_save(command, [entry.command for entry in self.history])
+        if refusal is not None:
+            raise PilotError(
+                f"command {command!r} not sent: {refusal}; "
+                'use game.save("<new name>") instead, which moves the save to the output folder'
+            )
         self._ensure_alive()
         target = command.strip()
         hist_path = self.guardian.user_dir / "console_history.txt"
@@ -1227,7 +1236,11 @@ class Game:
             raise WaitTimeout(f"{exc}; read lines: {lines}{image_detail}") from None
 
     def save(self, name: str, timeout: float = 300, *, check_date: bool = True) -> Path:
-        """Write save ``name``, wait for completion, verify its date, and move it to ``output``."""
+        """Write save ``name``, wait for completion, verify its date, and move it to ``output``.
+
+        A ``<name>.ck3`` already in ``output`` is replaced only if it was written by this
+        method; any other file is renamed to ``<name>_kept<N>.ck3``.
+        """
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
             raise ValueError("save name must contain only letters, digits, _ and -")
         target = self.guardian.saves_dir / f"{name}.ck3"
@@ -1260,7 +1273,10 @@ class Game:
             dest = self.output / target.name
             for _ in range(20):  # the game may keep the handle open briefly
                 try:
-                    os.replace(target, dest)
+                    kept = self.guardian.move_run_save(target, dest)
+                    if kept is not None:
+                        with suppress(OSError):
+                            self._log(f"{dest.name} already existed: kept as {kept.name}")
                     break
                 except PermissionError:
                     time.sleep(0.5)
@@ -1537,13 +1553,23 @@ class Game:
                 ) from exc
         time.sleep(2)
         if is_game_running():
+            self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
                 "another CK3 instance is running, player files not restored: "
                 "close CK3, then follow the recovery guide in docs/safety.md "
                 f"(backups in {self.guardian.backup_dir})."
             )
-        self.report = self.guardian.restore(self.output)
-        if self._dlc_load_created is not None and self._dlc_load_created.exists():
+        self.report = self.guardian.restore(
+            self.output, commands=[entry.command for entry in self.history]
+        )
+        for path in self.report.kept:
+            with suppress(OSError):
+                self._log(f"not overwritten, kept as {path}")
+        if (
+            self._dlc_load_created is not None
+            and self._dlc_load_created.exists()
+            and not self.guardian.keep_replaced  # it may now hold the player's own mod list
+        ):
             try:
                 self._dlc_load_created.unlink(missing_ok=True)
             except OSError as exc:
