@@ -14,7 +14,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 - [Checking and Following Values](values.md) — comparing the values of a test with a reference text file (`ck3_snapshot`), and following values over time as CSV or a chart (`track_values`), with what it costs.
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.
 - [Driving the Game from an AI Agent](mcp.md) — the optional MCP server: client setup, the limits you set, the tools, and what an agent cannot do.
-- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`).
+- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Track`, `CleanupPolicy`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`), pytest options, and commands.
 - [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
 - [Disk Space and Old Runs](disk-space.md) — showing and deleting the files of old runs, size limit, compressed saves, and what a cleanup never touches.
 - [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.

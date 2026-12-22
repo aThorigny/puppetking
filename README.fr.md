@@ -137,6 +137,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
 | Ménage des anciens essais en option, avec aperçu, limite de taille et sauvegardes compressées ([Espace disque](docs/disk-space.md)) | — |
 | Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
+| Valeurs comparées à un fichier de référence, ou suivies dans le temps en CSV ou en graphique ([Valeurs](docs/values.md), en anglais) | — |
 | Tests sans code, dans un petit fichier TOML : `python -m puppetking run` ([Scénarios](docs/scenarios.md), en anglais) | — |
 | Enregistrer un test : tapez vos commandes dans la console du jeu et obtenez le fichier de scénario, `python -m puppetking record` ([Enregistrement](docs/recording.md), en anglais) | — |
 
@@ -170,7 +171,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 - **`-debug_mode` obligatoire** : les succès Steam sont désactivés pendant les sessions automatisées.
 - **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman sont refusées avant le lancement, car la console y est désactivée (les autosaves binaires se lancent, mais `Save.open()` ne les lit pas — voir [quelles sauvegardes fonctionnent](docs/getting-started.md#which-saves-work)) ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
 - **Couche UI expérimentale** : la capture et l'OCR demandent une fenêtre non réduite et les dépendances `[screen]`.
-- **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement (le nettoyage automatique est prévu dans la [feuille de route](ROADMAP.md#next-v04)).
+- **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement, ou activez le [ménage des anciens essais](docs/disk-space.md) (en anglais), désactivé par défaut.
 
 Voir [`docs/faq.md`](docs/faq.md) pour les questions fréquentes.
 
@@ -182,9 +183,9 @@ Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes 
 
 En bref, la direction de Puppet King :
 
-- 🚀 **Maintenant (v0.1)** : retours d'usage réels, vérification des points `[?]` encore ouverts, une animation de démo enregistrée par Puppet King lui-même.
-- 🧭 **Ensuite** : intégration à pytest, rapport markdown et sauvegarde conservée en cas d'échec, lecture des sauvegardes et vérifications, traces et vidéo, scénarios sans code, tests de mods, filet de sécurité après un correctif du jeu, enregistreur de scripts, suivi de valeurs dans le temps et une empreinte disque réduite.
-- 🔭 **Plus tard** : un serveur MCP pour les agents d'IA, des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
+- 🚀 **Maintenant** : des séries de tests fiables, la lecture des sauvegardes et les vérifications, un rapport HTML avec relecture pas à pas, et la vérification des points `[?]` encore ouverts.
+- 🧭 **Ensuite** : des tests sans code, un enregistreur de scripts, le suivi de valeurs dans le temps, un serveur MCP pour les agents d'IA, une empreinte disque réduite et un filet de sécurité après un correctif du jeu. Une première version de la plupart est déjà là, et reste à essayer dans le vrai jeu.
+- 🔭 **Plus tard** : des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
 
 Lisez la [feuille de route complète](ROADMAP.md) (en anglais) et dites-nous ce qui compte le plus pour vous.
 

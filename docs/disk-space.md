@@ -27,6 +27,8 @@ Each limit applies on its own: a file goes as soon as one of them says so. The c
 
 All the games launched by one Python process count as one run.
 
+Give the folder that holds the saves themselves. `python -m puppetking run` and `record` make one subfolder per scenario or recording, and the [MCP server](mcp.md) one per session: a cleanup of the parent folder does not look inside them, so clean each one, or delete by hand those you no longer need.
+
 ## Clean Before Each Launch
 
 With pytest, add the limits to the command, or to `addopts` in your pytest configuration:
@@ -55,7 +57,9 @@ These are never touched:
 
 - **Copies of your own saves.** While `_guardian_backup` holds anything, the whole folder is left alone: a session is running, or an earlier one was not restored (see [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script)).
 - **Files Puppet King did not record**: anything you copied there, saves from versions without this record, and saves the guardian moved out of `save games` at the end of a run, because one of them could be yours. Delete them by hand if you do not need them. The plan lists the saves among them.
-- **The most recent run**, whatever the limits: `report.md` links to its files.
+- **Files kept aside for you**: the `<name>_kept1.ck3` saves and the `_replaced_by_restore` folder (see [Files Already in the Output Folder](safety.md#files-already-in-the-output-folder)). `puppetking-saves.json`, described there, only decides which save a new one of the same name may replace; a cleanup never reads it.
+- **The images of `report.html`**, in `report-files`. The next run replaces those of the same tests; delete the folder by hand to free the rest.
+- **The most recent run**, whatever the limits: `report.md` and `report.html` link to its files.
 - **Runs that may still be going on**: the Python process that wrote the files is alive, or the files come from another computer.
 - **Links and junctions**, what they point to, and files that also exist under another name.
 - **Anything outside the output folder.** `save games` and the root of a drive are refused.

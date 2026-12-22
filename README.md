@@ -137,6 +137,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | HTML and Markdown test reports, with a step-by-step replay of failed tests ([Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md)) | — |
 | Optional cleanup of old runs, with a preview, a size limit & compressed saves ([Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md)) | — |
 | Offline save reading (`Save`, `Character`, `Save.diff`) & soft checks ([Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md)) | — |
+| Values compared with a reference file, or followed over time as CSV or a chart ([Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md)) | — |
 | Tests without code, in a small TOML file: `python -m puppetking run` ([Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md)) | — |
 | Record a test: type commands in the game console and get the scenario file, `python -m puppetking record` ([Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md)) | — |
 
@@ -170,7 +171,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
 - **Never use on Ironman or multiplayer**: Ironman saves are rejected before launch because console commands are disabled in Ironman (binary autosaves can be launched, though `Save.open()` cannot read them — see [Which Saves Work](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md#which-saves-work)); multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
-- **Disk usage**: collected saves pile up in `output`; clean it regularly (automatic cleanup is on the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md#next-v04)).
+- **Disk usage**: collected saves pile up in `output`; clean it regularly, or turn on the [cleanup of old runs](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md), which is off by default.
 
 See [`docs/faq.md`](https://github.com/aThorigny/puppetking/blob/main/docs/faq.md) for answers to common questions.
 
@@ -182,9 +183,9 @@ All assumptions about CK3 behavior (launch flags, `debug.log` lines, background 
 
 Where Puppet King is heading, in short:
 
-- 🚀 **Now (v0.1)**: real-world feedback, closing the open `[?]` questions, a demo GIF recorded by Puppet King itself.
-- 🧭 **Next**: pytest integration, save reading and assertions, traces and video, no-code scenarios, a Markdown report and the save kept on failure, mod compatibility checks, a patch-day safety net, a script recorder, value tracking over time, and a smaller disk footprint.
-- 🔭 **Later**: an MCP server for AI agents, unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
+- 🚀 **Now**: reliable test series, save reading and assertions, an HTML report with step-by-step replay, and closing the open `[?]` questions.
+- 🧭 **Next**: tests without code, a script recorder, value tracking over time, an MCP server for AI agents, a smaller disk footprint, and a patch-day safety net. First versions of most of them are already here, and still have to be tried in the real game.
+- 🔭 **Later**: unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
 Read the full [ROADMAP.md](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md), and tell us what matters most to you.
 

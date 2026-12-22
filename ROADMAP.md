@@ -76,6 +76,8 @@ Puppet King launches the game itself and refuses to start when CK3 is already ru
 
 v0.4 is about **testing without writing code**.
 
+First versions of the [no-code scenarios](docs/scenarios.md), [script recorder](docs/recording.md), [retries](docs/pytest.md#try-a-failed-test-again---ck3-retries), [save snapshots and tracked values](docs/values.md), [game left open on failure](docs/pytest.md#look-around-after-a-failure---ck3-keep-open), [disk cleanup](docs/disk-space.md) and [MCP server](docs/mcp.md) are already in the repository. They still have to be tried in the real game before the release.
+
 - **No-code scenarios**: describe a test in a small TOML file (starting save, mods, commands, dates, expected checks) and run it with `python -m puppetking run <file>` or through pytest. Invalid files are refused before the game starts, with the line and a suggested fix. A scenario can only run console commands and Puppet King actions, never Python code or system commands. A JSON schema helps editors autocomplete.
 - **MCP server**: let an AI agent (through any MCP client) launch a session, run commands, advance time, and read the screen and the saves, with the same safety rules as a script. The first version is in [`docs/mcp.md`](docs/mcp.md); it still has to be tried in the real game.
 - **Script recorder**: type commands in the in-game console and get a matching scenario file (or Python script). Mouse clicks and time passed while unpaused are not recorded.

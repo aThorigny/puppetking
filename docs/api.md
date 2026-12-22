@@ -1286,6 +1286,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore the player files and end the run. See [Testing a Mod with pytest](pytest.md#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-update-snapshots` | Write the reference files of [`ck3_snapshot`](#reference-files-ck3_snapshot) that are missing or different, instead of failing. |
+| `--ck3-series NAME`, `--ck3-journal PATH`, `--ck3-milestones 25,50,75` | Name of the series, timing journal and progress milestones. See [Timing a Series, Progress and Notifications](timing.md). |
 | `--ck3-max-runs N`, `--ck3-max-age-days DAYS`, `--ck3-max-size SIZE`, `--ck3-compress` | Before the launch, clean the output folder with this [`CleanupPolicy`](#cleanup). Off by default. |
 
 ```python

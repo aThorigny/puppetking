@@ -1,6 +1,6 @@
 # Examples
 
-Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). `smoke_test.py`, `advance_and_save.py`, `run_effect_file.py`, and `track_stress.py` take the save name on the command line; `read_screen.py` uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
+Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). They take the save name on the command line, except `read_screen.py`, which uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
 
 - [`smoke_test.py`](smoke_test.py) — Quick setup check: launches a save, advances one day with `tick_day 1` and prints the console reply, advances 3 days, saves a checkpoint, and prints the guardian report:
 

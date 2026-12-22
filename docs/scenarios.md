@@ -139,7 +139,7 @@ And, if needed:
 python -m puppetking run gold_event.ck3test.toml stress_event.ck3test.toml
 ```
 
-You can give several files, or a folder. All files are checked before the first launch, then each one gets **its own launch of the game** and its own folder in `puppetking-results/`. Loading takes one to two minutes per file.
+You can give several files, or a folder. All files are checked before the first launch, then each one gets **its own launch of the game** and its own folder in `puppetking-results/`, with a `report.md`. The [HTML report](report.md) and its step-by-step replay are written only when pytest runs the scenarios. Loading takes one to two minutes per file.
 
 | Option | Meaning |
 |---|---|

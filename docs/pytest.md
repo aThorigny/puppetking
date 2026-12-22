@@ -327,7 +327,7 @@ At the first game test that fails in its setup or its body, Puppet King stops se
 
 When you have seen enough, press Enter in the terminal or quit the game. Puppet King then closes the game, restores your files, writes the reports and ends the run. **The remaining tests do not run**: you may have changed anything in the game. If nobody answers, the game is closed after 30 minutes, so that a run left alone still ends.
 
-- **Your files are still protected.** They are restored only once the game is closed, so do not start CK3 again, or play one of your campaigns in that window, before the run has ended. Saves you make while looking around are moved to the output folder.
+- **Your files are still protected.** They are restored only once the game is closed, so do not start CK3 again, or play one of your campaigns in that window, before the run has ended. Saves you make while looking around are moved to the output folder: give them a new name, because only the starting save and the autosaves are backed up, and a `save` over one of your other saves cannot be undone.
 - If you close the terminal, the game stays open and your files are restored when you quit it. See [When the Game Is Left Open](safety.md#when-the-game-is-left-open).
 - Without a terminal that can read the keyboard (the test panel of an editor, some Git Bash windows), quit the game to go on.
 - The time you spend looking is shown on its own line in the report (`Left open: ...`). It is not part of the durations or of the estimates.
