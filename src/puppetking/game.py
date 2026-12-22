@@ -36,6 +36,7 @@ from .debug_log import DebugLog, LogTimeout
 from .guardian import Guardian, Report
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
+from .system_tool import system_tool
 
 if TYPE_CHECKING:
     from .series import Series
@@ -290,8 +291,8 @@ def _validate_console_scancode(scancode: int) -> int:
 
 def is_game_running() -> bool:
     """Return True if a ``ck3.exe`` process is currently running."""
-    result = subprocess.run(
-        ["tasklist", "/FI", "IMAGENAME eq ck3.exe", "/NH"],  # noqa: S607  Windows tool on PATH
+    result = subprocess.run(  # noqa: S603  fixed argument list, no shell
+        [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
         check=False,
         capture_output=True,
         text=True,
@@ -1583,7 +1584,7 @@ class Game:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.
             subprocess.run(  # noqa: S603  fixed argument list, no shell
-                ["taskkill", "/PID", str(self.process.pid), "/F"],  # noqa: S607  Windows tool on PATH
+                [system_tool("taskkill"), "/PID", str(self.process.pid), "/F"],
                 check=False,
                 capture_output=True,
             )

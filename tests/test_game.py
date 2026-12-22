@@ -25,6 +25,7 @@ from puppetking.game import (
     find_user_dir,
 )
 from puppetking.guardian import Guardian
+from puppetking.system_tool import system_tool
 
 
 def _write(path: Path, text: str) -> None:
@@ -360,7 +361,7 @@ def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypa
     with pytest.raises(PilotError, match="mod/x.mod"):
         Game.launch("my_save", output=output, mods=("mod/x.mod",), background=False)
 
-    assert any(cmd[0] == "taskkill" and "4242" in cmd for cmd in run_calls)
+    assert any(cmd[0] == system_tool("taskkill") and "4242" in cmd for cmd in run_calls)
     if had_dlc_load:
         assert dlc_load.read_text(encoding="utf-8") == dlc_orig
     else:
@@ -4053,7 +4054,7 @@ def test_launch_kind_01_probe_failure_closes_game_and_restores_guardian(tmp_path
 
     assert isinstance(exc_info.value.__cause__, PilotError)
     assert typed == [game_mod._DATE_PROBES[0]]
-    assert any(cmd[0] == "taskkill" and "4242" in cmd for cmd in run_calls)
+    assert any(cmd[0] == system_tool("taskkill") and "4242" in cmd for cmd in run_calls)
     assert (user_dir / "console_history.txt").read_text(encoding="utf-8") == "observe\n"
     assert not (output / "_guardian_backup").exists()
 
