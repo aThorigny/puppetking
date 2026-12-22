@@ -72,7 +72,7 @@ from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -88,6 +88,7 @@ from puppetking.report import (
     TestRecord,
     write_report,
 )
+from puppetking.report_html import write_html_report
 from puppetking.trace import StepCamera, StepCollector
 
 if TYPE_CHECKING:
@@ -332,7 +333,7 @@ def _end_scenario(state: _SessionState, *, interrupted: bool = False) -> None:
 
 
 class _RunCollector:
-    """Collect per-test results and write ``report.md`` when ``--run-game`` is active."""
+    """Collect per-test results and write the reports when ``--run-game`` is active."""
 
     def __init__(self, config: pytest.Config) -> None:
         self.config = config
@@ -806,23 +807,39 @@ class _RunCollector:
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
-            report_path = write_report(_output_dir(session.config) / "report.md", run_info, tests)
         except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
-            msg = f"Puppet King report failed: {type(exc).__name__}: {exc}"
-            if tr is not None:
-                tr.write_line(msg)
-            else:
-                sys.stderr.write(msg + "\n")
+            self._report_failed(tr, "report", exc)
             return
 
-        if tr is not None:
+        output_dir = _output_dir(session.config)
+        # Each report is written on its own: one that fails never costs the other.
+        for label, name, write in (
+            ("report", "report.md", write_report),
+            ("HTML report", "report.html", write_html_report),
+        ):
             try:
-                display = (
-                    report_path.resolve().relative_to(session.config.rootpath.resolve()).as_posix()
-                )
-            except ValueError:
-                display = str(report_path)
-            tr.write_line(f"Puppet King report: {display}")
+                report_path = write(output_dir / name, run_info, tests)
+            except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
+                self._report_failed(tr, label, exc)
+                continue
+            if tr is not None:
+                try:
+                    display = (
+                        report_path.resolve()
+                        .relative_to(session.config.rootpath.resolve())
+                        .as_posix()
+                    )
+                except ValueError:
+                    display = str(report_path)
+                tr.write_line(f"Puppet King {label}: {display}")
+
+    @staticmethod
+    def _report_failed(tr: Any, label: str, exc: Exception) -> None:
+        msg = f"Puppet King {label} failed: {type(exc).__name__}: {exc}"
+        if tr is not None:
+            tr.write_line(msg)
+        else:
+            sys.stderr.write(msg + "\n")
 
 
 def _capture_files(state: _SessionState, game: Game) -> CaptureFiles:
