@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import json
 import random
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -425,3 +427,13 @@ def test_a_varied_experiment_continues_with_its_check_run_done(tmp_path, run) ->
     result = run(game, repeat=3, vary_start=1)
     assert game.reloads == 2
     assert sum(r.check for r in result.runs) == 1
+
+
+def test_public_names_do_not_load_windows_modules() -> None:
+    code = (
+        "import sys, puppetking\n"
+        "puppetking.compare, puppetking.compare_launches, puppetking.read_experiment\n"
+        "puppetking.Experiment, puppetking.measure_speed, puppetking.Speed\n"
+        "assert 'puppetking.game' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  fixed command

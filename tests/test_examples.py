@@ -105,3 +105,20 @@ def test_assert_on_save_no_played_character() -> None:
     assert "Save: plain_1066_save.txt" in result.stdout
     assert "Date: 1066.9.15" in result.stdout
     assert "No played character in this save" in result.stderr
+
+
+def test_compare_gold_example_reads_and_deletes_its_save(tmp_path: Path, monkeypatch) -> None:
+    import runpy
+    import types
+
+    import puppetking
+
+    # The example only needs the name of Game, and importing the real one needs Windows.
+    monkeypatch.setitem(puppetking.__dict__, "Game", object)
+    script = runpy.run_path(str(REPO_ROOT / "examples" / "compare_gold.py"))
+    save_path = _make_save(
+        tmp_path, _load_fixture_lf("characters_1066_gamestate.txt"), name="experiment_point.ck3"
+    )
+    game = types.SimpleNamespace(save=lambda name: save_path)
+    assert script["read_player"](game)["gold"] == 215.5
+    assert not save_path.exists()
