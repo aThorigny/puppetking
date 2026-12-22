@@ -350,7 +350,8 @@ def test_load_missing_file(tmp_path):
 
 def test_import_loads_no_windows_module():
     code = (
-        "import sys, puppetking.scenario\n"
+        # Python itself may load winreg at startup on Windows
+        "import sys; sys.modules.pop('winreg', None); import puppetking.scenario\n"
         "assert not {'puppetking.game', 'puppetking.keys', 'winreg'} & set(sys.modules)"
     )
     src = Path(__file__).resolve().parents[1] / "src"
