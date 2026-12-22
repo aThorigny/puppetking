@@ -134,6 +134,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Commandes console indépendantes du clavier et raccourcis nommés ([Clavier](docs/keyboard.md)) | Exemple complet de lecture d'interface et d'infobulle ([Exemples](examples/README.md)) |
 | Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
 | Chronométrage des séries, estimation de durée, fichier de progression et alertes Discord en option ([Chronométrage](docs/timing.md)) | — |
+| Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
 | Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
 
 Seules la capture d'écran et l'OCR demandent `pip install "puppetking[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.

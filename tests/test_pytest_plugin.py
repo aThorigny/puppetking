@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -2578,3 +2579,83 @@ def test_run_without_junit_xml(pytester, run, fake_game, args):
     pytester.makepyfile(TWO_GAME_TESTS)
     run("--run-game", "--ck3-save", "s", *args).assert_outcomes(passed=2)
     assert not (pytester.path / "results.xml").exists()
+
+
+# --- HTML report --------------------------------------------------------------
+
+
+def _html_report(pytester) -> dict:
+    page = (pytester.path / "puppetking-results" / "report.html").read_text(encoding="utf-8")
+    start = page.index('id="report-data">') + len('id="report-data">')
+    return json.loads(page[start : page.index("</script", start)])
+
+
+def test_run_writes_both_reports_from_the_same_data(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_passes(game):
+    game.run("observe")
+
+def test_fails(game):
+    game.run("tick_day 1")
+    assert False, "</script><b>boom"
+"""
+    )
+    result = run("--run-game", "--ck3-save", "s", "--ck3-series", "my-mod")
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*Puppet King report: puppetking-results/report.md*",
+            "*Puppet King HTML report: puppetking-results/report.html*",
+        ]
+    )
+
+    data = _html_report(pytester)
+    assert data["run"]["save"] == "s"
+    assert data["run"]["series"] == "my-mod"
+    passed, failed = data["tests"]
+    assert (passed["name"], passed["outcome"]) == ("test_passes", "passed")
+    assert passed["commands"] == ["observe"]
+    assert (failed["name"], failed["outcome"]) == ("test_fails", "failed")
+    assert "</script><b>boom" in failed["error"]
+    assert failed["failure_save"].endswith(".ck3")
+
+
+@pytest.mark.parametrize(
+    ("writer", "label", "written"),
+    [
+        ("write_report", "report", "report.html"),
+        ("write_html_report", "HTML report", "report.md"),
+    ],
+)
+def test_one_report_failing_keeps_the_other(
+    pytester, run, fake_game, monkeypatch, writer, label, written
+):
+    def _fail_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(plugin, writer, _fail_write)
+    pytester.makepyfile("def test_ok(game):\n    pass\n")
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(passed=1)
+
+    result.stdout.fnmatch_lines([f"*Puppet King {label} failed: OSError: disk full*"])
+    reports = {path.name for path in (pytester.path / "puppetking-results").glob("report.*")}
+    assert reports == {written}
+
+
+def test_html_report_when_the_game_does_not_start(pytester, run, fake_game, monkeypatch):
+    monkeypatch.setattr(FakeGame, "launch_error", RuntimeError("Ironman save"))
+    pytester.makepyfile("def test_needs_game(game):\n    pass\n\ndef test_offline():\n    pass\n")
+    run("--run-game", "--ck3-save", "s").assert_outcomes(errors=1, passed=1)
+
+    data = _html_report(pytester)
+    assert data["run"]["launch_error"] == "RuntimeError: Ironman save"
+    assert [test["outcome"] for test in data["tests"]] == ["error", "passed"]
+
+
+def test_no_html_report_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile("def test_ok(game):\n    pass\n")
+    run().assert_outcomes(skipped=1)
+
+    assert not (pytester.path / "puppetking-results" / "report.html").exists()

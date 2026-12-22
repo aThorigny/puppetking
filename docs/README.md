@@ -6,6 +6,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 
 - [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
 - [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
+- [Reading the HTML Report](report.md) — finding a failed test in `report.html`, replaying it step by step, choosing a `--ck3-trace` mode, and what to know before you share a report.
 - [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, and reading `error.log`.
 - [Reading and Checking Saves](saves.md) — opening non-Ironman saves offline, reading metadata, raw paths, and characters, running soft checks, comparing two saves with `Save.diff`, and format limits.
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.

@@ -197,6 +197,8 @@ Without `--run-game`, nothing is timed and no journal, status file or extra line
 
 When you pass `--run-game`, Puppet King writes `report.md` in the output folder at the end of the run (overwriting any previous report) and pytest prints its path. Without `--run-game`, no report is written.
 
+It also writes `report.html` from the same data: a page to open in your browser, offline, to search the tests and replay a failed one step by step. See [Reading the HTML Report](report.md). The rest of this section is about `report.md`.
+
 The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), the screen at the moment of failure, links to any other screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
@@ -278,7 +280,7 @@ Puppet King then captures the game window when a game test starts and after each
 - The option is `off` by default because the cost of the captures has not been measured in game yet `[?]`.
 - Without the screen extra, one warning is printed and the run goes on without captures. After 3 capture errors in a row, captures stop for the run and `report.md` says so.
 - The time spent capturing is left out of the step durations, so the warnings about slow steps do not change. It is part of the duration of each test and of the whole run: after you change the mode, the estimate is off for the first runs.
-- These images are listed in the report data, not in `report.md`, which only shows the mode on its `Step captures` line.
+- These images are shown in `report.html`, where you can [replay a test](report.md#replay-a-failed-test), not in `report.md`, which only shows the mode on its `Step captures` line.
 
 ### Reopen the Game at the Point of Failure
 
@@ -335,6 +337,7 @@ The full list of checks and restored files is in [Save Safety and Crash Recovery
 
 ## See Also
 
+- [Reading the HTML Report](report.md) — finding out why a test failed, step by step.
 - [API Reference: pytest plugin](api.md#pytest-plugin)
 - [Reading and Checking Saves](saves.md) — opening saves offline, character views, soft checks, and `Save.diff`.
 - [Getting Started](getting-started.md)
