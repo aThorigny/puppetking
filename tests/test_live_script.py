@@ -191,6 +191,8 @@ def test_observe_mode_only_blocks_questions_about_the_player(engine):
         ("a = yes", "this.primary_title"),
         ("holder = root", "title:k_x"),
         ("holder = { this = root.liege }", "title:k_x"),
+        ("is_vassal_of = prev", "title:k_x.holder"),
+        ("holder = { this = ROOT }", "title:k_x"),
     ],
 )
 def test_observe_mode_blocks_every_use_of_root(text, scope):
@@ -202,8 +204,9 @@ def test_observe_mode_blocks_every_use_of_root(text, scope):
     assert read(script, ["PUPPETKING|ab12|0|player=yes", *answer], []) == [True]
 
 
-def test_a_name_that_contains_root_is_not_root():
-    script = build("ab12", [Condition("has_trait = root_of_evil", "title:k_x.holder")])
+@pytest.mark.parametrize("text", ["has_trait = root_of_evil", "has_trait = previous_lover"])
+def test_a_name_that_contains_root_is_not_root(text):
+    script = build("ab12", [Condition(text, "title:k_x.holder")])
     answer = [f"PUPPETKING|ab12|1|{word}=yes" for word in ("scope", "is", "check1")]
     assert read(script, answer, []) == [True]
 

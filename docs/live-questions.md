@@ -64,7 +64,7 @@ The game writes numbers as text meant for players, where digits can be missing a
 | Case | How it is seen |
 |---|---|
 | The scope does not exist | The file tests it first and says so |
-| No played character (observe mode) | There, `root` is a character led by the AI `[T]`: the file checks that `root` is not. Questions that name their own target, such as `scope="title:e_hre"`, still work `[T]`, as long as they do not use `root` |
+| No played character (observe mode) | There, `root` is a character led by the AI `[T]`: the file checks that `root` is not. Questions that name their own target, such as `scope="title:e_hre"`, still work `[T]`, as long as they use neither `root` nor `prev` |
 | Unknown or misplaced trigger | The game writes an error about our file in `error.log`; each trigger is also asked after `always = yes` and inside `OR = { always = no ... }`: the two answers differ if the game ignored it `[T]` |
 | `error.log` is late | Each file ends with a mark in `error.log`; without it, the answer is refused |
 | The game wrote nothing | The last line of the file never comes: event windows may be open |

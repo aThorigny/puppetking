@@ -245,10 +245,16 @@ class Condition:
         return result == "yes"
 
 
+_PLAYER_WORD_RE = re.compile(r"\b(?:root|prev)\b", re.IGNORECASE)
+
+
 def _about_player(question) -> bool:
-    """Does the answer depend on ``root``, which only the played character may be?"""
+    """Does the answer depend on ``root``, which only the played character may be?
+
+    ``prev`` is refused too: right inside the scope of a question, it is ``root``.
+    """
     first = (question.scope or "root").split(".")[0]
-    return first in ("root", "this") or re.search(r"\broot\b", question.text) is not None
+    return first in ("root", "this") or _PLAYER_WORD_RE.search(question.text) is not None
 
 
 # --- The file -----------------------------------------------------------------
@@ -403,7 +409,7 @@ def read(script: Script, log_lines: Iterable[str], entries: Iterable[str]) -> li
             if "player" not in words[0] and _about_player(question):
                 raise AnswerError(
                     "the game has no played character (observe mode?): "
-                    "give a scope, such as 'title:k_poland.holder', and do not use root"
+                    "give a scope, such as 'title:k_poland.holder', and do not use root or prev"
                 )
             if question.scope is not None and "scope" not in words[number]:
                 raise AnswerError(f"the game never reached the scope {question.scope}")
