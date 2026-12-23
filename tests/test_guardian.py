@@ -445,6 +445,68 @@ def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monke
     assert "could not restore autosave_1.ck3" in report.anomalies[0]
 
 
+# --- a save of a subfolder ------------------------------------------------------
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("changed", [(), ("top",), ("sub",), ("top", "sub")])
+@pytest.mark.parametrize("name", ["old/autosave.ck3", "old/AutoSave.ck3", "old/older/autosave.ck3"])
+def test_a_save_of_a_subfolder_and_an_autosave_both_come_back(tmp_path, name, changed, resumed):
+    user_dir = tmp_path / "ck3"
+    output = tmp_path / "output"
+    files = {
+        "top": user_dir / "save games" / "autosave.ck3",
+        "sub": user_dir / "save games" / name,
+    }
+    for key, path in files.items():
+        _write(path, f"player {key}")
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files.values()}
+    guardian = Guardian(user_dir, output / "_guardian_backup")
+    guardian.protect(loaded_save=files["sub"])
+    for key in changed:
+        _write(files[key], f"{key} written by the run")
+    if resumed:
+        guardian = Guardian.resume(user_dir, output / "_guardian_backup")
+
+    report = guardian.restore(output)
+
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+    labels = {"top": "autosave.ck3", "sub": str(Path(name))}
+    assert sorted(report.restored) == sorted(labels[key] for key in changed)
+    assert report.anomalies == []
+    kept = [path.read_text(encoding="utf-8") for path in report.kept]
+    assert sorted(kept) == ([f"{k} written by the run" for k in sorted(changed)] if resumed else [])
+
+
+def test_only_a_save_of_a_subfolder_has_its_copy_elsewhere(tmp_path):
+    user_dir = tmp_path / "ck3"
+    saves = user_dir / "save games"
+    for path in (saves / "autosave.ck3", saves / "campaign.ck3", saves / "old" / "autosave.ck3"):
+        _write(path, "player")
+    _write(user_dir / "pdx_settings.txt", "settings")
+
+    def copies(name: str) -> set[str]:
+        guardian = Guardian(user_dir, tmp_path / f"backups {name.replace('/', ' ')}")
+        guardian.protect(loaded_save=saves / f"{name}.ck3")
+        found = guardian.backup_dir.rglob("*")
+        return {p.relative_to(guardian.backup_dir).as_posix() for p in found if p.is_file()}
+
+    usual = {"snapshot.json", "root/pdx_settings.txt", "save games/autosave.ck3"}
+    assert copies("campaign") == usual | {"save games/campaign.ck3"}
+    assert copies("autosave") == usual
+    assert copies("old/autosave") == usual | {"loaded save/autosave.ck3"}
+
+
+def test_a_guardian_used_twice_forgets_the_first_save(tmp_path):
+    saves = tmp_path / "ck3" / "save games"
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    for folder in ("one", "two"):
+        _write(saves / folder / "autosave.ck3", folder)
+        guardian.protect(loaded_save=saves / folder / "autosave.ck3")
+        guardian.discard()
+    guardian.protect(loaded_save=saves / "two" / "autosave.ck3")
+    assert guardian.restore(tmp_path / "output").anomalies == []
+    assert (saves / "one" / "autosave.ck3").read_text(encoding="utf-8") == "one"
+
+
 # --- One restoration at a time -------------------------------------------------
 
 
