@@ -68,6 +68,17 @@ def _build_zip(members: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
+@pytest.mark.parametrize("member", ["gamestate", "meta"])
+@pytest.mark.parametrize("filler", [b" ", b"a=1\n"], ids=["blanks", "pairs"])
+def test_a_small_zip_that_unpacks_to_a_huge_save_is_refused(tmp_path, member, filler):
+    members = {"meta": b'meta_data={ meta_date="1066.9.15" }\n', "gamestate": b"a=1\n"}
+    members[member] += filler * (17_000_000 // len(filler))
+    path = tmp_path / "huge.ck3"
+    path.write_bytes(_make_header(0, kind="02") + _build_zip(members))
+    with pytest.raises(SaveFormatError, match=f"'{member}' unpacks to"):
+        Save.open(path)
+
+
 def _assert_ironman_binary_error(exc: SaveFormatError) -> None:
     msg = str(exc).lower()
     assert "ironman" in msg

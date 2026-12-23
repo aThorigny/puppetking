@@ -36,7 +36,7 @@ with Save.open("results/checkpoint_t0.ck3") as save:
 
 For keys not exposed directly on `save.meta`, read `save.meta.raw`, which is the full parsed `meta_data` `Block` (for example `save.meta.raw.get("ironman")` or `save.meta.raw.get("mods")`). In observe mode, `meta_player_name` is empty (`[T]` CK3 1.21.1.1) and `save.player_id` is `None` because the game writes `played_character.character=4294967295` (`[T]` CK3 1.21.1.1).
 
-`Save.open()` raises `FileNotFoundError` if the file does not exist, or `SaveFormatError` if the header is missing or malformed, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected.
+`Save.open()` raises `FileNotFoundError` if the file does not exist, or `SaveFormatError` if the header is missing or malformed, the file is truncated, `meta_data` is absent, binary/Ironman content is detected, or a zip save unpacks to more than 100 times its size (real ones unpack to about 10 times).
 
 ## Reading Any Path (`raw`, `raw_all`, `has`, `get`)
 
