@@ -445,6 +445,82 @@ def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monke
     assert "could not restore autosave_1.ck3" in report.anomalies[0]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_a_file_that_cannot_be_looked_at_does_not_stop_the_others(tmp_path, monkeypatch, late):
+    user_dir = tmp_path / "ck3"
+    saves = user_dir / "save games"
+    names = ("autosave_1.ck3", "autosave_2.ck3")
+    for name in (*names, "campaign.ck3"):
+        _write(saves / name, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    for name in (*names, "new_1.ck3", "new_2.ck3"):
+        _write(saves / name, "written by the run")
+    refused = ("autosave_1.ck3", "campaign.ck3", "new_1.ck3")
+
+    def _refusing(real):
+        def look(self, **kwargs):
+            if self.parent == saves and self.name in refused:
+                raise PermissionError(13, "access denied")
+            return real(self, **kwargs)
+
+        return look
+
+    if late:
+        guardian = Guardian.resume(user_dir, tmp_path / "backups")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", _refusing(Path.stat))
+        for method in ("exists", "is_file"):  # as from Python 3.14 on: no error, only False
+            real = getattr(Path, method)
+            patch.setattr(
+                Path,
+                method,
+                lambda self, real=real: self.name not in refused and real(self),
+            )
+        planned = guardian.preview().anomalies
+        report = guardian.restore(tmp_path / "output")
+    assert (saves / "autosave_2.ck3").read_text(encoding="utf-8") == "player"
+    assert [path.name for path in report.moved] == ["new_2.ck3"]
+    assert report.restored == ["autosave_2.ck3"]
+    assert planned == report.anomalies and len(planned) == 3
+    assert all("access denied" in text for text in planned)
+    assert all(any(name in text for text in planned) for name in refused)
+    report = guardian.restore(tmp_path / "output")  # the file can be read again
+    assert report.anomalies == []
+    assert (saves / "autosave_1.ck3").read_text(encoding="utf-8") == "player"
+
+
+def test_a_file_that_cannot_be_looked_at_stops_the_backup(tmp_path, monkeypatch):
+    saves = tmp_path / "ck3" / "save games"
+    _write(saves / "campaign.ck3", "player")
+    real = os.stat
+
+    def _stat(path, *args, **kwargs):
+        if os.fspath(path) == str(saves / "campaign.ck3"):
+            raise PermissionError(13, "access denied")
+        return real(path, *args, **kwargs)
+
+    # Left out of the snapshot, it would be taken for a save of the run afterwards.
+    monkeypatch.setattr(os, "stat", _stat)
+    with pytest.raises(PermissionError):
+        Guardian(tmp_path / "ck3", tmp_path / "backups").protect()
+
+
+def test_a_damaged_list_of_run_saves_does_not_stop_the_restoration(tmp_path):
+    user_dir, output = tmp_path / "ck3", tmp_path / "output"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(autosave, "written by the run")
+    _write(user_dir / "save games" / "new.ck3", "new")
+    _write(output / "new.ck3", "older")
+    _write(output / "puppetking-saves.json", '{"new.ck3": [1e999, 1]}')
+    report = guardian.restore(output)
+    assert report.anomalies == [] and report.kept == [output / "new_kept1.ck3"]
+    assert autosave.read_text(encoding="utf-8") == "player"
+
+
 # --- a save of a subfolder ------------------------------------------------------
 @pytest.mark.parametrize("resumed", [False, True])
 @pytest.mark.parametrize("changed", [(), ("top",), ("sub",), ("top", "sub")])
