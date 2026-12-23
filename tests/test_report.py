@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
 from puppetking.guardian import Report
+from puppetking.keep_open import KeptOpen
 from puppetking.report import (
     DiskUsage,
     FreshSave,
     RunInfo,
     TestRecord,
+    _sanitize,
     format_duration,
     format_size,
     render,
@@ -278,6 +280,51 @@ def test_sanitize_case_insensitive_boundaries_and_other_absolute_paths(tmp_path:
     assert "url: https://example.com/a/b" in md
     assert str(output_dir) not in md
     assert str(home) not in md
+
+
+def _run_info(**changes) -> RunInfo:
+    values = {
+        "puppetking_version": "0.3.0",
+        "save": "start",
+        "start_date": "1066.9.15",
+        "end_date": "1066.10.15",
+    }
+    return RunInfo(**{**values, **changes})
+
+
+def test_report_hides_the_home_folder_in_test_names_and_commands(tmp_path: Path):
+    home = str(Path.home().resolve())
+    test = TestRecord(
+        nodeid=f"tests/test_x.py::test_load[{home}/save.ck3]",
+        outcome="failed",
+        duration=0.1,
+        commands=[f"run {home}/event.txt"],
+        command_steps=[()],
+        command_probes=[False],
+    )
+    run = _run_info(kept_open=KeptOpen(test.nodeid, 3.0, "Enter"))
+    md = render(run, [test], tmp_path)
+    assert home not in md
+    assert "test_load[~/save.ck3]" in md
+    assert "run ~/event.txt" in md
+
+
+@pytest.mark.parametrize("backslashes", [1, 2, 4])
+def test_home_folder_is_hidden_with_doubled_backslashes(tmp_path, monkeypatch, backslashes):
+    class WindowsHome(PureWindowsPath):
+        def resolve(self):
+            return self
+
+    monkeypatch.setattr(Path, "home", lambda: WindowsHome(r"C:\Users\Jane Doe"))
+    text = r"open C:\Users\Jane Doe\save.ck3".replace("\\", "\\" * backslashes)
+    assert "Doe" not in _sanitize(text, tmp_path)
+
+
+def test_half_a_utf16_pair_does_not_prevent_the_reports(tmp_path: Path):
+    test = TestRecord(nodeid="t.py::a", outcome="failed", duration=0.1, error="bad \udcff text")
+    test.error_line = test.error
+    report = write_report(tmp_path / "report.md", _run_info(), [test])
+    assert "bad ? text" in report.read_text(encoding="utf-8")
 
 
 def test_render_guardian_unavailable(tmp_path: Path):
