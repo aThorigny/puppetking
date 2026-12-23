@@ -26,6 +26,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 ## Run Long Series
 
 - [Timing a Series, Progress and Notifications](timing.md) — the timing journal and CSV export, duration estimates, `status.json` and `python -m puppetking status`, the stall warning, events, milestones, and the optional Discord webhook.
+- [Measuring a Mechanic: Repeat and Compare](experiments.md) — repeated runs from the same save, how to read the result and its limits, comparing with and without a mod, and game speed.
 - [Disk Space and Old Runs](disk-space.md) — showing and deleting the files of old runs, size limit, compressed saves, and what a cleanup never touches.
 
 ## AI Agents

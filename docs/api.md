@@ -418,6 +418,94 @@ Make the plan again and apply it, checking each file again just before touching 
 
 ---
 
+## `compare` and `compare_launches`
+
+```python
+from puppetking import Experiment, compare, compare_launches, read_experiment
+```
+
+Repeat a scenario and compare several cases. No Windows-only module is imported. See [Measuring a Mechanic](experiments.md) for examples, the meaning of each result, and the limits.
+
+### `compare`
+
+```python
+def compare(
+    game: Game,
+    arms: Mapping[str, Callable[[Game], object] | None],
+    measure: Callable[[Game], Mapping[str, object]],
+    *,
+    days: int,
+    repeat: int = 10,
+    vary_start: int = 0,
+    path: str | Path | None = None,
+    printer: Callable[[str], None] = print_line,
+) -> Experiment
+```
+
+| Parameter | Default | Description |
+|---|---|---|
+| `game` | *(required)* | A game started by `Game.launch`. Its starting save is reloaded before every run. |
+| `arms` | *(required)* | One function per case, called right after the reload (`None` does nothing). It must not advance time. The first arm is the baseline; a single arm is only described. |
+| `measure` | *(required)* | Called at the end of each run. Returns a non-empty dict of finite numbers, `True`/`False` (1 and 0), or `None` for a missing value. |
+| `days` | *(required)* | Days to advance between the preparation and the measure (`0` or more). The date is checked. |
+| `repeat` | `10` | Runs per arm. Fewer than 5 give no conclusion. With the AI off, runs of one arm are copies of each other `[T]`: 2 are enough to check it. |
+| `vary_start` | `0` | Days added before the preparation at each new round. Adds one run that checks whether the game replays the same chance. |
+| `path` | `None` | JSON Lines results file, continued when it exists. By default, a new file in `game.output`. |
+| `printer` | standard output | Receives the cost, one line per run, and the warnings. |
+
+A run that raises an exception is recorded as failed and the next one starts. The experiment stops after 3 failed runs in a row or when the game has exited. Raises `ValueError` or `TypeError` before anything is sent to the game for a bad argument, an unknown starting save, or a file that belongs to another experiment.
+
+### `compare_launches`
+
+```python
+def compare_launches(
+    launch: Mapping[str, Callable[[Path], Game]],
+    measure: Callable[[Game], Mapping[str, object]],
+    *,
+    days: int,
+    repeat: int = 10,
+    output: str | Path,
+    printer: Callable[[str], None] = print_line,
+) -> Experiment
+```
+
+Same comparison with one launch per run, for arms that need different mods or options. Each function receives the output folder of the run and returns `Game.launch(..., output=folder)`; the game is always closed after the run. Results are in `<output>/experiment.jsonl`, and calling again with the same `output` continues. A run that starts on another date, or with other mods than the earlier runs of its arm, is recorded as failed. The experiment stops before the next launch when the player files may not be fully restored, and raises `RuntimeError` at the start if such a backup is still in `output`.
+
+### `read_experiment`
+
+```python
+def read_experiment(path: str | Path) -> Experiment
+```
+
+Read a results file, finished or not. Never needs the game. Raises `ValueError` if it is not an experiment file.
+
+### `Experiment`
+
+| Member | Description |
+|---|---|
+| `runs`, `failed` | Every run in order, and the failed ones. A run has `round`, `arm`, `values`, `error`, `date`, `seconds`, `at`, `start_day`, `check`, `mods`, and `ok`. |
+| `arms`, `measures` | Names of the arms and of the measured values. |
+| `path`, `planned`, `stopped` | Results file, number of runs planned (`None` when read from a file), and why the experiment stopped early (`None` otherwise). |
+| `replayed` | `True` when runs made in the same conditions always gave the same values, `False` when they differed, `None` when there is nothing to compare. |
+| `copies` | Arms in which a run repeated exactly the values of another run made in the same conditions, with at least one number that is not whole. Their comparisons give no conclusion. |
+| `values(arm, measure)`, `missing(arm, measure)` | Values of the successful runs, and how many of these runs had none. |
+| `summary(arm, measure)` | `count`, `mean`, `median`, `minimum`, and `maximum`. |
+| `comparisons()` | One item per measure and arm, with `measure`, `arm`, `baseline`, `verdict`, and `difference` (`value`, `low`, `high`). `low` and `high` are `None` when no interval can be given. |
+| `by_start_day(arm, measure)` | Difference with the baseline for each start day (`vary_start`). |
+| `notes()` | What to know before trusting the tables. |
+| `to_markdown()`, `str(...)` | Tables, failed runs, and notes as Markdown. |
+| `to_csv(path)` | One line per run, failed runs included (UTF-8 with BOM). |
+
+### `measure_speed`
+
+```python
+def measure_speed(game: Game, days: int = 1825, *, timeout: float | None = None) -> Speed
+```
+
+Advance `days` days (more than 10) and return a `Speed` with `days`, `seconds`, `days_per_second`, and `low` and `high`, the range allowed by the one-second clock of `debug.log`. The days measured stop at the last date read during the advance, so `days` in the result is lower than the days asked for. Raises `SpeedError` (a `RuntimeError`) when less than 20 s could be measured.
+
+---
+
 ## `check_load` and `LoadCheckResult`
 
 ```python

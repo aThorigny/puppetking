@@ -27,6 +27,10 @@ _EXPORTS = {
     "find_user_dir": "game",
     "is_game_running": "game",
     "save_date": "game",
+    "Experiment": "experiment",
+    "compare": "experiment",
+    "compare_launches": "experiment",
+    "read_experiment": "experiment",
     "Guardian": "guardian",
     "Report": "guardian",
     "Explanation": "live_explain",
@@ -51,6 +55,9 @@ _EXPORTS = {
     "SoftCheck": "soft_check",
     "SoftCheckError": "soft_check",
     "soft_checks": "soft_check",
+    "Speed": "speed",
+    "SpeedError": "speed",
+    "measure_speed": "speed",
     "read_status": "status",
     "read_values": "save_values",
     "Track": "track",
@@ -67,6 +74,7 @@ __all__ = [
     "CleanupPlan",
     "CleanupPolicy",
     "CleanupResult",
+    "Experiment",
     "Explanation",
     "Game",
     "Guardian",
@@ -87,6 +95,8 @@ __all__ = [
     "SnapshotFormatError",
     "SoftCheck",
     "SoftCheckError",
+    "Speed",
+    "SpeedError",
     "Track",
     "TrackError",
     "TrackPoint",
@@ -94,10 +104,14 @@ __all__ = [
     "__version__",
     "check_load",
     "check_snapshot",
+    "compare",
+    "compare_launches",
     "find_exe",
     "find_user_dir",
     "is_game_running",
+    "measure_speed",
     "plan_cleanup",
+    "read_experiment",
     "read_status",
     "read_values",
     "run_cleanup",
@@ -116,6 +130,7 @@ if TYPE_CHECKING:
         plan_cleanup,
         run_cleanup,
     )
+    from .experiment import Experiment, compare, compare_launches, read_experiment
     from .game import (
         Game,
         HistoryEntry,
@@ -140,6 +155,7 @@ if TYPE_CHECKING:
     from .series import Series
     from .snapshot import SnapshotError, SnapshotFormatError, check_snapshot
     from .soft_check import SoftCheck, SoftCheckError, soft_checks
+    from .speed import Speed, SpeedError, measure_speed
     from .status import read_status
     from .track import Track, TrackError, TrackPoint, track_saves, track_values
 

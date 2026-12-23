@@ -46,6 +46,13 @@ Runnable scripts demonstrating Puppet King workflows. `pip` does not install the
   ```
 
   See [`docs/values.md`](../docs/values.md).
+- [`compare_gold.py`](compare_gold.py) — Repeats a year from the same save, twice with a gift of 100 gold and twice without, prints the comparison, and writes a CSV file. Each run reloads the save, so expect at least 3 to 5 minutes for the reloads alone (requires `pip install "puppetking[screen]"` and the English user interface; not run in the game yet):
+
+  ```bash
+  python examples/compare_gold.py "MyThrowaway_1066_09_15"
+  ```
+
+  See [`docs/experiments.md`](../docs/experiments.md).
 - [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Three pytest tests that share one running game: one checks the console reply to `tick_day`, one advances a week and saves (the save's date is checked), and one starts from the reloaded starting save (`fresh_save`, needs the screen extra). Install `pip install "puppetking[pytest,screen]"`, then:
 
   ```bash
