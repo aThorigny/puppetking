@@ -4,7 +4,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 
 ## Start Here
 
-- [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, first scripted run step by step, and where produced files are written.
+- [Getting Started](getting-started.md) — installation, `python -m puppetking doctor`, checking that everything works in the game with `python -m puppetking selfcheck`, first scripted run step by step, and where produced files are written.
 - [Save Safety and Crash Recovery](safety.md) — pre-launch checks, what `Guardian` backs up and restores, and recovery after an interrupted run.
 - [Frequently Asked Questions](faq.md) — Ironman, multiplayer, Steam achievements, Steam Cloud, macOS/Linux, mods, game updates, and crash recovery.
 - [Examples](../examples/README.md) — runnable scripts for advancing time, running `run/` effect files, reading tooltips with OCR, inspecting saves offline, a scenario without code, and an example pytest suite.

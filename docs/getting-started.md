@@ -56,7 +56,37 @@ $env:CK3_EXE = "D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3
 python -m puppetking doctor
 ```
 
-If the user directory shows `[MISSING]`, start the game once: it creates the folder. To use another folder, for example for tests, give it to the launch itself: `Game.launch(..., user_dir="C:/ck3-test/user")`, `--user-dir` for the `run`, `record`, and `mcp` commands, or `--ck3-user-dir` with pytest. See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game).
+If the user directory shows `[MISSING]`, start the game once: it creates the folder. To use another folder, for example for tests, give it to the launch itself: `Game.launch(..., user_dir="C:/ck3-test/user")`, `--user-dir` for the `run`, `record`, `selfcheck`, and `mcp` commands, or `--ck3-user-dir` with pytest. See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game).
+
+### Check that everything works in the game
+
+`doctor` never starts the game. To check that Puppet King really works with your version of the game, for example after an update of Crusader Kings III, close the game and run:
+
+```bash
+python -m puppetking selfcheck --save "MySave_1180_03_02"
+```
+
+Use a throwaway, non-Ironman save with a played character (see [Which Saves Work](#which-saves-work)). `selfcheck` launches the game once, tries each step below, closes the game, and puts your files back. Allow several minutes, and leave the computer alone until the end. Add `--user-dir FOLDER` for [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game), and `--console-scancode CODE` if [your console key](keyboard.md#3-console-toggle-key-console_scancode-t) is not the usual one.
+
+| Step | What it checks |
+|---|---|
+| launch the game and load the save | The game starts and reaches the map. |
+| send a command | The console confirms `tick_day 1`. |
+| read its reply | The reply is the expected one. |
+| read the date | The game is one day after the date of the save. |
+| advance time | 30 days, with the date read at the end. |
+| save and read the save back | The new save can be opened and has the right date. |
+| ask the running game | One true and one false condition get the right answers. |
+| send a shortcut | The shortcut `zoom_out` exists and is sent. What it does on the map is not checked. |
+| capture the window | The image is not empty or a single colour. Needs the `[screen]` extra. |
+| read text on the screen | At least one line of text is read. Needs the `[screen]` extra. |
+| reload the save | The game is back on the date of the save. Needs the `[screen]` extra and the game in English. **The only step that borrows the mouse**: `--no-mouse` skips it. |
+| close the game | The game closes and the backup is no longer needed. |
+| player files | Your saves and settings are identical to before the launch. |
+
+Each step is `passed`, `failed`, or `not tried`, with the reason. A failed step does not stop the next ones, unless they need it. The exit code is `1` when a step failed, `0` otherwise (steps that were not tried because an extra is missing or because of an option do not count as failures), and `130` after Ctrl+C. It is `2` when an option or the user folder is refused: nothing was launched.
+
+The result starts with your versions of Puppet King, the game, Windows and Python, and replaces your folders with names such as `<output>`, so you can paste it into a bug report. It can still show the names of your saves. The save, the capture and `pilot_log.txt` go to `puppetking-results/selfcheck`, or to the folder given with `--output`: look at them before you share them.
 
 ## Which Saves Work
 
@@ -109,7 +139,7 @@ What happens automatically during the run:
 4. Puppet King waits for `Setting idler 'In Game'` in `logs/debug.log`, then sends console commands (`observe`, `tick_day`, `save`) directly to the game window.
 5. When the `with` block exits, Puppet King closes CK3, moves newly created saves into `output`, restores every backed-up player file, and deletes `_guardian_backup/` if no anomalies were detected.
 
-> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`, `--console-scancode` to the `run`, `record`, and `mcp` commands, or `--ck3-console-scancode` to pytest. See [Keyboard Handling](keyboard.md).
+> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`, `--console-scancode` to the `run`, `record`, `selfcheck`, and `mcp` commands, or `--ck3-console-scancode` to pytest. See [Keyboard Handling](keyboard.md).
 
 ## 4. Where to Find the Produced Files
 

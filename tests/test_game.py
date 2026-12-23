@@ -5212,6 +5212,34 @@ def test_launch_kind_01_probe_failure_closes_game_and_restores_guardian(tmp_path
     assert not (output / "_guardian_backup").exists()
 
 
+def test_ctrl_c_again_while_a_launch_is_cancelled_still_closes_the_game(tmp_path, monkeypatch):
+    user_dir, output, _, run_calls = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="save_00",
+        save_bytes=b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n",
+        probe_date=None,
+    )
+    close, presses = Game._close, [KeyboardInterrupt("third"), KeyboardInterrupt("second")]
+
+    def interrupted_close(game):
+        if presses:
+            raise presses.pop()
+        return close(game)
+
+    def cancel(game, started):
+        raise KeyboardInterrupt("first")
+
+    monkeypatch.setattr(Game, "_close", interrupted_close)
+    monkeypatch.setattr(Game, "_wait_for_new_log", cancel)
+    with pytest.raises(KeyboardInterrupt, match="first"):
+        Game.launch("save_00", output=output, background=False)
+    assert not presses
+    assert any(cmd[0] == system_tool("taskkill") for cmd in run_calls)
+    assert (user_dir / "console_history.txt").read_text(encoding="utf-8") == "observe\n"
+    assert not (output / "_guardian_backup").exists()
+
+
 @pytest.mark.parametrize(
     ("kind", "payload"),
     [

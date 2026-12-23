@@ -165,7 +165,7 @@ To keep automated runs completely separate from your Steam installation and pers
 
 1. Copy the game installation folder to another location (this is a manual copy; Puppet King does not copy the game for you).
 2. Set `CK3_EXE` to the copy's `ck3.exe`, and create a folder for the test user files.
-3. Give that folder to each launch: `user_dir=` in `Game.launch()` and `check_load()`, `--user-dir` for the `run`, `record`, and `mcp` commands, or `--ck3-user-dir` with pytest. The game then stores saves, settings, logs, and mods there (`-userdir=<folder>/`, `[T]` CK3 1.21.1.1, Windows 11), and Puppet King reads, backs up, and restores the same folder.
+3. Give that folder to each launch: `user_dir=` in `Game.launch()` and `check_load()`, `--user-dir` for the `run`, `record`, `selfcheck`, and `mcp` commands, or `--ck3-user-dir` with pytest. The game then stores saves, settings, logs, and mods there (`-userdir=<folder>/`, `[T]` CK3 1.21.1.1, Windows 11), and Puppet King reads, backs up, and restores the same folder.
 4. Do not rely on `userdir.txt`: a `userdir.txt` file placed next to `ck3.exe` or at the game root directory is ignored (`[T]` CK3 1.21.1.1, Windows 11).
 5. To create a clean test save, launch the copy once with `-userdir=<that same folder>/ -skip -bookmark=<bookmark> -play=<title>` (without `-userdir=`, the game uses your normal user directory) (starts a new game without the main menu, `[T]` CK3 1.21.1.1, Windows 11), then save the game.
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 # Oldest first.
 MEASURED_VERSIONS = ("1.21.1.1", "1.21.2")
 
-CHECK_COMMAND = "python -m pytest tests/test_game_live.py --run-game --ck3-save NAME"
+CHECK_COMMAND = "python -m puppetking selfcheck --save NAME"
 
 
 def version_notice(version: str | None) -> str | None:
@@ -19,8 +19,7 @@ def version_notice(version: str | None) -> str | None:
         return None
     return (
         f"{version}, never measured with Puppet King (measured: {', '.join(MEASURED_VERSIONS)}). "
-        "It may work. To check, with a throwaway save and the source code of Puppet King: "
-        f"{CHECK_COMMAND}"
+        f"It may work. To check, with a throwaway save: {CHECK_COMMAND}"
     )
 
 

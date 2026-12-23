@@ -885,7 +885,12 @@ class Game:
         except BaseException:
             if active_token is not None and active_kind is not None:
                 game._end(active_token, active_kind, False, save=save_label)
-            game.close()
+            while True:
+                try:
+                    game.close()
+                    break
+                except KeyboardInterrupt:  # Ctrl+C again: a second call finishes the closing
+                    continue
             raise
         return game
 

@@ -1624,6 +1624,12 @@ python -m puppetking doctor
 Print environment diagnostics without launching CK3. Returns `0` when `ck3.exe` and the user directory exist (even if optional screen/OCR dependencies are absent), or `1` otherwise.
 
 ```bash
+python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--no-mouse]
+```
+
+Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game).
+
+```bash
 python -m puppetking estimate --series NAME [--scenario NAME ...] [--journal FILE]
 ```
 

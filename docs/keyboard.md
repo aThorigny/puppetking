@@ -31,7 +31,7 @@ If another key opens the console on your keyboard, give its code (`0x01` to `0x7
 | How you launch | Option |
 |---|---|
 | Python | `Game.launch(..., console_scancode=0x2B)` |
-| `python -m puppetking run`, `record`, or `mcp` | `--console-scancode 0x2B` |
+| `python -m puppetking run`, `record`, `selfcheck`, or `mcp` | `--console-scancode 0x2B` |
 | pytest | `--ck3-console-scancode 0x2B` |
 
 ```python

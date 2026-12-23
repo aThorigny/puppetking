@@ -1,8 +1,8 @@
 """Command-line entry point for Puppet King.
 
 These commands launch the game: ``run``, once for each scenario file, ``record``, once
-to record a new one, ``errors`` and ``find-mod``, to load mods, and ``mcp``, when the
-connected AI agent asks for it.
+to record a new one, ``selfcheck``, once to check that everything works, ``errors`` and
+``find-mod``, to load mods, and ``mcp``, when the connected AI agent asks for it.
 """
 
 from __future__ import annotations
@@ -16,7 +16,16 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, compare_runs, game, leftovers, mod_cli, restore_cli
+from . import (
+    __version__,
+    cleanup_cli,
+    compare_runs,
+    game,
+    leftovers,
+    mod_cli,
+    restore_cli,
+    selfcheck,
+)
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
@@ -377,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
             "Check CK3 paths, keyboard layout, and optional dependencies without launching the game"
         ),
     )
+    _add_launch_options(selfcheck.add_command(subparsers))
     est = subparsers.add_parser(
         "estimate",
         help="Estimate a series duration from past runs (never launches the game)",
@@ -423,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     if args.command == "doctor":
         return run_doctor()
+    if args.command == "selfcheck":
+        return selfcheck.run_command(args)
     if args.command == "estimate":
         return run_estimate(args.series, args.scenario, args.journal)
     if args.command == "status":
