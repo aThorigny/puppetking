@@ -11,6 +11,7 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 3. **`output` is inside `save games`**: placing session outputs inside `save games` would pollute your save list and trigger Steam Cloud uploads.
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
 5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup. The message gives the command that restores it.
+6. **`save games` cannot be opened**, for example a link to a drive that is not connected: `Guardian.protect()` raises `NotADirectoryError`, because it could not tell your saves from those of the run afterwards.
 
 ## Console Commands That Write a Save
 

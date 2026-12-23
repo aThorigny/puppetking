@@ -59,6 +59,25 @@ def test_guardian_reports_modified_player_save(tmp_path):
     assert report.anomalies == ["save modified without backup: my_campaign.ck3"]
 
 
+def test_guardian_refuses_a_save_folder_on_a_missing_drive(tmp_path):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "pdx_settings.txt", "settings")
+    drive = tmp_path / "drive"
+    try:
+        (user_dir / "save games").symlink_to(drive, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create links")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    with pytest.raises(NotADirectoryError, match="cannot be opened"):
+        guardian.protect()
+    assert not (tmp_path / "backups").exists()
+
+    _write(drive / "campaign.ck3", "player")  # the drive is back
+    guardian.protect()
+    assert guardian.restore(tmp_path / "output").moved == []
+    assert (drive / "campaign.ck3").read_text(encoding="utf-8") == "player"
+
+
 def test_guardian_resumes_from_snapshot(tmp_path):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "autosave_1.ck3", "player")
