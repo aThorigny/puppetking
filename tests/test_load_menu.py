@@ -7,7 +7,9 @@ import pytest
 from puppetking import load_menu
 from puppetking.load_menu import (
     is_name,
+    is_unsure_name,
     look_alikes,
+    may_be,
     panel_names,
     read_selection,
     split_label,
@@ -106,6 +108,9 @@ def test_is_name(read, expected, known, accepted):
         ("PK_5", "PK_S"),
         ("Bern", "Bem"),
         ("Comté", "Comte"),
+        ("test_a", "test_g"),  # an "a" is read "G" on the panel
+        ("old/PK_1", "oldlPK_l"),  # and an "l" is read "/"
+        ("old_/PK", "old/PK"),
     ],
 )
 def test_look_alikes(expected, other):
@@ -116,6 +121,56 @@ def test_look_alikes(expected, other):
 def test_names_that_ocr_tells_apart_are_not_look_alikes():
     known = ["PK_1", "pk_1", "PK_2", "PK_10", "PK", "old/PK_l"]
     assert look_alikes("PK_1", known) == []
+
+
+@pytest.mark.parametrize(
+    ("read", "expected", "others", "accepted"),
+    [
+        ("pk_/ab", "pk_lab", [], True),
+        ("pk_/Gb", "pk_lab", ["demo", "autosave"], True),
+        ("PK /AB", "pk_lab", [], True),
+        ("save_/", "save_1", ["autosave_1", "save"], True),
+        # another save may be the one that is shown
+        ("save_/", "save_1", ["save_2"], False),
+        ("save_/", "save_1", ["SAVE_10"], False),
+        ("pk_/ab", "pk_lab", ["pk_tab"], False),
+        ("pk_/Gb", "pk_lab", ["pk_7ob"], False),
+        ("pk_/ab", "pk_lab", ["pk_1ab"], False),
+        ("5ave_/", "5ave_1", ["save_7"], False),
+        # two letters that look like one, one of them unsure
+        ("ma/n_1", "main_1", ["marn_1"], False),
+        ("bu/n", "buin", ["burn"], False),
+        ("ma/n_/", "main_1", ["marn_7"], False),
+        ("ker/", "kerl", ["kern"], False),
+        ("/", "l", ["rn"], False),
+        # another save that differs by one letter, itself misread
+        ("pk_/ab", "pk_lab", ["pk_lob"], False),
+        ("run_/", "run_l", ["rnn_l"], False),
+        ("save_/", "save_1", ["savve_1"], False),
+        ("Ga/", "gal", ["ga_rn"], False),
+        ("bem/", "bemi", ["berni"], False),
+        # only the measured sign, at the place of a letter known to give it
+        ("pk_lgb", "pk_lab", [], False),
+        ("p/_lab", "pk_lab", [], False),
+        ("Gk_lab", "pk_lab", [], False),
+        ("pk_/ab", "pk_tab", [], False),
+        ("pk_lGb", "pk_lob", [], False),
+        ("pk_/tb", "pk_lab", [], False),
+        ("pk_/", "pk_lab", [], False),
+        ("pk_//ab", "pk_lab", [], False),
+    ],
+)
+def test_is_unsure_name(read, expected, others, accepted):
+    assert is_unsure_name(read, expected, [expected, *others]) is accepted
+    assert not is_name(read, expected, [expected, *others])
+    # the folder does not hold the expected save: it proves nothing
+    assert not is_unsure_name(read, expected, others)
+
+
+def test_may_be():
+    assert may_be("pk_lab", "pk_lab")
+    assert may_be("save_/", "save_1")
+    assert not may_be("pk_tab", "pk_lab")
 
 
 def test_save_names(tmp_path):
@@ -212,6 +267,71 @@ def test_name_that_is_a_part_of_another_is_read_again(x3, x4, accepted):
     selection = read_selection(screen, _Image(), "pk_lab", ["pk_lab", "pk_lab 2"])
     assert selection.accepted is accepted
     assert len(screen.zones) == 3
+
+
+# [T] Read on the load menu in a 1366x768 window, CK3 1.21.2, for a save named pk_lab.
+_ITALICS = ("Fi/ename: pk_/ab", "Filename: pk_/Gb", "Fi/cnoyr,e.• pk_/Gb")
+
+
+def test_italic_name_is_read_from_two_unsure_readings():
+    screen = _Screen(*map(_panel, _ITALICS))
+    assert read_selection(screen, _Image(), "pk_lab", ["pk_lab", "demo"]).accepted
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        [],  # the folder could not be read
+        ["pk_lab", "pk_tab"],
+        ["pk_lab", "pk_1ab"],
+        ["pk_lab", "pk_lgb"],
+    ],
+)
+def test_italic_name_is_refused_when_another_save_may_be_shown(known):
+    screen = _Screen(*map(_panel, _ITALICS))
+    assert not read_selection(screen, _Image(), "pk_lab", known).accepted
+
+
+@pytest.mark.parametrize(
+    ("whole", "x3", "x4", "accepted"),
+    [
+        ("Filename: pk_/ab", "nothing", "nothing", False),  # one unsure reading
+        ("Filename: pk_/ab", "Filename: pk_lab", "nothing", True),
+        ("Filename: pk_/ab", "Filename: pk_/Gb", "Filename: pk_tab", True),
+        ("Filename: pk_/ab", "Filename: pk_/Gb", "Filename: other", False),
+        ("Filename: pk_/ab", "Filename: pk_/Gb", "Filename: pk_/ab 2", False),
+        ("Filename: pk_/ab", "Filename: pk_tab", "Filename: pk_tab", False),
+        ("Filename: pk_/ab", "Filename: pk_/ab", "Filename: pk_/Gb", True),
+    ],
+)
+def test_unsure_readings_are_counted(whole, x3, x4, accepted):
+    screen = _Screen(*map(_panel, (whole, x3, x4)))
+    assert read_selection(screen, _Image(), "pk_lab", _KNOWN).accepted is accepted
+
+
+def test_unsure_reading_that_fits_another_save_is_a_veto():
+    # "l/" alone would be "li" twice, but "/i" may be "ti"
+    known = ["li", "ti"]
+    screen = _Screen(*map(_panel, ("Filename: /i", "Filename: l/", "Filename: l/")))
+    assert not read_selection(screen, _Image(), "li", known).accepted
+    # not needed when the clear readings are enough
+    screen = _Screen(*map(_panel, ("Filename: /i", "Filename: li", "Filename: li")))
+    assert read_selection(screen, _Image(), "li", known).accepted
+
+
+def test_one_reading_that_fits_another_save_is_enough_to_refuse():
+    screen = _Screen(*map(_panel, ("Filename: pk_/ab", "Filename: pk_/ab", "Filename: pk_/Gb")))
+    known = ["pk_lab", "pk_tob"]  # two letters apart: only "pk_/Gb" fits both
+    assert not read_selection(screen, _Image(), "pk_lab", known).accepted
+
+
+@pytest.mark.parametrize(
+    ("x3", "accepted"), [("Filename: pk_/Gb", False), ("Filename: pk_lab", True)]
+)
+def test_part_of_another_name_needs_a_clear_reading(x3, accepted):
+    screen = _Screen(*map(_panel, ("Filename: pk_/ab", x3, "nothing")))
+    known = ["pk_lab", "pk_lab_second"]
+    assert read_selection(screen, _Image(), "pk_lab", known).accepted is accepted
 
 
 def test_reading_that_looks_like_another_save_is_refused():

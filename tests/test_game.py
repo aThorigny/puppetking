@@ -2715,6 +2715,28 @@ def test_reload_tolerates_look_alikes(tmp_path, monkeypatch):
     assert len(game.mouse.clicks) == 3
 
 
+def test_reload_reads_an_italic_name(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(
+        tmp_path,
+        monkeypatch,
+        panel_lines=["Fi/ename: pk_/ab", "Load"],
+        on_click=_load_on_third_click(tmp_path / "debug.log"),
+    )
+    for name in ("pk_lab", "demo"):
+        _write(game.guardian.saves_dir / f"{name}.ck3", "x")
+    game.reload()
+    assert len(game.mouse.clicks) == 3
+
+
+def test_reload_says_when_an_italic_name_may_be_another_save(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, panel_lines=["Fi/ename: pk_/ab", "Load"])
+    for name in ("pk_lab", "pk_tab"):
+        _write(game.guardian.saves_dir / f"{name}.ck3", "x")
+    with pytest.raises(PilotError, match="save name not read clearly.*'pk_/ab'"):
+        game.reload()
+    assert len(game.mouse.clicks) == 2
+
+
 def test_reload_refuses_a_look_alike_save_before_any_key(tmp_path, monkeypatch):
     game, _ = _game_for_reload(tmp_path, monkeypatch)
     for name in ("pk_lab", "pk_1ab"):
