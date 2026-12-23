@@ -107,6 +107,13 @@ class ProcessId:
     def current(cls) -> ProcessId:
         return cls(os.getpid(), _process_start(os.getpid()))
 
+    @classmethod
+    def from_json(cls, pid: object, start: object) -> ProcessId:
+        """Return the process read in a file; raise ``ValueError`` when it cannot be one."""
+        if type(pid) is not int or not 0 < pid < 1 << 32:
+            raise ValueError(f"not a process number: {str(pid)[:40]}")
+        return cls(pid, start if isinstance(start, float) else None)
+
     def is_alive(self) -> bool:
         now = _process_start(self.pid)
         return now is not None and (self.start is None or abs(now - self.start) < 0.01)
@@ -178,10 +185,10 @@ def recorded_process(snapshot: dict[str, Any], role: str) -> ProcessId | None:
     data = snapshot.get(role)
     if not isinstance(data, dict):
         return None
-    pid, start = data.get("pid"), data.get("start")
-    if type(pid) is not int or not 0 < pid < 1 << 32:
+    try:
+        return ProcessId.from_json(data.get("pid"), data.get("start"))
+    except ValueError:
         return None
-    return ProcessId(pid, start if isinstance(start, float) else None)
 
 
 def _write_snapshot(backup_dir: Path, data: dict[str, Any]) -> None:

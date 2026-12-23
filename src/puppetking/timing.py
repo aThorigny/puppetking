@@ -271,7 +271,7 @@ class Journal:
         for idx, (line_no, raw) in enumerate(non_empty):
             try:
                 data = json.loads(raw)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             try:
                 record = StepRecord.from_dict(data)
