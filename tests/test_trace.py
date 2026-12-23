@@ -268,6 +268,17 @@ def test_lines_of_the_error_log_probe_are_left_out(game, collector):
     assert step.log == [_line("a line of the game")]
 
 
+def test_answers_of_a_live_question_are_left_out(game, collector):
+    ask = "run puppetking_q_1a2b3c4d.txt"
+    step = _step(game, collector, ask)
+    place = "file: run/puppetking_q_1a2b3c4d.txt line: 9"
+    copied = f"[12:00:00][E][jomini_effect_impl.cpp:444]: {place}: PUPPETKING|1a2b3c4d|1|is=yes"
+    game.debug_log.lines = [_cmd(ask), copied, _ok("done"), _line("a line of the game")]
+    collector.attach_log()
+    assert step.log == [_ok("done"), _line("a line of the game")]
+    assert _replies(step) == [("found", "done")]
+
+
 def test_long_excerpts_are_cut_and_cleaned(game, collector):
     step = _step(game, collector, "x")
     home = Path.home() / "x.txt"

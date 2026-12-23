@@ -44,6 +44,7 @@ class FakeScriptEngine:
         self.errors: list[str] = []
         self.filename = ""
         self.lines: list[str] = []
+        self._said: set[int] = set()  # lines of the file that already wrote something
 
     # --- running a file ---
     def run(self, filename: str, data: bytes) -> tuple[list[str], list[str]]:
@@ -52,6 +53,7 @@ class FakeScriptEngine:
         text = data.decode("utf-8-sig")
         self.filename, self.lines = filename, text.splitlines()
         self.debug, self.errors = [], []
+        self._said = set()
         for trigger in sorted(self.dropped if self.report_dropped else ()):
             self.errors += [
                 f'[12:00:00][E][pdx_persistent_reader.cpp:1]: Error: "Unknown trigger: '
@@ -71,6 +73,13 @@ class FakeScriptEngine:
                     return number
         return 0
 
+    def _next_line_with(self, text: str) -> int:
+        for number, line in enumerate(self.lines, start=1):
+            if text in line and number not in self._said:
+                self._said.add(number)
+                return number
+        raise AssertionError(f"no line left with {text}")
+
     def _effects(self, block: Block, scope: str) -> None:
         taken = False
         for key, value in block.items():
@@ -84,17 +93,20 @@ class FakeScriptEngine:
                     self._effects(value, scope)
             elif key == "limit":
                 continue
-            elif key == "debug_log":
+            elif key in ("debug_log", "error_log"):
+                number = self._next_line_with(f'{key} = "{value}"')
                 text = re.sub(
                     r"\[GetGlobalVariable\('(\w+)'\)\.GetValue\]",
                     lambda m: self.show(self.variables[m.group(1)]),
                     value,
                 )
-                self.debug.append(f"[12:00:00][D][effectimpl.cpp:1]: {text}")
-            elif key == "error_log":
-                line = f"[12:00:00][E][effectimpl.cpp:2]: {value}"
-                self.errors.append(line)
-                self.debug.append(line)
+                text = f"file: run/{self.filename} line: {number}: {text}"  # [T]
+                if key == "error_log":
+                    line = f"[12:00:00][E][jomini_effect_impl.cpp:444]: {text}"
+                    self.errors.append(line)
+                    self.debug.append(line)  # the game copies it there [T]
+                else:
+                    self.debug.append(f"[12:00:00][D][jomini_effect_impl.cpp:444]: {text}")
             elif key == "set_global_variable":
                 number = self.numbers.get(script_text(value["value"]))
                 if number is not None:

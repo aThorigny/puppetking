@@ -14,9 +14,9 @@ from puppetking.live_script import AnswerError, build, read, split_entries
 def _explain(engine, conditions, scope=None):
     asked = questions(conditions, scope)
     script = build("ab12", asked)
-    debug, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
+    _, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
     entries = ["\n".join(errors[i] for i in span) for span in split_entries(errors)]
-    return explanation(asked, read(script, debug, entries))
+    return explanation(asked, read(script, entries))
 
 
 @pytest.fixture

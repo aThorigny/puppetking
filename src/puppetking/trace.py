@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .capture_files import CaptureFiles
+from .live_script import is_marked
 
 KINDS = ("reload", "run", "response", "advance", "wait", "save")
 PHASES = ("setup", "body", "teardown")
@@ -471,7 +472,8 @@ class StepCollector:
                     first = marks[pair][0]
                     own = lines[first + 1 : following[first]]
                     found = next((m.group(1) for x in own if (m := _REPLY_RE.search(x))), None)
-                    excerpt += [line for line in own if _PROBE_MARK not in line]
+                    # the game copies there the lines written to error.log [T]
+                    excerpt += [x for x in own if _PROBE_MARK not in x and not is_marked(x)]
                 replies.append((command, found))
         for step, start, end in self._reloads:
             for first in starts:
