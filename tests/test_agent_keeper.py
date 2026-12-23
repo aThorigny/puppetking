@@ -52,7 +52,7 @@ def _age(folder, user_dir, seconds):
     """Pretend the interruption, and the files written by the run, are ``seconds`` old."""
     then = time.time() - seconds
     keeper.write_record(folder, user_dir, now=then)
-    for name in ("autosave.ck3", "new_from_run.ck3"):
+    for name in ("autosave.ck3", "new_from_run.ck3", "."):
         os.utime(user_dir / "save games" / name, (then, then))
 
 
@@ -239,6 +239,38 @@ def test_recover_never_undoes_a_game_played_since(broken):
     files = player_files(user_dir)
     assert keeper.recover(folder, is_running=lambda: False).status == "changed"
     assert player_files(user_dir) == files and (folder / keeper.BACKUP_NAME).is_dir()
+
+
+@pytest.mark.parametrize("action", ["copied", "renamed"])
+def test_recover_notices_a_save_copied_or_renamed_since(broken, action):
+    user_dir, folder, _ = broken
+    saves = user_dir / "save games"
+    (saves / "campaign.ck3").write_text("player", encoding="utf-8")
+    os.utime(saves / "campaign.ck3", (1_000_000_000, 1_000_000_000))
+    _age(folder, user_dir, 3600)
+    if action == "copied":
+        shutil.copy2(saves / "campaign.ck3", saves / "my copy.ck3")
+    else:
+        (saves / "campaign.ck3").rename(saves / "my copy.ck3")
+    assert keeper.recover(folder, is_running=lambda: False).status == "changed"
+    assert (saves / "my copy.ck3").is_file()
+
+
+def test_recover_tries_again_after_a_file_was_locked(broken, monkeypatch):
+    user_dir, folder, before = broken
+    _age(folder, user_dir, 3600)
+    real = shutil.copy2
+
+    def _locked(src, dest, **kwargs):
+        if os.path.basename(dest) == "autosave.ck3":
+            raise PermissionError(13, "locked")
+        return real(src, dest, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copy2", _locked)
+        assert keeper.recover(folder, is_running=lambda: False).status == "failed"
+    assert keeper.recover(folder, is_running=lambda: False).status == "restored"
+    assert player_files(user_dir) == before
 
 
 def test_recover_reports_what_it_cannot_do(broken):

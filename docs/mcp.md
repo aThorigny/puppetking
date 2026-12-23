@@ -127,7 +127,7 @@ This is how your files are restored in each case:
 | The game crashes | The server notices within seconds and restores. |
 | The client disconnects | The server closes the game, then exits. If the client does not give it enough time, the keeper goes on. |
 | The client or the server is killed | The keeper closes the game and restores. |
-| Everything is killed at once, the keeper too, or the computer stops | The next start of the server restores, **if** no save or settings file has changed since. |
+| Everything is killed at once, the keeper too, or the computer stops | The next start of the server restores, **if** no save or settings file has changed since, and no save was added, renamed, or deleted. |
 
 The *keeper* is a small invisible process, started with each session. It closes only the game of its own session, restores nothing while another CK3 is running (or when Windows does not say whether one is), and ends with the session. It writes in the `pilot_log.txt` of the session folder when it starts to watch and when it ends. While it is restoring, a new launch is refused with "try again in a moment".
 

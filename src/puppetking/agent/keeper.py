@@ -195,6 +195,11 @@ def recover(
             folder, "game_running", "Crusader Kings III is running, or Windows cannot tell"
         )
     if report.anomalies:
+        # The files put back so far changed the folder: the next try must not take that for
+        # a change of the player.
+        own = latest_change(user_dir) - CHANGE_MARGIN + 1
+        with contextlib.suppress(OSError):
+            write_record(folder, user_dir, now=max(alive, own))
         return Leftover(folder, "failed", "; ".join(report.anomalies))
     with contextlib.suppress(OSError):  # left when the keeper was killed
         (folder / ORDERS_NAME).unlink()
