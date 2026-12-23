@@ -44,6 +44,11 @@ _HEADER_RE = re.compile(
 _ZIP_MAGIC = b"PK\x03\x04"
 _UTF8_BOM = b"\xef\xbb\xbf"
 _STREAM_CHUNK_SIZE = 65536
+# Real zip saves unpack to about 10 times their size (see docs/measured-facts.md). Far above
+# that, the file is not a save, and reading it could take all the memory. Small ones are
+# always read.
+_MAX_ZIP_RATIO = 100
+_ALWAYS_READ_SIZE = 16_000_000
 _META_START_RE = re.compile(
     rb"^(?:\xef\xbb\xbf)?"
     rb"(?:\s|#[^\r\n]*\r?\n)*"
@@ -136,6 +141,8 @@ def _parse_meta_bytes(meta_bytes: bytes, *, base_offset: int | None = None) -> S
         raise _format_error("empty 'meta_data' section", offset=base_offset)
     if b"\x00" in meta_bytes or _looks_binary(meta_bytes):
         raise _format_error("binary content in save 'meta_data'", offset=base_offset)
+    if len(meta_bytes) > _ALWAYS_READ_SIZE:
+        raise SaveFormatError("'meta_data' is too large for a save", offset=base_offset)
     try:
         parsed = parse(meta_bytes)
     except SaveFormatError as exc:
@@ -250,18 +257,31 @@ def _read_meta_block_from_stream(stream: BinaryIO) -> bytes:
         buf.extend(more)
 
 
+def _check_unpacked_size(info: zipfile.ZipInfo, packed: int) -> None:
+    """Refuse a member that unpacks to far more than a save file of ``packed`` bytes can."""
+    # The packed size written in the archive is not used: it can be wrong.
+    if info.file_size > max(_ALWAYS_READ_SIZE, _MAX_ZIP_RATIO * packed):
+        raise SaveFormatError(
+            f"'{info.filename}' unpacks to {info.file_size} bytes, too many for a save file "
+            f"of {packed} bytes"
+        )
+
+
 def _open_zip_info(stream: BinaryIO, *, read_meta: bool) -> tuple[int, SaveMeta | None]:
     """Read zip central directory for ``gamestate`` size and optional metadata."""
+    packed = stream.seek(0, os.SEEK_END)
     try:
         with zipfile.ZipFile(stream, "r") as zf:
             try:
                 gamestate_info = zf.getinfo("gamestate")
             except KeyError as exc:
                 raise _format_error("compressed save has no 'gamestate' member") from exc
+            _check_unpacked_size(gamestate_info, packed)
             size = gamestate_info.file_size
             meta: SaveMeta | None = None
             if read_meta:
                 if "meta" in zf.namelist():
+                    _check_unpacked_size(zf.getinfo("meta"), packed)
                     meta_bytes = zf.read("meta")
                 else:
                     with zf.open("gamestate", "r") as gs_stream:
