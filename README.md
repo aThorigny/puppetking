@@ -199,8 +199,8 @@ All assumptions about CK3 behavior (launch flags, `debug.log` lines, background 
 
 Where Puppet King is heading, in short:
 
-- 🚀 **Now**: reliable test series, save reading and assertions, an HTML report with step-by-step replay, and closing the open `[?]` questions.
-- 🧭 **Next**: tests without code, a script recorder, value tracking over time, an MCP server for AI agents, a smaller disk footprint, and a patch-day safety net. First versions of most of them are already here, and still have to be tried in the real game.
+- 🚀 **Now (v0.3)**: tests without code, an HTML report with step-by-step replay, save reading and checks, value tracking, and finding which mods reproduce an error. The script recorder and the MCP server for AI agents are first versions, still experimental.
+- 🧭 **Next**: finish trying the experimental parts in the real game, repeat and compare experiments, faster runs, and a patch-day safety net.
 - 🔭 **Later**: unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
 Read the full [ROADMAP.md](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md), and tell us what matters most to you.

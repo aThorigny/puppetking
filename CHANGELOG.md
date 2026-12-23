@@ -8,6 +8,104 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Tests without writing code, a report you can replay step by step, saves you can read and check, and tools to find which mods reproduce an error. Your own saves are also better protected: upgrading from 0.2.0 is recommended.
+
+### Before you upgrade from 0.2.0
+
+- **`Game.run` refuses more commands.** `autosave`, `pause_and_save_on`, and a `save` that could overwrite one of your saves (no name, a path or quotes, the name of an existing save without a backup, or on the same line as a `;`) raise `PilotError`. Use `Game.advance_to(...)`, then `Game.save("<new name>")`. Text the console cannot take (control and invisible characters, emoji) raises `ValueError`.
+- **Files already in the output folder are kept.** A save that no earlier run wrote is renamed to `<name>_kept1.ck3` instead of being overwritten. Saves written by 0.2.0 are not recognised, so each one is kept once: delete the `_kept` files you do not need. Two small files, `puppetking-saves.json` and `puppetking-files.jsonl`, now list there what Puppet King wrote.
+- **`Game.advance` and `Game.advance_to` fail sooner.** They raise `PilotError` after 90 s without progress, instead of waiting for the whole `timeout`. The message says what to check: an open event window, or an open console.
+- **`Guardian.resume(...).restore()` keeps what you played since the crash**: the current files are moved to `_replaced_by_restore` in the output folder.
+- **With `--run-game`, the pytest plugin writes more files**: `report.html`, `status.json`, a screen capture when a test fails (with the screen extra; `--ck3-no-failure-capture` turns it off), and step durations in `%LOCALAPPDATA%\puppetking\timings.jsonl`. The layout of `report.md` changed: check any script that reads it.
+- **pytest collects `*.ck3test.toml` files** as tests.
+
+### Added
+
+#### Tests without code
+
+- `python -m puppetking run <file>` runs a test described in a small `*.ck3test.toml` file. The file is checked before the game starts, with the line and a suggested fix for each mistake; `--check` only checks it. pytest runs these files too. See the [guide](docs/scenarios.md).
+- A JSON schema (`schemas/ck3test.schema.json`) lets editors complete the keys of these files.
+- Experimental: `python -m puppetking record <file> --save <name>` writes a scenario or a Python script from the commands you type in the game console. See the [guide](docs/recording.md).
+
+#### Reports
+
+- `report.html`, one offline page: the tests of a run, failures first, with a filter, a search, and a summary to copy into an issue. A failed test can be replayed step by step, with the screen before and after, console replies, `debug.log` lines, and new game errors, or watched as a slideshow. See the [guide](docs/report.md).
+- `--ck3-trace` captures the screen after each step, for all tests (`on`) or failed ones only (`on-failure`). Off by default.
+- The screen is captured when a game test fails (screen extra).
+- `report.md` shows the steps of each test, the date, the series, the game version, and the disk space used. `TestRecord.steps` gives the steps to scripts.
+- With `--junitxml`, the results record the versions of the game and of Puppet King, and the name of the save.
+
+#### Reliable tests
+
+- Tests marked `fresh_save`, or every game test with `--ck3-isolation=reload`, start from the reloaded starting save.
+- `Game.wait_until` advances day by day until a condition is true, and `Game.expect_text` until a text is on screen, within a number of game days.
+- `--ck3-retries N` tries a failed game test again from the starting save. A test that then passes is reported as flaky and still fails the run, unless `--ck3-allow-flaky` is passed.
+- `--ck3-keep-open` leaves the game open after a failed test, to look around before your files are restored.
+- Soft checks (`soft_checks`, `Save.check`) report every wrong value at once instead of stopping at the first one.
+
+#### Saves and values
+
+- `Save.open` reads a non-Ironman text save without the game: header, any value by its path (`Save.raw`), and common fields of a character (`Save.character`). `Save.diff` shows what changed between two saves. See the [guide](docs/saves.md).
+- `check_snapshot`, and the `ck3_snapshot` fixture with `--ck3-update-snapshots`, compare values with a reference text file. `read_values` reads several values in one call.
+- `track_values` follows values every N days and exports them as CSV or as a chart; `track_saves` does it from existing saves. See the [guide](docs/values.md).
+
+#### Questions to the running game
+
+- `Game.is_true`, `Game.value` and `Game.values` check a condition or read numbers in the running game, without writing a save.
+- `Game.explain` shows which condition of a trigger is false. See the [guide](docs/live-questions.md), starting with "Why does my event not fire?".
+
+#### Mods
+
+- `python -m puppetking errors` loads mods without a window and shows their errors by mod and file, or only the new ones since a saved baseline.
+- `python -m puppetking find-mod` finds the smallest group of mods that makes the game crash while loading, or write a given error. Your mod list is never changed. See the [guide](docs/mods.md).
+- `check_load(user_dir=...)` checks a load in a separate CK3 user folder; a load that takes too long raises `LoadTimeout`, a kind of `PilotError`.
+
+#### Long series
+
+- `Series` and the pytest plugin record how long each step takes. `python -m puppetking estimate` gives the expected duration of the next run, and `python -m puppetking timings` exports the durations as CSV.
+- `python -m puppetking status <folder>` shows the progress of a running series, and a warning is shown when a step runs far longer than usual.
+- `Game.timings` lists how long each action of a session took, and `Game.game_version` gives the version of the installed game.
+- Events can call a Python function or send a Discord message; milestones are optional. See the [guide](docs/timing.md).
+- `python -m puppetking clean` shows, and with `--apply` deletes or compresses, the files of old runs; `python -m puppetking unpack` writes back a compressed save. Also available as `Game.launch(cleanup=...)` and as pytest options. Off by default; files that Puppet King did not write itself are never touched. See the [guide](docs/disk-space.md).
+
+#### AI agents
+
+- Experimental: `python -m puppetking mcp` lets an AI agent drive a test session through the Model Context Protocol, within limits you set at startup (optional extra `puppetking[mcp]`). See the [guide](docs/mcp.md).
+
+### Changed
+
+- `Game.launch` accepts binary autosaves that are not Ironman, and says clearly why it refuses a save.
+- `python -m puppetking --help` groups what to do first and links to the guides.
+- `Game.reload()` sends one more console command, which adds about 6 to 13 s to each reload, so that a save that was loaded is recognised even when `debug.log` stops.
+- The in-game test suite was run on CK3 1.21.2; most measurements were made on 1.21.1.1.
+
+### Fixed
+
+- `Game.reload()` reads the save name on the load menu when OCR splits it from its label or misreads the label, or takes an italic `l` for a `/`, and keeps the image and the text read when it fails. It is refused when another save has a look-alike name.
+- A save already in the output folder is no longer overwritten, and `Game.save` works when the output folder is on another drive.
+- A crash of the window capture no longer stops Puppet King with the game open and the player files not restored.
+- `Game.run` no longer sends a console command that could overwrite one of your saves.
+- `Game.reload()` works when a window, such as the character finder, is still open.
+- Restoring after a crash no longer overwrites what you played since.
+- `Game.advance()` and `Game.reload()` keep working when CK3 stops writing to `debug.log` during a long advance or a reload; the date is then read from `error.log`.
+- `Game.reload()` no longer leaves the load menu open when the mouse is refused for the click on **Load**.
+- When one of your files cannot be restored, the others still are, and `game.report.anomalies` names it.
+
+### Security
+
+- Puppet King starts the Windows tools `tasklist` and `taskkill` with their full path.
+
+### Known issues
+
+- `Game.reload()` may fail to read the save name when the load menu stays dark (seen once in 10 reloads on a laptop). It never clicks **Load** in that case: it closes the menus and raises `PilotError`. Calling it again worked. With pytest, every later game test of the same run fails without touching the game.
+- `python -m puppetking record` has not been tried in the real game yet.
+- The MCP server ran one full session in the real game, and three sudden stops (client disconnected, server killed, everything killed at once) were tried once each: your files came back only at the next start of the server, so start it again before you play. A crash of the game was only tried with a simulated game.
+- `find-mod` found an error in the real game, but was not tried on a real crash.
+- Sudden stops were tried in the real game once each: `Ctrl+C` with `run`, `find-mod` and `--ck3-keep-open`, and Python killed with the last two. When Python is killed during a script, `puppetking run`, or a pytest run whose game was not left open by `--ck3-keep-open`, your files are not restored on their own: follow [Recovery After a Crash](docs/safety.md#recovery-after-a-crash-or-interrupted-script).
+- Multiplayer sessions are not detected: never use Puppet King in one.
+
 ## [0.2.0] - 2026-12-16
 
 Adds a pytest plugin with a Markdown report, error and mod checks, and a first end-to-end run of the package in CK3 1.21.1.1. This release changes some return values and arguments: see **Changed** before upgrading.
@@ -92,7 +190,8 @@ First public release.
 - Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
 - GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
 
-[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/aThorigny/puppetking/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aThorigny/puppetking/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aThorigny/puppetking/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aThorigny/puppetking/releases/tag/v0.1.0

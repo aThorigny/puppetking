@@ -199,8 +199,8 @@ Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes 
 
 En bref, la direction de Puppet King :
 
-- 🚀 **Maintenant** : des séries de tests fiables, la lecture des sauvegardes et les vérifications, un rapport HTML avec relecture pas à pas, et la vérification des points `[?]` encore ouverts.
-- 🧭 **Ensuite** : des tests sans code, un enregistreur de scripts, le suivi de valeurs dans le temps, un serveur MCP pour les agents d'IA, une empreinte disque réduite et un filet de sécurité après un correctif du jeu. Une première version de la plupart est déjà là, et reste à essayer dans le vrai jeu.
+- 🚀 **Maintenant (v0.3)** : des tests sans code, un rapport HTML avec relecture pas à pas, la lecture et la vérification des sauvegardes, le suivi de valeurs et la recherche des mods qui reproduisent une erreur. L'enregistreur de scripts et le serveur MCP pour les agents d'IA sont des premières versions, encore expérimentales.
+- 🧭 **Ensuite** : finir d'essayer les parties expérimentales dans le vrai jeu, répéter et comparer des expériences, des séries plus rapides et un filet de sécurité après un correctif du jeu.
 - 🔭 **Plus tard** : des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
 
 Lisez la [feuille de route complète](ROADMAP.md) (en anglais) et dites-nous ce qui compte le plus pour vous.
