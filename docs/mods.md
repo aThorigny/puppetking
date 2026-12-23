@@ -128,7 +128,7 @@ Number of launches in simulations (500 random draws each, median, all checks inc
 - **Stopping and going on**: press `Ctrl+C`, then run the same command later. Launches already done are not done again, unless a mod, the mod list, or the game changed: then a new search starts.
 - **Mods that need other mods**: a mod is never loaded without the mods of the list named in its `dependencies={ }`.
 - **Load order** is kept.
-- **A launch that takes too long proves nothing** and is not held against a mod. Whether the game exits by itself after a crash without a window is not measured `[?]`; if it does not, the search stops at the first launch and says that there was no clear answer.
+- **A launch that takes too long proves nothing** and is not held against a mod. With a mod made to break the loading, the game closed by itself in 7 s with exit code 1 `[T]` (CK3 1.21.1.1, one case); a real crash was not tried `[?]`. If the game stays open, the search stops at the first launch and says that there was no clear answer.
 
 ### Reading the Result
 
@@ -144,7 +144,7 @@ When the launches could not be made exactly as yours, the result lists the diffe
 
 `errors` and `find-mod` do not use your CK3 user folder: they only read it. Each launch gets a new folder with its own mod list and a copy of `pdx_settings.txt`, passed to the game with `-userdir=`. If the computer stops in the middle of a search, there is nothing to restore. If the game ever wrote its logs to your own user folder instead, it would mean that it ignored `-userdir=`: the command then stops at once and says so. Close CK3 first and do not start it during a search; Puppet King refuses to launch a second game.
 
-Limits: only problems that show up **while the game loads** are found, not those that need a campaign. A mod whose descriptor or folder cannot be read is left out, with a warning. The two commands have not been measured in the real game yet `[?]`.
+Limits: only problems that show up **while the game loads** are found, not those that need a campaign. A mod whose descriptor or folder cannot be read is left out, with a warning. Tried in the game once `[T]` (22 December 2026, CK3 1.21.1.1): `errors` named the right mod, file and line among 5 mods, and `find-mod --error` found the right mod in 7 launches (261 s). A search stopped by `Ctrl+C`, then by killing Python, went on from where it had stopped `[T]` (23 December 2026, CK3 1.21.2, one case). A search on a real crash and Workshop mods were not tried `[?]`.
 
 ## Limits
 

@@ -20,8 +20,8 @@ class PolicyError(ValueError):
 
 
 #: Console commands an agent may send unless the person adds others. ``effect``, ``run``,
-#: ``observe`` and ``AI.Enabled`` are measured in ``docs/measured-facts.md``; ``event``,
-#: ``play`` and ``trigger`` are not measured yet.
+#: ``observe`` and ``AI.Enabled`` are measured in ``docs/measured-facts.md``. ``play`` works,
+#: ``event`` gives no reply, and the syntax of ``trigger`` is not known (one session).
 DEFAULT_COMMANDS = ("AI.Enabled", "effect", "event", "observe", "play", "run", "trigger")
 
 #: Commands that stay refused even with ``--allow-command``, and what to do instead.

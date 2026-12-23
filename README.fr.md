@@ -16,7 +16,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![Licence : MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![CK3 1.21.1.1 testé](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](docs/measured-facts.md)
+[![CK3 1.21.1.1 et 1.21.2 testés](https://img.shields.io/badge/CK3-1.21.1.1%20%7C%201.21.2%20tested-7A1424)](docs/measured-facts.md)
 ![Statut : alpha](https://img.shields.io/badge/status-alpha-orange)
 
 [Pourquoi](#pourquoi-puppet-king-) · [Installation](#installation) · [Démarrage rapide](#démarrage-rapide-en-5-minutes) · [Documentation](docs/README.md) · [Feuille de route](ROADMAP.md) · [Contribuer](#contribuer)
@@ -42,7 +42,7 @@ Sur le web, ce problème est réglé depuis longtemps. Des outils comme **Playwr
 Comme Playwright, il veut être deux choses à la fois :
 
 - 🧪 **Un outil simple de tests de bout en bout** pour les créateurs de mods et de contenus, pour travailler plus vite, avec plus de contrôle et plus de sérénité.
-- 🤖 **Une porte d'entrée sûre pour les agents d'IA** qui veulent piloter et observer le jeu : avec des scripts Python ou par le [serveur MCP](docs/mcp.md) optionnel, dans les limites que vous fixez.
+- 🤖 **Une porte d'entrée sûre pour les agents d'IA** qui veulent piloter et observer le jeu : avec des scripts Python ou par le [serveur MCP](docs/mcp.md) optionnel, encore expérimental, dans les limites que vous fixez.
 
 ## À qui s'adresse-t-il ?
 
@@ -63,9 +63,12 @@ Comme Playwright, il veut être deux choses à la fois :
 
 - 🔁 **Expériences reproductibles** : relancez dix fois le même scénario à partir de la même sauvegarde et comparez les résultats.
 - ⚙️ **Aucun clic manuel** : les commandes console, l'avance du temps et les sauvegardes tournent en arrière-plan pendant que vous continuez à utiliser votre PC.
-- 🛡️ **Sans risque pour votre vraie partie** : `Guardian` relève l'état de `save games` et copie la sauvegarde chargée, les autosaves et les fichiers du lanceur avant le démarrage, puis les restaure à la sortie.
+- 🛡️ **Votre vraie partie est protégée** : `Guardian` relève l'état de `save games` et copie la sauvegarde chargée, les autosaves et les fichiers du lanceur avant le démarrage, puis les restaure à la sortie. Si une session est coupée net, la copie reste dans `output` pour la [reprise](docs/safety.md#recovery-after-a-crash-or-interrupted-script).
 - 📁 **Sauvegardes rangées à part** : les sauvegardes produites pendant la session sont déplacées dans votre dossier `output`, hors de `save games` et du Steam Cloud.
-- 📋 **Rapport de fin de session** : `game.report` indique chaque fichier restauré, chaque sauvegarde déplacée et toute anomalie éventuelle.
+- 📝 **Des tests sans code, ou avec pytest** : décrivez un test dans un petit fichier TOML, ou écrivez-le en Python.
+- 🎞️ **Un rapport à rejouer** : `report.html` liste les tests d'une série et rejoue un échec étape par étape.
+- 🔎 **Des réponses dans vos sauvegardes et vos mods** : vérifiez le contenu d'une sauvegarde, comparez-en deux, et ne voyez que les erreurs ajoutées par votre mod.
+- 📋 **La preuve que vos fichiers sont revenus** : `game.report` indique chaque fichier restauré, chaque sauvegarde déplacée et toute anomalie éventuelle.
 - 👁️ **Lecture d'écran expérimentale** : capturer la fenêtre du jeu en arrière-plan, lire le texte avec l'OCR Windows et attendre qu'un texte donné apparaisse.
 
 ## Installation
@@ -84,6 +87,8 @@ Pour inclure la couche expérimentale de capture d'écran et d'OCR Windows :
 pip install "puppetking[screen]"
 ```
 
+Pour écrire des tests avec pytest, utilisez `pip install "puppetking[pytest,screen]"`.
+
 Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
 ## Démarrage rapide en 5 minutes
@@ -98,13 +103,15 @@ Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTR
 
 2. **Préparez une sauvegarde non Ironman** : vérifiez que CK3 est fermé et choisissez une sauvegarde non Ironman dans votre dossier `save games`.
 
-3. **Lancez le script d'exemple** [`examples/advance_and_save.py`](examples/advance_and_save.py) avec le nom de votre sauvegarde (sans `.ck3`). Il fonctionne quelle que soit la date de la sauvegarde :
+3. **Récupérez le script d'exemple** : `pip` n'installe pas les exemples. Enregistrez [`advance_and_save.py`](https://raw.githubusercontent.com/aThorigny/puppetking/main/examples/advance_and_save.py) dans un dossier de votre choix (clic droit sur le lien, puis *Enregistrer le lien sous*).
+
+4. **Lancez-le** depuis ce dossier avec le nom de votre sauvegarde (sans `.ck3`). Il fonctionne quelle que soit la date de la sauvegarde :
 
    ```bash
-   python examples/advance_and_save.py "MySave_1180_03_02"
+   python advance_and_save.py "MySave_1180_03_02"
    ```
 
-4. **Consultez le résultat** : les sauvegardes produites (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) et `pilot_log.txt` se trouvent dans `results/`, tandis que votre dossier `save games` et vos fichiers du lanceur sont remis en place automatiquement.
+5. **Consultez le résultat** : les sauvegardes produites (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) et `pilot_log.txt` se trouvent dans `results/`, tandis que votre dossier `save games` et vos fichiers du lanceur sont remis en place automatiquement.
 
 Voici le schéma type d'un script :
 
@@ -133,16 +140,24 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Sauvegarde, restauration et reprise après plantage via `Guardian` ([Sécurité](docs/safety.md)) | Prêts de souris bornés avec arrêt par `Pause` et retour du curseur ([API](docs/api.md#mouse), [Sécurité](SECURITY.md)) |
 | Commandes console indépendantes du clavier et raccourcis nommés ([Clavier](docs/keyboard.md)) | Exemple complet de lecture d'interface et d'infobulle ([Exemples](examples/README.md)) |
 | Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
-| Chronométrage des séries, estimation de durée, fichier de progression et alertes Discord en option ([Chronométrage](docs/timing.md)) | — |
-| Rapports de test HTML et Markdown, avec relecture pas à pas des tests en échec ([Rapport, en anglais](docs/report.md)) | — |
-| Ménage des anciens essais en option, avec aperçu, limite de taille et sauvegardes compressées ([Espace disque](docs/disk-space.md)) | — |
-| Questions au jeu en cours : conditions, nombres et raison d'un déclencheur faux, pas encore mesuré en jeu ([Questions au jeu](docs/live-questions.md)) | — |
-| Lecture hors jeu des sauvegardes (`Save`, `Character`, `Save.diff`) et vérifications douces ([Sauvegardes](docs/saves.md)) | — |
-| Valeurs comparées à un fichier de référence, ou suivies dans le temps en CSV ou en graphique ([Valeurs](docs/values.md), en anglais) | — |
-| Tests sans code, dans un petit fichier TOML : `python -m puppetking run` ([Scénarios](docs/scenarios.md), en anglais) | — |
-| Enregistrer un test : tapez vos commandes dans la console du jeu et obtenez le fichier de scénario, `python -m puppetking record` ([Enregistrement](docs/recording.md), en anglais) | — |
 
-Seules la capture d'écran et l'OCR demandent `pip install "puppetking[screen]"` ; les prêts de souris et les raccourcis nommés n'utilisent que la bibliothèque standard Python.
+### Que voulez-vous faire ?
+
+| But | Pour commencer | Guide (en anglais) |
+|---|---|---|
+| Écrire un test **sans code**, dans un petit fichier TOML | `python -m puppetking run my_test.ck3test.toml` | [Scénarios](docs/scenarios.md) |
+| Écrire des tests en Python, avec **pytest** | `pip install "puppetking[pytest]"`, puis `python -m pytest --run-game --ck3-save NOM` | [pytest](docs/pytest.md) |
+| Comprendre un test en échec, étape par étape | `report.html`, écrit à la fin d'une série pytest ; `--ck3-trace=on-failure` ajoute une capture par étape | [Rapport](docs/report.md) |
+| Ne voir que les **nouvelles erreurs** de vos mods, ou trouver quels mods font planter le jeu au chargement (pas encore essayé sur un vrai plantage) | `python -m puppetking errors` (avec une référence), `python -m puppetking find-mod` | [Mods](docs/mods.md) |
+| Lire une sauvegarde, vérifier son contenu, comparer deux sauvegardes | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Sauvegardes](docs/saves.md) |
+| Comparer des valeurs à un fichier de référence, ou les suivre dans le temps en CSV ou en graphique | `ck3_snapshot`, `track_values` | [Valeurs](docs/values.md) |
+| Poser une question au jeu en cours, ou savoir **pourquoi un évènement ne se déclenche pas** | `game.is_true`, `game.value`, `game.explain` | [Questions au jeu](docs/live-questions.md) |
+| Connaître la durée d'une série, la suivre, être prévenu sur Discord | `python -m puppetking estimate --series NOM`, `python -m puppetking status DOSSIER` | [Chronométrage](docs/timing.md) |
+| Libérer la place prise par les anciens essais | `python -m puppetking clean DOSSIER --max-runs 5` (montre le plan, ne supprime rien) | [Espace disque](docs/disk-space.md) |
+| Écrire un test à partir des commandes que vous tapez dans le jeu *(expérimental)* | `python -m puppetking record my_test.ck3test.toml --save NOM` | [Enregistrement](docs/recording.md) |
+| Laisser un agent d'IA piloter une session de test *(expérimental)* | `pip install "puppetking[mcp]"`, puis ajoutez le serveur à votre client IA | [Serveur MCP](docs/mcp.md) |
+
+La capture d'écran et l'OCR demandent `pip install "puppetking[screen]"`, le plugin pytest `puppetking[pytest]` et le serveur MCP `puppetking[mcp]`. Tout le reste n'utilise que la bibliothèque standard Python.
 
 ## Fonctionnement
 
@@ -178,7 +193,7 @@ Voir [`docs/faq.md`](docs/faq.md) pour les questions fréquentes.
 
 ## Faits mesurés
 
-Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont consignées, avec la version testée (**CK3 1.21.1.1**), dans [`docs/measured-facts.md`](docs/measured-facts.md).
+Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes de `debug.log`, touches en arrière-plan, marges de capture, service OCR hors processus) sont consignées, avec la version du jeu sur laquelle chacune a été mesurée (**CK3 1.21.1.1** ou **1.21.2**), dans [`docs/measured-facts.md`](docs/measured-facts.md).
 
 ## Feuille de route
 

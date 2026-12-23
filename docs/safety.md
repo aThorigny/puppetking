@@ -46,7 +46,7 @@ When `game.close()` runs (automatically on exiting the `with` block):
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
 6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
 
-[Live questions](live-questions.md) also write a temporary `run/puppetking_q_<random>.txt` file in the user directory, and delete it once answered. They never replace an existing file.
+[Live questions](live-questions.md), reloads, and advances while `debug.log` is silent also write a temporary `run/puppetking_q_<random>.txt` or `run/puppetking_date_<token>.txt` file in the user directory, and delete it once answered. They never replace an existing file.
 
 ## When the Game Is Left Open
 
@@ -118,7 +118,7 @@ Deleting the files of old runs is off by default and never touches guardian back
 
 ## Sessions Driven by an AI Agent
 
-The optional MCP server uses the same guardian, with one output folder per session, and adds a separate process that closes the game and restores your files if the server is killed. An agent can only start from the saves you allow and cannot send the console commands that save, load, or quit. See [What the Agent Cannot Do](mcp.md#what-the-agent-cannot-do) and [If Something Stops Suddenly](mcp.md#if-something-stops-suddenly).
+The optional MCP server uses the same guardian, with one output folder per session, and adds a separate process meant to close the game and restore your files if the server is killed. In the real game, the files came back only at the next start of the server: after a sudden stop, start it again before you play. An agent can only start from the saves you allow and cannot send the console commands that save, load, or quit. See [What the Agent Cannot Do](mcp.md#what-the-agent-cannot-do) and [If Something Stops Suddenly](mcp.md#if-something-stops-suddenly).
 
 ## Network Traffic
 

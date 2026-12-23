@@ -1,6 +1,6 @@
 # Examples
 
-Runnable scripts demonstrating Puppet King workflows. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). They take the save name on the command line, except `read_screen.py`, which uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
+Runnable scripts demonstrating Puppet King workflows. `pip` does not install them: [download the repository as a ZIP](https://github.com/aThorigny/puppetking/archive/refs/heads/main.zip), extract it, and run the commands below from the extracted folder. Before running any in-game script, make sure Crusader Kings III is closed and pick one of your non-Ironman saves (name without `.ck3`). They take the save name on the command line, except `read_screen.py`, which uses its `SAVE_NAME` constant. `assert_on_save.py` runs offline on any `.ck3` file without launching CK3. Adjust `OUTPUT_DIR` if needed.
 
 - [`smoke_test.py`](smoke_test.py) — Quick setup check: launches a save, advances one day with `tick_day 1` and prints the console reply, advances 3 days, saves a checkpoint, and prints the guardian report:
 
@@ -12,7 +12,7 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```bash
   python examples/advance_and_save.py "MySave_1180_03_02"
   ```
-- [`run_effect_file.py`](run_effect_file.py) — Runs the sample effect file [`run/puppetking_sample.txt`](run/puppetking_sample.txt) (gives 100 gold to the played character; runs as the played character rather than in observe mode, because observe mode has no played character) via the `run` console command, prints the console reply read from `debug.log`, and captures before/after saves. Copy the sample to `<CK3 user directory>\run\` first (create the `run` folder if it is missing), then:
+- [`run_effect_file.py`](run_effect_file.py) — Runs the sample effect file [`run/puppetking_sample.txt`](run/puppetking_sample.txt) (gives 100 gold to the played character; runs as the played character rather than in observe mode, where the gold would go to another character) via the `run` console command, prints the console reply read from `debug.log`, and captures before/after saves. Copy the sample to `<CK3 user directory>\run\` first (create the `run` folder if it is missing), then:
 
   ```bash
   python examples/run_effect_file.py "MySave_1180_03_02"
@@ -46,12 +46,12 @@ Runnable scripts demonstrating Puppet King workflows. Before running any in-game
   ```
 
   See [`docs/values.md`](../docs/values.md).
-- [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Two pytest tests that share one running game: one checks the console reply to `tick_day`, the other advances a week and saves (the save's date is checked). Install `pip install "puppetking[pytest]"`, then:
+- [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Three pytest tests that share one running game: one checks the console reply to `tick_day`, one advances a week and saves (the save's date is checked), and one starts from the reloaded starting save (`fresh_save`, needs the screen extra). Install `pip install "puppetking[pytest,screen]"`, then:
 
   ```bash
   python -m pytest examples/pytest --run-game --ck3-save "MySave_1180_03_02"
   ```
 
-  Without `--run-game`, both tests are skipped. See [`docs/pytest.md`](../docs/pytest.md).
+  Without `--run-game`, all three are skipped. See [`docs/pytest.md`](../docs/pytest.md).
 
 See [`docs/getting-started.md`](../docs/getting-started.md) for setup instructions and [`docs/api.md`](../docs/api.md) for the full API reference.

@@ -10,7 +10,7 @@ game.values({"gold": "gold", "control": ("title:c_bethen", "county_control")})
 print(game.explain("is_adult = yes  is_at_war = no  gold >= 100"))
 ```
 
-> **Tried in the game once `[T]`** (22 December 2026, CK3 1.21.1.1, English interface). Conditions, numbers and refusals gave the right answers. The refusal in observe mode was corrected after that session and still has to be tried again `[?]`. Details are in [Measured Game Facts](measured-facts.md).
+> **Tried in the game `[T]`** (22 December 2026, CK3 1.21.1.1, English interface). Conditions, numbers and refusals, the one in observe mode included, gave the right answers, with and without the AI. Details are in [Measured Game Facts](measured-facts.md).
 
 See also the [Documentation Index](README.md).
 

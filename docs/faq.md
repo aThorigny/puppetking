@@ -2,6 +2,10 @@
 
 See also the [Documentation Index](README.md).
 
+## Can I test my mod without writing Python?
+
+Yes. Describe the test in a small text file and run it with `python -m puppetking run my_test.ck3test.toml`: see [Testing a Mod Without Writing Code](scenarios.md). To only look for errors while your mod loads, `python -m puppetking errors --mod mod/my_mod.mod` is enough: see [Showing Only the New Errors](mods.md#showing-only-the-new-errors). You still need Python installed.
+
 ## Does Puppet King work with Ironman saves?
 
 **No.** Crusader Kings III disables the debug console in Ironman. Before starting CK3, `Game.launch()` reads the save kind in the file header and refuses kind `03` (Ironman, `[T]` CK3 1.21.1.1, one case measured) with `PilotError`.
@@ -49,7 +53,7 @@ Mod loading via `dlc_load.json` was measured in game (`[T]` CK3 1.21.1.1): pass 
 
 ## What happens when Crusader Kings III updates?
 
-Puppet King relies on concrete CK3 behaviors (launch flags, `logs/debug.log` markers, console key handling, `game/gui/shortcuts.shortcuts`, capture margins), all documented with the tested version (**CK3 1.21.1.1**) in [Measured Game Facts](measured-facts.md).
+Puppet King relies on concrete CK3 behaviors (launch flags, `logs/debug.log` markers, console key handling, `game/gui/shortcuts.shortcuts`, capture margins), all documented with the version they were measured on (**CK3 1.21.1.1** or **1.21.2**) in [Measured Game Facts](measured-facts.md). The in-game test suite was last run on CK3 1.21.2.
 
 If a CK3 patch changes any of those behaviors and breaks Puppet King, please open a [Game update compatibility](https://github.com/aThorigny/puppetking/issues/new?template=game_update.yml) issue with the new CK3 version, what broke, and the output of `python -m puppetking doctor`.
 
