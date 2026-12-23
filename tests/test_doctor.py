@@ -172,3 +172,47 @@ def test_doctor_lists_the_files_to_put_back(tmp_path, monkeypatch):
     assert first.startswith("[NOTICE ]") and second.startswith("[NOTICE ]")
     assert "puppetking restore" in first + second and "damaged.json" in first + second
     assert record.exists()  # doctor changes nothing
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, "[NOTICE ] saves: 0 usable out of 0 (python -m puppetking saves lists them)"),
+        (
+            {"good": b"meta_date=1066.9.15\n", "bad": b"\x00"},
+            "[OK     ] saves: 1 usable out of 2 (python -m puppetking saves lists them)",
+        ),
+        ({"bad": b"\x00"}, "[NOTICE ] saves: 0 usable out of 1"),
+    ],
+)
+def test_doctor_counts_the_usable_saves(tmp_path, monkeypatch, files, expected):
+    exe = tmp_path / "CK3" / "binaries" / "ck3.exe"
+    _write(exe, "binary")
+    user_dir = tmp_path / "user_ck3"
+    user_dir.mkdir()
+    for name, data in files.items():
+        (user_dir / "save games").mkdir(exist_ok=True)
+        (user_dir / "save games" / f"{name}.ck3").write_bytes(data)
+    monkeypatch.setattr(game_mod, "find_exe", lambda: exe)
+    monkeypatch.setattr(game_mod, "find_user_dir", lambda: user_dir)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    buf = io.StringIO()
+    assert cli_mod.run_doctor(out=buf) == 0
+    assert expected in buf.getvalue()
+
+
+def test_doctor_goes_on_when_the_saves_cannot_be_listed(tmp_path, monkeypatch):
+    exe = tmp_path / "CK3" / "binaries" / "ck3.exe"
+    _write(exe, "binary")
+    monkeypatch.setattr(game_mod, "find_exe", lambda: exe)
+    monkeypatch.setattr(game_mod, "find_user_dir", lambda: tmp_path)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    def refuse(_user_dir):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cli_mod.saves_cli, "list_saves", refuse)
+    buf = io.StringIO()
+    assert cli_mod.run_doctor(out=buf) == 0
+    assert "[NOTICE ] saves: cannot be listed (Permission denied)" in buf.getvalue()

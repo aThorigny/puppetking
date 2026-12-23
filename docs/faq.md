@@ -12,7 +12,7 @@ Yes. Describe the test in a small text file and run it with `python -m puppetkin
 
 ## Why is my save refused?
 
-Two different errors can refuse a save:
+`python -m puppetking saves` lists your saves and says which ones can start a test. Two different errors can refuse a save:
 
 - **Refused by `Game.launch()` (`PilotError`):** the save is an Ironman save (kind `03`), or has an unmeasured header kind. Use a non-Ironman save instead.
 - **Refused by `Save.open()` (`SaveFormatError`):** the save is in Paradox binary format, which includes the yearly autosave of a normal game run without `-debug_mode` (kind `01`, `[T]` CK3 1.21.1.1, one case measured). `Game.launch()` accepts kind `01` saves, even though `Save.open()` cannot read them.

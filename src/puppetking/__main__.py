@@ -24,6 +24,7 @@ from . import (
     leftovers,
     mod_cli,
     restore_cli,
+    saves_cli,
     selfcheck,
 )
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
@@ -47,6 +48,16 @@ def _keyboard_layout_name() -> str:
     except (OSError, AttributeError):
         return "unknown"
     return "unknown"
+
+
+def _saves_line(user_dir: Path) -> tuple[str, str, str]:
+    try:
+        saves = saves_cli.list_saves(user_dir)
+    except OSError as exc:
+        return "NOTICE", "saves", f"cannot be listed ({exc.strerror or type(exc).__name__})"
+    usable = saves_cli.usable_count(saves)
+    detail = f"{usable} usable out of {len(saves)} (python -m puppetking saves lists them)"
+    return "OK" if usable else "NOTICE", "saves", detail
 
 
 def run_doctor(out: TextIO | None = None) -> int:
@@ -78,6 +89,7 @@ def run_doctor(out: TextIO | None = None) -> int:
     try:
         user_dir_ok = user_dir.is_dir()
     except OSError as exc:
+        user_dir_ok = False
         missing_required = True
         emit("MISSING", "user directory", f"{user_dir} (access denied: {exc})")
     else:
@@ -95,6 +107,9 @@ def run_doctor(out: TextIO | None = None) -> int:
                 f"names {user_dir}, but the game uses {usual} by default: a launch needs "
                 "--user-dir (user_dir in Python, --ck3-user-dir with pytest) as well",
             )
+
+    if user_dir_ok:
+        emit(*_saves_line(user_dir))
 
     shortcuts_path = exe.parent.parent / "game" / "gui" / "shortcuts.shortcuts"
     try:
@@ -417,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Show the progress of a running series from its output folder",
     )
     sta.add_argument("folder", metavar="FOLDER", help="series output folder (holds status.json)")
+    saves_cli.add_command(subparsers)
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
     compare_runs.add_command(subparsers)
@@ -433,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     if args.command == "doctor":
         return run_doctor()
+    if args.command == "saves":
+        return saves_cli.run_command(args)
     if args.command == "selfcheck":
         return selfcheck.run_command(args)
     if args.command == "estimate":
