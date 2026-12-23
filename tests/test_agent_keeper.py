@@ -209,6 +209,19 @@ def test_recover_waits_for_a_keeper_at_work(broken):
     assert keeper.recover(folder, is_running=lambda: False).status == "restored"
 
 
+def test_watch_touches_nothing_when_windows_cannot_tell_if_the_game_runs(broken):
+    user_dir, folder, _ = broken
+    before = player_files(user_dir)
+
+    def unknown():
+        raise RuntimeError("cannot tell whether Crusader Kings III is running")
+
+    left = _watch(folder, game=ME, is_running=unknown)
+    assert left is not None and left.status == "game_running"
+    assert player_files(user_dir) == before
+    assert (folder / keeper.BACKUP_NAME / "snapshot.json").is_file()
+
+
 def test_recover_waits_for_a_session_that_may_be_alive(broken):
     user_dir, folder, before = broken
     assert keeper.recover(folder, is_running=lambda: False).status == "active"

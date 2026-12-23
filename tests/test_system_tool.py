@@ -34,6 +34,8 @@ def test_tasklist_is_started_with_its_full_path(monkeypatch):
     assert calls[0][0] == system_tool("tasklist")
 
 
+
+
 @pytest.mark.parametrize(
     ("answers", "expected"),
     [
@@ -50,3 +52,12 @@ def test_no_answer_from_windows_may_be_a_running_game(monkeypatch, answers, expe
     monkeypatch.setattr(game.time, "sleep", lambda _: None)
     assert game.game_may_be_running() is expected
     assert left == []
+
+
+def test_a_failed_tasklist_is_not_taken_for_a_closed_game(monkeypatch):
+    def run(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr="ERROR: not available\n")
+
+    monkeypatch.setattr(game.subprocess, "run", run)
+    with pytest.raises(game.PilotError, match=r"cannot tell .* code 1 \(ERROR: not available\)"):
+        game.is_game_running()

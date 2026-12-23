@@ -88,8 +88,10 @@ def run_doctor(out: TextIO | None = None) -> int:
     version = game.installed_version(exe)
     emit("NOTICE" if version_notice(version) else "INFO", "CK3 version", describe_version(version))
 
-    running = game.is_game_running()
-    emit("INFO", "ck3.exe running", "yes" if running else "no")
+    try:
+        emit("INFO", "ck3.exe running", "yes" if game.is_game_running() else "no")
+    except game.PilotError as exc:
+        emit("NOTICE", "ck3.exe running", f"unknown: {exc}")
     emit("INFO", "keyboard layout", _keyboard_layout_name())
 
     for dist_name, module_name in _OPTIONAL_DEPS:

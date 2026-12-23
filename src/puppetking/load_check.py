@@ -115,7 +115,14 @@ def _restore(guardian: Guardian, output: Path, dlc_created: Path | None) -> Repo
     """
     try:
         with guardian.locked():
-            if is_game_running():
+            try:
+                running = is_game_running()
+            except PilotError as exc:
+                raise PilotError(
+                    f"{exc}; player files not restored: close CK3, then follow the recovery "
+                    f"guide in docs/safety.md (backups in {guardian.backup_dir})."
+                ) from exc
+            if running:
                 raise PilotError(
                     "another CK3 instance is running, player files not restored: "
                     "close CK3, then follow the recovery guide in docs/safety.md "

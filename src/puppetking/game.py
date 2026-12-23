@@ -315,14 +315,25 @@ def _validate_console_scancode(scancode: int) -> int:
 
 
 def is_game_running() -> bool:
-    """Return True if a ``ck3.exe`` process is currently running."""
+    """Return True if a ``ck3.exe`` process is currently running.
+
+    Raises :class:`PilotError` when Windows cannot tell: a game that may be running is never
+    taken for a closed one.
+    """
     result = subprocess.run(  # noqa: S603  fixed argument list, no shell
         [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
         check=False,
         capture_output=True,
+        stdin=subprocess.DEVNULL,
         text=True,
         errors="replace",
     )
+    if result.returncode != 0:
+        reason = " ".join((result.stderr or "").split()) or "no message"
+        raise PilotError(
+            "cannot tell whether Crusader Kings III is running: "
+            f"tasklist failed with code {result.returncode} ({reason})"
+        )
     return "ck3.exe" in result.stdout.lower()
 
 
@@ -332,17 +343,8 @@ def game_may_be_running() -> bool:
     For the processes that restore the player files with nobody in front of the screen.
     """
     for _ in range(3):
-        with suppress(OSError):
-            result = subprocess.run(  # noqa: S603  fixed argument list, no shell
-                [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
-                check=False,
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                errors="replace",
-            )
-            if result.returncode == 0:
-                return "ck3.exe" in result.stdout.lower()
+        with suppress(OSError, PilotError):
+            return is_game_running()
         time.sleep(1)
     return True
 
@@ -2089,7 +2091,15 @@ class Game:
 
     def _restore(self) -> Report:
         """Restore the player files; the caller holds the lock of the backup."""
-        if is_game_running():
+        try:
+            running = is_game_running()
+        except PilotError as exc:
+            self.guardian.keep_replaced = True
+            raise PilotError(
+                f"{exc}; player files not restored: close CK3, then follow the recovery guide in "
+                f"docs/safety.md (backups in {self.guardian.backup_dir})."
+            ) from exc
+        if running:
             self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
                 "another CK3 instance is running, player files not restored: "
