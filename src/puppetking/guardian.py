@@ -78,6 +78,9 @@ LOADED_DIR = "loaded save"
 SNAPSHOT_FILE = "snapshot.json"
 # Seconds a session waits for another process that is restoring the same backup.
 LOCK_WAIT = 60.0
+#: A file changed this long after the end of the run was changed by the player, who may have
+#: played since. The game can write its last files a little after the last sign of life.
+CHANGE_MARGIN = 120.0
 
 
 class AlreadyRestored(FileNotFoundError):
@@ -183,6 +186,19 @@ def record_watcher(backup_dir: Path) -> None:
             me = ProcessId.current()
             data = read_snapshot(backup_dir)
             _write_snapshot(backup_dir, {**data, "watcher": {"pid": me.pid, "start": me.start}})
+
+
+def latest_change(user_dir: Path) -> float:
+    """Return the latest modification time among the files the guardian looks after."""
+    latest = 0.0
+    paths = [user_dir / name for name in ROOT_FILES]
+    with suppress(OSError):
+        paths += list((user_dir / "save games").iterdir())
+    for path in paths:
+        with suppress(OSError):
+            if path.is_file():
+                latest = max(latest, path.stat().st_mtime)
+    return latest
 
 
 def _plain(path: str | Path) -> str:

@@ -26,12 +26,13 @@ from pathlib import Path
 from typing import TextIO
 
 from ..guardian import (
+    CHANGE_MARGIN,
     LOCK_WAIT,
-    ROOT_FILES,
     AlreadyRestored,
     Guardian,
     Report,
     RestoreBusy,
+    latest_change,
     record_watcher,
 )
 from ..system_tool import system_tool
@@ -40,8 +41,6 @@ RECORD_NAME = "agent_session.json"
 BACKUP_NAME = "_guardian_backup"
 #: A session whose record is younger than this may still be running.
 ALIVE_SECONDS = 30.0
-#: The game can write its last files a little after the last sign of life of the server.
-CHANGE_MARGIN = 120.0
 #: ``-P`` keeps the current folder out of the import path of the new process.
 COMMAND = [sys.executable, "-P", "-m", "puppetking.agent.keeper"]
 
@@ -75,19 +74,6 @@ def read_record(folder: Path) -> tuple[float, Path] | None:
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
     return (alive, user_dir) if math.isfinite(alive) else None
-
-
-def _latest_change(user_dir: Path) -> float:
-    """Return the latest modification time among the files the guardian looks after."""
-    latest = 0.0
-    paths = [user_dir / name for name in ROOT_FILES]
-    with contextlib.suppress(OSError):
-        paths += list((user_dir / "save games").iterdir())
-    for path in paths:
-        with contextlib.suppress(OSError):
-            if path.is_file():
-                latest = max(latest, path.stat().st_mtime)
-    return latest
 
 
 # --- recovery ----------------------------------------------------------------
@@ -127,7 +113,7 @@ def recover(
         return Leftover(folder, "active", "another session is running or has just stopped")
     if is_running():
         return Leftover(folder, "game_running", "Crusader Kings III is running")
-    if not just_died and _latest_change(user_dir) > alive + CHANGE_MARGIN:
+    if not just_died and latest_change(user_dir) > alive + CHANGE_MARGIN:
         return Leftover(
             folder, "changed", "a save or a settings file was changed after the interruption"
         )

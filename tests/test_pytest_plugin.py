@@ -3027,21 +3027,14 @@ def visit(fake_game, monkeypatch):
     events = fake_game
     seen = types.SimpleNamespace(guarded=True, act=lambda game: None)
 
-    def guard(game):
-        events.append(("guard",))
-        return "watcher" if seen.guarded else None
-
     def wait(game, test, say):
         events.append(("wait", test, [entry.command for entry in game.history]))
         say("looking around")
         seen.act(game)
         return plugin.keep_open.KeptOpen(test, 75.0, "you pressed Enter")
 
-    monkeypatch.setattr(plugin.keep_open, "guard", guard)
+    monkeypatch.setattr(plugin.keep_open, "is_watched", lambda game: seen.guarded)
     monkeypatch.setattr(plugin.keep_open, "wait", wait)
-    monkeypatch.setattr(
-        plugin.restore_watch, "release", lambda watcher: events.append(("release", watcher))
-    )
     return seen
 
 
@@ -3054,8 +3047,8 @@ def test_keep_open_waits_before_the_teardown_then_ends_the_run(pytester, run, fa
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     result.stdout.fnmatch_lines(["looking around", "*the game was left open after a failure*"])
     names = [c[0] for c in fake_game]
-    assert names == ["launch", "save", "guard", "wait", "close", "release"]
-    wait = fake_game[3]
+    assert names == ["launch", "save", "wait", "close"]
+    wait = fake_game[2]
     assert wait[1].endswith("::test_bad")
     assert "undo" not in wait[2]  # the fixtures of the test were still in place
 
@@ -3097,16 +3090,7 @@ def test_game_is_not_left_open_when_nothing_would_restore_the_files(
     result = run(*KEEP)
     result.stdout.fnmatch_lines(["*the game is not left open*"])
     assert _counts(result) == {"passed": 2, "failed": 1}
-    assert [c[0] for c in fake_game] == ["launch", "save", "guard", "close"]
-
-
-def test_watcher_is_not_released_when_the_files_were_not_restored(
-    pytester, run, fake_game, visit
-):
-    FakeGame.close_error = RuntimeError("another CK3 instance is running")
-    pytester.makepyfile(KEEP_TESTS)
-    run(*KEEP)
-    assert "release" not in [c[0] for c in fake_game]
+    assert [c[0] for c in fake_game] == ["launch", "save", "close"]
 
 
 def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
@@ -3117,7 +3101,7 @@ def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
     pytester.makepyfile(KEEP_TESTS)
     result = run(*KEEP)
     assert _counts(result) == {"passed": 1, "failed": 1}
-    assert [c[0] for c in fake_game][-2:] == ["close", "release"]
+    assert [c[0] for c in fake_game][-1] == "close"
 
 
 def test_keep_open_only_after_the_last_attempt(pytester, run, fake_game, visit):

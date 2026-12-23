@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..game import Game, PilotError, find_user_dir, is_game_running
+from ..guardian import Guardian
 from .policy import Policy
 from .session import Control
 
@@ -27,6 +28,10 @@ class AgentGame(Game):
     def __init__(self, process, *args, **kwargs):
         super().__init__(process, *args, **kwargs)
         self.control.game_started(process.pid)
+
+    @classmethod
+    def _start_watcher(cls, guardian: Guardian, output: Path) -> None:
+        """Do nothing: the session has its own process for that, the keeper."""
 
     def _ensure_alive(self) -> None:
         if self.control.cancelled():

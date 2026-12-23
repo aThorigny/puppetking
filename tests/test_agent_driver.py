@@ -130,7 +130,7 @@ def finish(op):
     return op.result
 
 
-def test_a_session_with_the_real_game_class(session, machine):
+def test_a_session_with_the_real_game_class(session, machine, watchers):
     result = finish(session.launch(START, False, ()))
     assert result["date"] == "1066.9.15"
     assert f"-loadsave={START}" in machine.args and "-disable_ai" in machine.args
@@ -147,6 +147,7 @@ def test_a_session_with_the_real_game_class(session, machine):
     assert game.date == "1066.9.18"
     assert finish(session.close("test"))["anomalies"] == []
     assert KEEPERS[0].events == [77, "done"]
+    assert watchers == []  # the keeper alone restores the files
 
 
 def test_cancelling_a_long_advance_keeps_the_game(session, machine):

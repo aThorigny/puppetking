@@ -331,7 +331,7 @@ At the first game test that fails in its setup or its body, Puppet King stops se
 When you have seen enough, press Enter in the terminal or quit the game. Puppet King then closes the game, restores your files, writes the reports and ends the run. **The remaining tests do not run**: you may have changed anything in the game. If nobody answers, the game is closed after 30 minutes, so that a run left alone still ends.
 
 - **Your files are still protected.** They are restored only once the game is closed, so do not start CK3 again, or play one of your campaigns in that window, before the run has ended. Saves you make while looking around are moved to the output folder: give them a new name, because only the starting save and the autosaves are backed up, and a `save` over one of your other saves cannot be undone.
-- If you close the terminal, the game stays open and your files are restored when you quit it. See [When the Game Is Left Open](safety.md#when-the-game-is-left-open).
+- If you close the terminal, the game stays open and your files are restored when you quit it. See [When Python Is Killed](safety.md#when-python-is-killed).
 - Without a terminal that can read the keyboard (the test panel of an editor, some Git Bash windows), quit the game to go on.
 - The time you spend looking is shown on its own line in the report (`Left open: ...`). It is not part of the durations or of the estimates.
 - The option is refused when the `CI` environment variable is set, because nobody would be there to go on.
@@ -385,7 +385,7 @@ Crusader Kings III must be installed on the machine that runs the tests, so GitH
 
 Before launching the game, Puppet King backs up your player files: the loaded save, autosaves, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json` and `console_history.txt`. At the end of the run it closes the game, moves the saves made by the tests into the output folder, and puts every changed player file back.
 
-This also happens when a test fails or when you stop the run with Ctrl+C. If the Python process itself is killed, the backup stays in `<output>/_guardian_backup`: see [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script) to restore it. Before the next run, Puppet King refuses to start while that backup is still there, so nothing is overwritten.
+This also happens when a test fails or when you stop the run with Ctrl+C. If the Python process itself is killed, a second process restores your files once you quit the game: see [When Python Is Killed](safety.md#when-python-is-killed). If that process was stopped too, the backup stays in `<output>/_guardian_backup`: see [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script) to restore it. Before the next run, Puppet King refuses to start while that backup is still there, so nothing is overwritten.
 
 The full list of checks and restored files is in [Save Safety and Crash Recovery](safety.md).
 

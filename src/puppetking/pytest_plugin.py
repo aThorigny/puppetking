@@ -95,7 +95,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from puppetking import __version__, keep_open, restore_watch
+from puppetking import __version__, keep_open
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.cleanup import CleanupPolicy
@@ -174,7 +174,6 @@ class _SessionState:
     attempt_timings: dict[str, int] = field(default_factory=dict)  # attempt -> first timing
     ended: set[str] = field(default_factory=set)  # attempts not cut short by Ctrl+C
     kept_open: keep_open.KeptOpen | None = None
-    watcher: Any = None  # restores the files if this process is killed
     earlier_reports: list[tuple[str, int, pytest.TestReport]] = field(default_factory=list)
 
 
@@ -879,12 +878,11 @@ class _RunCollector:
         if capture is not None:
             capture.suspend_global_capture(in_=True)
         try:
-            state.watcher = keep_open.guard(state.game)
-            if state.watcher is None:
+            if not keep_open.is_watched(state.game):
                 _write_line(
                     self.config,
                     "Puppet King: the game is not left open, because nothing would restore "
-                    "your files if this window were closed (the watching process did not start)",
+                    "your files if this window were closed (the watching process is not running)",
                 )
                 return
             state.kept_open = keep_open.wait(
@@ -1810,8 +1808,6 @@ def game(
         close_error: BaseException | None = None
         try:
             running.close()
-            if state.watcher is not None:
-                restore_watch.release(state.watcher)
         except BaseException as exc:
             close_error = exc
             raise
