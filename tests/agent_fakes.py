@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+if __name__ == "__main__":  # a keeper started by Windows itself does not get PYTHONPATH
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 from puppetking import dates
 from puppetking.agent import keeper
 from puppetking.agent.policy import Policy
