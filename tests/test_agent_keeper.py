@@ -140,6 +140,16 @@ def test_recover_reports_what_it_cannot_do(broken):
     assert keeper.recover(folder, is_running=lambda: False).status == "failed"
 
 
+@pytest.mark.parametrize("alive", ["NaN", "1e999"])
+def test_recover_refuses_a_record_without_a_real_date(broken, alive):
+    user_dir, folder, _ = broken
+    before = player_files(user_dir)
+    text = f'{{"alive": {alive}, "user_dir": {keeper.json.dumps(str(user_dir))}}}'
+    (folder / keeper.RECORD_NAME).write_text(text, encoding="utf-8")
+    assert keeper.recover(folder, is_running=lambda: False).status == "failed"
+    assert player_files(user_dir) == before
+
+
 def test_recover_keeps_the_backup_when_something_is_odd(broken):
     user_dir, folder, _ = broken
     (user_dir / "save games" / "MyRealCampaign.ck3").write_text("odd", encoding="utf-8")
