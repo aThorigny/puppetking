@@ -311,6 +311,44 @@ def test_refused_when_a_copy_is_outside_the_backup(stopped, tmp_path):
         stopped.assert_refused("--apply", match="names a copy outside")
 
 
+@pytest.mark.parametrize("name", ["autosave.ck3", "AUTOSAVE.ck3"])
+def test_two_files_with_the_same_copy_are_left_alone(stopped, name):
+    stopped.write("save games/old/autosave.ck3", "loaded save")
+    stopped.write("pdx_settings.txt", "changed by the run")
+    copy = stopped.backup / "save games" / name
+    copy.write_text("one of the two", encoding="utf-8")
+    _with_copy(stopped, str(stopped.saves / "old" / "autosave.ck3"), str(copy))
+    before = stopped.files()
+    code, out, _ = stopped.command()
+    assert code == 0 and "cannot be repaired: 2" in out
+    assert stopped.files() == before
+
+    code, out, _ = stopped.command("--apply")
+
+    assert code == 1
+    assert "anomalies: 2\n  could not restore autosave.ck3: " in out
+    assert f"could not restore {Path('old', 'autosave.ck3')}: " in out
+    assert stopped.text("save games/autosave.ck3") == "written by the run"
+    assert stopped.text("save games/old/autosave.ck3") == "loaded save"
+    assert stopped.text("pdx_settings.txt") == "settings"
+    assert copy.read_text(encoding="utf-8") == "one of the two"
+
+
+def test_a_save_of_a_subfolder_named_like_an_autosave(stopped):
+    shutil.rmtree(stopped.backup)
+    stopped.write("save games/autosave.ck3", "player")
+    stopped.write("save games/old/autosave.ck3", "loaded save")
+    Guardian(stopped.user, stopped.backup).protect(stopped.saves / "old" / "autosave.ck3")
+    stopped.edit(session={"pid": NOT_RUNNING, "start": 1.0})
+    stopped.write("save games/autosave.ck3", "written by the run")
+    stopped.write("save games/old/autosave.ck3", "written by the run too")
+    code, out, _ = stopped.command()
+    assert code == 0 and os.path.join("save games", "old", "autosave.ck3") in out
+    assert stopped.command("--apply")[0] == 0
+    assert stopped.text("save games/autosave.ck3") == "player"
+    assert stopped.text("save games/old/autosave.ck3") == "loaded save"
+
+
 def _link(link: Path, target: Path) -> None:
     try:
         link.symlink_to(target, target_is_directory=target.is_dir())

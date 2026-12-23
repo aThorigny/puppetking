@@ -914,7 +914,7 @@ class Report:
     already_restored: bool
 ```
 
-Summary returned by `Guardian.restore`. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
+Summary returned by `Guardian.restore`. `restored` lists the names of the files put back, with their subfolder of `save games` if any. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
 
 ---
 

@@ -29,10 +29,12 @@ import filecmp
 import fnmatch
 import hashlib
 import json
+import ntpath
 import os
 import secrets
 import shutil
 import time
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -68,6 +70,10 @@ AUTOSAVE_PATTERNS = ("autosave*.ck3",)
 # Effect files written in ``run`` by live questions and date probes. Every other file there
 # belongs to the player.
 RUN_FILE_PATTERNS = ("puppetking_q_*.txt", "puppetking_date_*.txt")
+
+# Folder of the backup for a loaded save that is not directly in ``save games``: it can have
+# the same name as an autosave. A single file goes there, so its name is enough.
+LOADED_DIR = "loaded save"
 
 SNAPSHOT_FILE = "snapshot.json"
 # Seconds a session waits for another process that is restoring the same backup.
@@ -233,7 +239,8 @@ class Report:
     """Summary returned by :meth:`Guardian.restore`.
 
     Attributes:
-        restored: Names of backed-up files copied back into place.
+        restored: Names of backed-up files copied back into place, with their subfolder of
+            ``save games`` if any.
         moved: Output paths of newly created saves moved out of ``save games``.
         anomalies: Unexpected changes or recovery errors encountered during
             restoration.
@@ -287,6 +294,7 @@ class Guardian:
         self.backup_dir = Path(backup_dir)
         self._snapshot: dict[str, tuple[int, int]] = {}
         self._copies: dict[Path, Path] = {}  # original -> backup copy
+        self._shared: dict[Path, Path] = {}  # same, for a copy that several files name
         self._absent: list[str] = []
         self._id: str | None = None  # the backup this guardian made or resumed
         # Set when the player may have played since the run: the files on disk can be theirs.
@@ -334,8 +342,10 @@ class Guardian:
             else {}
         )
         self._absent = [name for name in CREATED_IF_ABSENT if not (self.user_dir / name).exists()]
+        self._copies, self._shared = {}, {}
+        buckets = {self.user_dir: "root", self.saves_dir: "save games"}
         for src in self.files_to_copy(loaded_save):
-            bucket = "root" if src.parent == self.user_dir else "save games"
+            bucket = buckets.get(src.parent, LOADED_DIR)
             dest = self.backup_dir / bucket / src.name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
@@ -367,7 +377,8 @@ class Guardian:
 
         Raises :class:`AlreadyRestored`, a ``FileNotFoundError``, without a backup, and
         ``ValueError`` when the snapshot is damaged, or names a file that the guardian
-        does not look after in ``user_dir``.
+        does not look after in ``user_dir``. When several files name the same copy, as in some
+        backups of version 0.3.0 and earlier, ``restore`` leaves them alone and reports them.
         """
         guardian = cls(user_dir, backup_dir)
         guardian.keep_replaced = True
@@ -394,8 +405,19 @@ class Guardian:
             guardian._checked_original(orig): guardian._checked_copy(copy)
             for orig, copy in copies.items()
         }
+        guardian._set_shared_copies_aside()
         guardian._absent = absent
         return guardian
+
+    def _set_shared_copies_aside(self) -> None:
+        """Keep out of the restoration the files that name the same copy: whose is it?"""
+        # As Windows compares names, on every system.
+        keys = {
+            orig: ntpath.normcase(os.path.realpath(copy)) for orig, copy in self._copies.items()
+        }
+        uses = Counter(keys.values())
+        self._shared = {o: c for o, c in self._copies.items() if uses[keys[o]] > 1}
+        self._copies = {o: c for o, c in self._copies.items() if o not in self._shared}
 
     def _checked_original(self, recorded: str) -> Path:
         """Return the file to put back, or raise ``ValueError`` if it is not a backed-up one."""
@@ -506,6 +528,10 @@ class Guardian:
         return kept
 
     # --- what differs from the snapshot, for restore() and preview() ---
+    def _label(self, path: Path) -> str:
+        """Return the name shown for a backed-up file, with its subfolder of ``save games``."""
+        return _inside(path, self.saves_dir) or path.name
+
     def _new_saves(self) -> list[Path]:
         if not self.saves_dir.is_dir():
             return []
@@ -534,11 +560,15 @@ class Guardian:
         ]
 
     def _unexpected_changes(self) -> list[str]:
-        """Other pre-existing saves: should never be touched."""
-        found = []
+        """Files that a restoration leaves as they are, and that may not be as before."""
+        found = [
+            f"could not restore {self._label(orig)}: several files share the copy {copy}, which "
+            "can be the one of another file"
+            for orig, copy in self._shared.items()
+        ]
         for name, fp in self._snapshot.items():
             entry = self.saves_dir / name
-            if entry in self._copies:
+            if entry in self._copies or entry in self._shared:
                 continue
             if not entry.exists():
                 found.append(f"missing save: {name}")
@@ -555,8 +585,9 @@ class Guardian:
             anomalies=self._unexpected_changes(),
         )
         for orig, copy in self._to_put_back():
+            name = self._label(orig)
             if not copy.is_file():
-                plan.anomalies.append(f"could not restore {orig.name}: no copy in the backup")
+                plan.anomalies.append(f"could not restore {name}: no copy in the backup")
                 continue
             plan.put_back.append(orig)
             if self.keep_replaced and orig.exists():
@@ -597,8 +628,9 @@ class Guardian:
 
         # 2. Backed-up files: restore if modified or missing.
         for orig, copy in self._to_put_back():
+            name = self._label(orig)
             if not copy.is_file():
-                report.anomalies.append(f"could not restore {orig.name}: no copy in the backup")
+                report.anomalies.append(f"could not restore {name}: no copy in the backup")
                 continue
             if self.keep_replaced and orig.exists():
                 aside = output_dir / REPLACED_DIR / orig.name
@@ -609,18 +641,18 @@ class Guardian:
                     older = move_file(orig, aside)
                 except OSError as exc:
                     report.anomalies.append(
-                        f"{orig.name} not restored, could not keep its current version: {exc}"
+                        f"{name} not restored, could not keep its current version: {exc}"
                     )
                     continue
-                report.kept += [aside] if older is None else [aside, older]
+                report.kept += [path for path in (aside, older) if path and path not in report.kept]
             try:
                 shutil.copy2(copy, orig)
             except OSError as exc:  # disk full, file open elsewhere: restore the others
                 report.anomalies.append(
-                    f"could not restore {orig.name}: {exc}; the backup stays in {copy}"
+                    f"could not restore {name}: {exc}; the backup stays in {copy}"
                 )
                 continue
-            report.restored.append(orig.name)
+            report.restored.append(name)
 
         # 3. Files absent before launch that were created during the session: move out.
         for name in self._created():
@@ -645,6 +677,6 @@ class Guardian:
                 path.unlink()
                 report.cleaned.append(path.name)
 
-        # 5. Other pre-existing saves: should never be touched.
+        # 5. Files left as they are.
         report.anomalies += self._unexpected_changes()
         return report

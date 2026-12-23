@@ -35,6 +35,8 @@ Before launch, `Guardian.protect()` records the size and timestamp of every file
 - all `autosave*.ck3` files,
 - `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`.
 
+Each file has its own copy. The loaded save can be in a subfolder of `save games` (`Game.launch("old/autosave", ...)`), even with the same name as an autosave: its copy is in `_guardian_backup/loaded save/`, the others are in `_guardian_backup/save games/` and `_guardian_backup/root/`.
+
 If `dlc_load.json` did not exist before launch (for example, if you have never enabled a mod), `Guardian.protect()` records its absence; `Game.launch(mods=...)` then creates one for the run.
 
 When `game.close()` runs (automatically on exiting the `with` block):
@@ -78,7 +80,7 @@ python -m puppetking restore "<output>"
 python -m puppetking restore "<output>" --apply
 ```
 
-When everything went well, the backup is deleted. Otherwise the command lists the anomalies, keeps the backup, and returns `1`: fix the cause (for example, a file open in another program) and run it again. For an anomaly that nothing can repair, such as another save deleted since, delete `<output>/_guardian_backup` yourself once you no longer need it.
+When everything went well, the backup is deleted. Otherwise the command lists the anomalies, keeps the backup, and returns `1`: fix the cause (for example, a file open in another program) and run it again. If it says that several files share a copy (possible in a backup made by version 0.3.0 or earlier), none of these files is changed: compare them with that copy yourself. For an anomaly that nothing can repair, such as another save deleted since, delete `<output>/_guardian_backup` yourself once you no longer need it.
 
 The command refuses to run, and changes nothing, when:
 
@@ -103,7 +105,7 @@ with guardian.locked():
 
 **If you played since the crash**, the restoration puts back the files as they were before the run, but nothing you did is lost:
 
-- The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`.
+- The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`. If the loaded save was in a subfolder, had the same name as an autosave, and both are replaced, the loaded save keeps its name there and the autosave is renamed with `_kept1` (or the next free number).
 - New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
 
 The command and `report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
