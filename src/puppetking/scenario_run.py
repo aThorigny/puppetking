@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 __all__ = ["ScenarioFailed", "ScenarioResult", "StepResult", "run_scenario"]
 
+_DECIMAL_NOISE = 1e-6  # the game writes 5 decimals
 SCREEN_TIMEOUT = 10.0
 _MAX_ACTUAL = 500
 _MAX_LOG_LINES = 5
@@ -226,8 +227,14 @@ class _Run:
         elif item.comparison == "about":
             self.checks.approx(actual, item.expected, item.label, rel=0.0, abs=item.tolerance)
         elif item.comparison == "equals" and _both_numbers(actual, item.expected):
-            # Sums of decimal values: 115.6 + 100 is not exactly 215.6.
-            self.checks.approx(actual, item.expected, item.label)
+            if isinstance(actual, int) and isinstance(item.expected, int):
+                self.checks.equal(actual, item.expected, item.label)
+            else:
+                # Sums of decimal values: 115.6 + 100 is not exactly 215.6. The margin is
+                # fixed: one that grows with the number would accept a neighbouring id.
+                self.checks.approx(
+                    actual, item.expected, item.label, rel=0.0, abs=_DECIMAL_NOISE
+                )
         else:
             compare = {
                 "equals": self.checks.equal,

@@ -286,3 +286,34 @@ def test_the_real_game_accepts_the_same_calls():
         ("step", ("x",), {}),
     ]:
         inspect.signature(getattr(real, name)).bind(None, *args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected", "ok"),
+    [
+        (50331700, "50331700", True),
+        (50331700, "50331701", False),  # the next character id
+        (50331700, "50331700.4", False),
+        (1000000.5, "1000000.5", True),
+        (1000000.5, "1000001", False),
+        (115.60001, "115.6", False),  # the game writes 5 decimals
+    ],
+)
+def test_equals_is_exact_on_large_numbers(game, saved, expected, ok):
+    game.gold = saved
+    check = 'character = "player", field = "gold", equals = '
+    assert _run(game, CHECK % (check + expected)).ok is ok
+
+
+def test_equals_accepts_the_noise_of_a_change_between_large_numbers(game):
+    game.gold = 1000000.1
+    source = """
+[[step]]
+save = "before"
+[[step]]
+run = "effect add_gold = 0.2"
+[[step]]
+save = "after"
+expect = [ { character = "player", field = "gold", change_from = "before", equals = 0.2 } ]
+"""
+    assert _run(game, source).ok
