@@ -29,6 +29,7 @@ _SENT_RE = re.compile(r"Running console command: (.*?)\s*$")
 _REPLY_RE = re.compile(r"\]: (console_\w+: ?.*)$")
 _SUCCESS = "console_success:"
 _RELOAD_START = "Setting idler 'Load Save'"
+_PROBE_MARK = "PUPPETKING_DATE|"  # error_log_probe.MARK, from a module that needs Windows
 
 # Rules for the captures of --ck3-trace. None of them is measured yet [?].
 #: Seconds left for the screen to settle before the capture that follows each kind of step.
@@ -399,7 +400,7 @@ class StepCollector:
                     first = marks[pair][0]
                     own = lines[first + 1 : following[first]]
                     found = next((m.group(1) for x in own if (m := _REPLY_RE.search(x))), None)
-                    excerpt += own
+                    excerpt += [line for line in own if _PROBE_MARK not in line]
                 replies.append((command, found))
         for step, start, end in self._reloads:
             for first in starts:

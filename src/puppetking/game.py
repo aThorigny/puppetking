@@ -82,6 +82,7 @@ _NORMAL_LOG_LINE = "][D]["  # what CK3 stops writing when debug.log goes silent 
 # working debug.log, 'In Game' came 7.5 s after the click [T]; not measured on a slower PC [?].
 _SILENT_RELOAD_WAIT = 30.0
 _SILENT_RELOAD_RETRY = 3.0
+_MARK_TRIES = 2  # then reload() stops marking the game while debug.log works: it costs time
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -418,6 +419,7 @@ class Game:
         # Index in debug_log.lines from which debug.log is known to be silent
         self._silent_from: int | None = None
         self._error_probe = error_log_probe.ErrorLogProbe(self)
+        self._marks_failed = 0  # reloads in a row that could not mark the game
         self.report: Report | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
@@ -1673,10 +1675,11 @@ class Game:
         area, ``WM_MOUSELEAVE`` is posted to the game window so the game closes
         any map tooltip.
 
-        If ``debug.log`` is known to be silent, a global variable with a new name is
-        set just before opening the menu. Loading the save drops it: once it is gone
-        and the date read from ``error.log`` is the one of the save, the reload is
-        confirmed. If ``Load`` was not clicked, the variable is removed.
+        A global variable with a new name is set just before opening the menu, and
+        loading the save drops it. If ``debug.log`` is silent, or goes silent during the
+        reload, the reload is confirmed once that variable is gone and the date read from
+        ``error.log`` is the one of the save. If ``Load`` was not clicked, the variable
+        is removed.
 
         If an error occurs after opening the pause menu
         and before clicking ``Load``, closes any pause or load menu still read
@@ -1716,11 +1719,14 @@ class Game:
             self.screen is not None and self.mouse is not None
         )
         self._log(f"reload: {self.save_name}")
+        load_clicked = False
+        silent = self._debug_log_is_silent()
         self.debug_log.read()
         start = len(self.debug_log.lines)
-        load_clicked = False
-        # With a silent debug.log, nothing would tell a finished load from a missed click.
-        load_mark = self._error_probe.set_mark(30) if self._debug_log_is_silent() else None
+        load_mark = self._set_load_mark(needed=silent)
+        if load_mark is None:  # its command may have brought lines held back until then
+            self.debug_log.read()
+            start = len(self.debug_log.lines)
 
         try:
             pos = self._open_pause_menu(menu_timeout)
@@ -1752,10 +1758,10 @@ class Game:
             raise
 
         try:
-            if load_mark is None:
-                self._wait_logged_load(timeout, start)
-            else:
+            if silent and load_mark is not None:
                 self._wait_silent_load(load_mark, timeout)
+            else:
+                self._wait_logged_load(timeout, start, load_mark)
 
             remaining = _RELOAD_SETTLE
             while remaining > 0:
@@ -1773,16 +1779,82 @@ class Game:
             raise
         self._log("reload: done")
 
-    def _wait_logged_load(self, timeout: float, start: int) -> None:
-        """Wait for the two lines that ``debug.log`` gets when a save is loaded."""
+    def _set_load_mark(self, needed: bool) -> str | None:
+        """Mark the running game, to tell later a finished load from a missed click.
+
+        ``debug.log`` can go silent after this point, so the mark is set for every reload.
+        It is only ``needed`` if ``debug.log`` is silent already: without it, the reload is
+        then checked in ``debug.log`` alone.
+        """
+        if needed:
+            return self._error_probe.set_mark(30)
+        if self.error_log is None or self._marks_failed >= _MARK_TRIES:
+            return None
         try:
-            self.debug_log.wait_for(
-                r"Setting idler 'Load Save'",
-                timeout,
-                start=start,
-                check_alive=self._monitor_loading,
-            )
-        except LogTimeout as exc:
+            mark = self._error_probe.set_mark(15)
+        except (PilotError, OSError) as exc:
+            self._marks_failed += 1
+            self._log(f"reload: no check through error.log if debug.log goes silent: {exc}")
+            return None
+        self._marks_failed = 0
+        return mark
+
+    def _quiet_time(self, timeout: float) -> float:
+        """Seconds to leave to a load before typing anything, without news from ``debug.log``.
+
+        Keys sent to a game that is loading could be lost, or leave the console open. That
+        is ``_SILENT_RELOAD_WAIT``, or the time the save took to load at launch on this
+        computer if it was longer, and half of ``timeout`` at most.
+        """
+        loads = [record.seconds for record in self._timings if record.kind == "load"]
+        return min(max([_SILENT_RELOAD_WAIT, *loads]), timeout / 2)
+
+    def _load_line(self, name: str, start: int, sent: str | None = None) -> int | None:
+        """Index of the line after ``Setting idler '<name>'`` in ``debug.log``, if it came.
+
+        With ``sent``, only a line after that command counts: the ones before may have been
+        held back since an earlier reload.
+        """
+        lines = self.debug_log.lines
+        if sent is not None:
+            start = next((i for i in range(start, len(lines)) if sent in lines[i]), len(lines))
+        wanted = f"Setting idler '{name}'"
+        return next((i + 1 for i in range(start, len(lines)) if wanted in lines[i]), None)
+
+    def _wait_load_line(
+        self, name: str, timeout: float, start: int, sent: str | None = None
+    ) -> int | None:
+        """Wait for a line as in ``_load_line``; return None after ``timeout``."""
+        deadline = time.monotonic() + timeout
+        while True:
+            self.debug_log.read()
+            found = self._load_line(name, start, sent)
+            if found is not None:
+                return found
+            self._monitor_loading()
+            if time.monotonic() > deadline:
+                return None
+            time.sleep(0.5)
+
+    def _wait_logged_load(self, timeout: float, start: int, mark: str | None = None) -> None:
+        """Wait for the two lines that ``debug.log`` gets when a save is loaded.
+
+        ``debug.log`` may have gone silent since the last command: if a line does not come,
+        the game is asked whether it still holds ``mark``. The first line comes a few seconds
+        after the click, so its absence is noticed early. Once it was seen, the game is
+        loading, and nothing is typed before the end of ``timeout``.
+        """
+        sent, quiet = None, timeout
+        if mark is not None:
+            sent = f"Running console command: run {self._error_probe.last_file}"
+            quiet = min(max(_SILENT_RELOAD_WAIT, self._quiet_time(timeout)), timeout)
+        loading = self._wait_load_line("Load Save", quiet, start, sent)
+        if loading is None and mark is not None:
+            left = max(timeout - quiet, _SILENT_RELOAD_WAIT)
+            loading = self._ask_load(mark, left, "Load Save", start, sent)
+            if loading is None:
+                return
+        if loading is None:
             hint = ""
             written = any(_NORMAL_LOG_LINE in line for line in self.debug_log.lines[start:])
             if not written and self._note_silence():
@@ -1793,46 +1865,72 @@ class Game:
             raise PilotError(
                 "reload: no \"Setting idler 'Load Save'\" line in debug.log "
                 f"after {timeout:.0f} s{hint}"
-            ) from exc
-
-        load_save_rx = re.compile(r"Setting idler 'Load Save'")
-        load_save_idx = start
-        for idx in range(start, len(self.debug_log.lines)):
-            if load_save_rx.search(self.debug_log.lines[idx]):
-                load_save_idx = idx
-                break
-
-        try:
-            self.debug_log.wait_for(
-                r"Setting idler 'In Game'",
-                timeout,
-                start=load_save_idx + 1,
-                check_alive=self._monitor_loading,
             )
-        except LogTimeout as exc:
+        if self._wait_load_line("In Game", timeout, loading) is not None:
+            return
+        if mark is None:
             raise PilotError(
                 "reload: no \"Setting idler 'In Game'\" line in debug.log "
                 f"after {timeout:.0f} s"
-            ) from exc
+            )
+        self._ask_load(mark, _SILENT_RELOAD_WAIT, "In Game", loading)
+
+    def _ask_load(
+        self, mark: str, timeout: float, name: str, start: int, sent: str | None = None
+    ) -> int | None:
+        """Ask the game whether it still holds ``mark``, while line ``name`` does not come.
+
+        Returns None once the load is confirmed that way, or the index given by
+        ``_load_line`` if the line comes after all. The mark proves a load only while
+        ``debug.log`` is silent: if it shows the question but not the line, the game is
+        still loading.
+        """
+        deadline = time.monotonic() + timeout
+        problem, held = "no answer", False
+        while time.monotonic() < deadline:
+            self._monitor_loading()
+            self._note_silence()  # until debug.log shows the question below
+            gone = False
+            try:
+                held = self._error_probe.has_mark(mark, 15)
+                gone = not held
+                problem = "the game still holds what was set before the click on Load"
+            except (PilotError, OSError) as exc:  # still loading
+                problem = str(exc)
+            silent = self._debug_log_is_silent()
+            self.debug_log.read()
+            found = self._load_line(name, start, sent)
+            if found is not None:
+                self._silent_from = None
+                return found
+            if gone and silent:
+                self._log("reload: loaded, checked through error.log")
+                return None
+            if gone:
+                problem = "debug.log is written, but does not show it"
+            time.sleep(_SILENT_RELOAD_RETRY)
+        if held:
+            self._clear_load_mark(mark)
+        raise PilotError(
+            f"reload: no \"Setting idler '{name}'\" line in debug.log, and the load is not "
+            f"confirmed through error.log ({problem})"
+        )
 
     def _wait_silent_load(self, mark: str, timeout: float) -> None:
         """Wait until the running game no longer holds ``mark``, set just before the click.
 
         ``debug.log`` is not trusted here, even if it shows a load: the lines may have been
-        held back since an earlier one. Nothing is typed until the load should be over,
-        because keys sent to a game that is loading could be lost, or leave the console open.
-        That is after ``_SILENT_RELOAD_WAIT`` seconds, or after the time the save took to load
-        at launch on this computer if it was longer, and after half of ``timeout`` at most.
+        held back since an earlier one. Nothing is typed during ``_quiet_time``.
         """
         deadline = time.monotonic() + timeout
-        loads = [record.seconds for record in self._timings if record.kind == "load"]
-        quiet_until = time.monotonic() + min(max([_SILENT_RELOAD_WAIT, *loads]), timeout / 2)
-        problem = "the game still holds what was set before the click on Load"
+        quiet_until = time.monotonic() + self._quiet_time(timeout)
+        problem, held = "no answer", False
         while time.monotonic() < deadline:
             self._monitor_loading()
             if time.monotonic() >= quiet_until:
                 try:
-                    if not self._error_probe.has_mark(mark, 15):
+                    held = self._error_probe.has_mark(mark, 15)
+                    if not held:
                         self._log("reload: loaded, checked through error.log")
                         return
                     problem = "the game still holds what was set before the click on Load"
@@ -1841,6 +1939,8 @@ class Game:
                 time.sleep(_SILENT_RELOAD_RETRY)
             else:
                 time.sleep(0.5)
+        if held:
+            self._clear_load_mark(mark)
         raise PilotError(
             f"reload: debug.log is silent and the load is not confirmed after {timeout:.0f} s "
             f"({problem})"
