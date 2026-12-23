@@ -15,7 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, compare_runs, game, mod_cli
+from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
 
@@ -369,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_record_parser(subparsers)
     compare_runs.add_command(subparsers)
     cleanup_cli.add_commands(subparsers)
+    restore_cli.add_commands(subparsers)
     subparsers.add_parser(
         "mcp",
         help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
@@ -394,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
         return compare_runs.run_command(args)
     if args.command in ("clean", "unpack"):
         return cleanup_cli.run_command(args)
+    if args.command == "restore":
+        return restore_cli.run_command(args)
     if args.command in ("errors", "find-mod"):
         return mod_cli.run_command(args)
     parser.print_help()

@@ -10,7 +10,7 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 2. **The target save is Ironman or an unsupported format**: Puppet King inspects the `SAV` header kind and rejects kind `03` (Ironman, compressed binary, where console commands are disabled) as well as unmeasured kinds (`04`, `05`, etc.) or non-CK3 files upfront (`[T]` CK3 1.21.1.1, 20 December 2026). Plaintext saves (kinds `00` and `02`) and non-Ironman uncompressed binary autosaves (kind `01`, whose starting date is read with a date probe after loading) are accepted (`[T]` CK3 1.21.1.1, 20 December 2026).
 3. **`output` is inside `save games`**: placing session outputs inside `save games` would pollute your save list and trigger Steam Cloud uploads.
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
-5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup.
+5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup. The message gives the command that restores it.
 
 ## Console Commands That Write a Save
 
@@ -46,7 +46,9 @@ When `game.close()` runs (automatically on exiting the `with` block):
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
 6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
 
-[Live questions](live-questions.md), reloads, and advances while `debug.log` is silent also write a temporary `run/puppetking_q_<random>.txt` or `run/puppetking_date_<token>.txt` file in the user directory, and delete it once answered. They never replace an existing file.
+Only one process restores a backup at a time. It holds a lock, the file `<output>/_guardian_backup.lock`, which Windows releases by itself if the process is killed. `game.close()` waits up to a minute for it, then raises `PilotError` and keeps the backup. If another process restored the files in the meantime, `game.close()` changes nothing: `game.report.already_restored` is true and `pilot_log.txt` says so.
+
+[Live questions](live-questions.md), reloads, and advances while `debug.log` is silent also write a temporary `run/puppetking_q_<random>.txt` or `run/puppetking_date_<token>.txt` file in the user directory, and delete it once answered. They never replace an existing file. The files left there by a run that was stopped are deleted when your files are restored; every other file of `run` is left alone.
 
 ## When the Game Is Left Open
 
@@ -63,26 +65,50 @@ If Windows shuts down or you sign out while the game is open, this process ends 
 
 If your Python script was killed before `game.close()` ran (or if `close()` refused to restore because another CK3 window was open), your backups remain intact in `<output>/_guardian_backup`.
 
-1. Make sure Crusader Kings III is completely closed.
-2. Run the following snippet in Python:
+1. Make sure Crusader Kings III is completely closed, and that no other Puppet King script is running, even with another output folder.
+2. See what would be put back. Nothing is changed:
+
+```powershell
+python -m puppetking restore "<output>"
+```
+
+3. Do it:
+
+```powershell
+python -m puppetking restore "<output>" --apply
+```
+
+When everything went well, the backup is deleted. Otherwise the command lists the anomalies, keeps the backup, and returns `1`: fix the cause (for example, a file open in another program) and run it again. For an anomaly that nothing can repair, such as another save deleted since, delete `<output>/_guardian_backup` yourself once you no longer need it.
+
+The command refuses to run, and changes nothing, when:
+
+- Crusader Kings III is running;
+- the Python process that made the backup, or the one that watches over it, is still alive (the message gives its process number);
+- another process is restoring the same backup;
+- the backup was not made for the CK3 user folder found on this computer, or was made by version 0.3.0 or earlier, which did not record that folder. Check the folder shown, then add `--user-dir "<folder>"`;
+- `snapshot.json` is damaged, or names a file that is not one of those listed in [What Is Backed Up and Restored](#what-is-backed-up-and-restored).
+
+You can also do it from Python:
 
 ```python
 from puppetking import Guardian, find_user_dir
 
-report = Guardian.resume(find_user_dir(), r"<output>\_guardian_backup").restore(r"<output>")
-print(report)
+guardian = Guardian.resume(find_user_dir(), r"<output>\_guardian_backup")
+with guardian.locked():
+    report = guardian.restore(r"<output>")
+    print(report)
+    if not report.anomalies:
+        guardian.discard()  # deletes the backup
 ```
-
-3. Verify that `report.anomalies` is empty, then delete `<output>/_guardian_backup`.
 
 **If you played since the crash**, the restoration puts back the files as they were before the run, but nothing you did is lost:
 
 - The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`.
 - New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
 
-`report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
+The command and `report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
 
-If `dlc_load.json` was absent before launch and created during the interrupted run, `Guardian.resume(...).restore(output)` also moves it out to `<output>/dlc_load.created.json`.
+If `dlc_load.json` was absent before launch and created during the interrupted run, the restoration also moves it out to `<output>/dlc_load.created.json`.
 
 ## Commands That Never Write to Your User Folder
 
