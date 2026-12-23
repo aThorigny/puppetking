@@ -27,6 +27,7 @@ from . import (
     restore_cli,
     saves_cli,
     selfcheck,
+    support_file,
 )
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
@@ -61,11 +62,12 @@ def _saves_line(user_dir: Path) -> tuple[str, str, str]:
     return "OK" if usable else "NOTICE", "saves", detail
 
 
-def run_doctor(out: TextIO | None = None) -> int:
+def run_doctor(out: TextIO | None = None, user_dir: Path | None = None) -> int:
     """Print environment diagnostics without launching CK3.
 
     Returns ``0`` when ``ck3.exe`` and the user directory exist (even if
-    optional screen/OCR dependencies are absent), or ``1`` otherwise.
+    optional screen/OCR dependencies are absent), or ``1`` otherwise. ``user_dir`` is
+    looked at instead of the usual user directory.
     """
     stream = sys.stdout if out is None else out
     missing_required = False
@@ -86,7 +88,8 @@ def run_doctor(out: TextIO | None = None) -> int:
             missing_required = True
             emit("MISSING", "ck3.exe", f"{exe} (set CK3_EXE to override)")
 
-    user_dir = game.find_user_dir()
+    chosen = user_dir is not None
+    user_dir = user_dir or game.find_user_dir()
     try:
         user_dir_ok = user_dir.is_dir()
     except OSError as exc:
@@ -99,7 +102,7 @@ def run_doctor(out: TextIO | None = None) -> int:
         else:
             missing_required = True
             emit("MISSING", "user directory", f"{user_dir} (start the game once to create it)")
-    if os.environ.get("CK3_USER_DIR"):
+    if os.environ.get("CK3_USER_DIR") and not chosen:
         usual = game.default_user_dir()
         if not same_folder(user_dir, usual):
             emit(
@@ -440,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     compare_runs.add_command(subparsers)
     cleanup_cli.add_commands(subparsers)
     restore_cli.add_commands(subparsers)
+    support_file.add_command(subparsers)
     subparsers.add_parser(
         "mcp",
         help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
@@ -473,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
         return cleanup_cli.run_command(args)
     if args.command == "restore":
         return restore_cli.run_command(args)
+    if args.command == "support-file":
+        return support_file.run_command(args, run_doctor)
     if args.command in ("errors", "find-mod"):
         return mod_cli.run_command(args)
     parser.print_help()
