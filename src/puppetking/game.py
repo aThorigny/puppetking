@@ -384,6 +384,45 @@ def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
     return missing
 
 
+def _write_mod_list(dlc_load: Path, mods: tuple[str, ...]) -> None:
+    """Write ``dlc_load.json`` with ``mods``, keeping the DLCs that the player disabled."""
+    disabled_dlcs: list = []
+    if dlc_load.is_file():
+        try:
+            existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
+            if isinstance(existing, dict) and isinstance(existing.get("disabled_dlcs"), list):
+                disabled_dlcs = list(existing["disabled_dlcs"])
+        except (OSError, ValueError):  # also a file that is not UTF-8
+            pass
+    dlc_content = json.dumps(
+        {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs}, indent=2
+    )
+    dlc_load.write_text(dlc_content, encoding="utf-8")
+
+
+def _undo_launch(guardian: Guardian, exc: BaseException) -> bool:
+    """Put the mod list back after a launch stopped by ``exc``; return ``False`` if it is not.
+
+    ``exc`` then gets a note, and the backup is kept.
+    """
+    started = False
+    if not isinstance(exc, Exception):
+        # Ctrl+C can come once Windows has started the game, just before Popen returns.
+        try:
+            started = is_game_running()
+        except (PilotError, OSError):
+            started = True
+    problem = (
+        "the game may have started: close it, then run "
+        f'python -m puppetking restore "{guardian.backup_dir.parent}"'
+        if started
+        else guardian.undo_mod_list()
+    )
+    if problem is not None:
+        exc.add_note(problem)
+    return problem is None
+
+
 def _clean_output(output: Path, policy: CleanupPolicy) -> None:
     """Clean ``output`` before a launch; a problem is logged and never raised."""
     from .cleanup import run_cleanup
@@ -668,52 +707,33 @@ class Game:
             detect_ocr_language(user_dir) if ocr_language == "auto" else ocr_language
         )
         guardian.protect(loaded_save=save_file)
-        watcher = cls._start_watcher(guardian, output_path)
         dlc_load = user_dir / "dlc_load.json"
-        dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
         dlc_created = not dlc_load.exists()
-        dlc_modified = False
-        if mods:
-            disabled_dlcs: list = []
-            if dlc_load.is_file():
-                try:
-                    existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
-                    if isinstance(existing, dict) and isinstance(
-                        existing.get("disabled_dlcs"), list
-                    ):
-                        disabled_dlcs = list(existing["disabled_dlcs"])
-                except (OSError, json.JSONDecodeError):
-                    pass
-            dlc_content = json.dumps(
-                {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
-                indent=2,
-            )
-            dlc_load.write_text(dlc_content, encoding="utf-8")
-            dlc_modified = True
         args = [str(exe), "-gdpr-compliant", "-debug_mode", f"-loadsave={save}"]
         if not ai:
             args.append("-disable_ai")
         args += list(options)
         debug_log = DebugLog(user_dir / "logs" / "debug.log")
         error_log = error_log_probe.ErrorLog(user_dir / "logs" / "error.log")
-        error_log.skip_existing()
-        previous_window = keys.user32.GetForegroundWindow() if background else 0
-        started = time.time()
-        t_launch = timing._clock()
+        watcher = None
         try:
-            proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
-                args, cwd=str(exe.parent)
-            )
-        except Exception as exc:
-            if dlc_modified:
-                if dlc_copy.is_file():
-                    shutil.copy2(dlc_copy, dlc_load)
-                elif dlc_load.exists():
-                    dlc_load.unlink()
-            guardian.discard()
-            if watcher is not None:
-                watcher.release()
-            raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+            watcher = cls._start_watcher(guardian, output_path)
+            if mods:
+                _write_mod_list(dlc_load, mods)
+            error_log.skip_existing()
+            previous_window = keys.user32.GetForegroundWindow() if background else 0
+            started = time.time()
+            t_launch = timing._clock()
+            try:
+                proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
+                    args, cwd=str(exe.parent)
+                )
+            except Exception as exc:
+                raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+        except BaseException as exc:  # no Game to close
+            if _undo_launch(guardian, exc) and watcher is not None:
+                watcher.release()  # otherwise it still has files to restore
+            raise
         if watcher is not None:
             watcher.game_started(proc.pid)
         game = cls(
