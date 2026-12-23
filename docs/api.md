@@ -39,7 +39,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Kinds `00` (text) and `02` (zipped text, pause-menu saves) are read directly; kind `01` (binary autosave of a game run without `-debug_mode`) is accepted and its starting date is read with a date probe after loading; kind `03` (Ironman) and unmeasured kinds are refused (`[T]` CK3 1.21.1.1, 20 December 2026). See [docs/measured-facts.md](measured-facts.md#save-files-t) (Save Files). |
+| `save` | *(required)* | Save filename inside `save games`, without `.ck3`; it can be in a subfolder, or be a full path inside `save games`. A save elsewhere is refused with `PilotError`. Kinds `00` (text) and `02` (zipped text, pause-menu saves) are read directly; kind `01` (binary autosave of a game run without `-debug_mode`) is accepted and its starting date is read with a date probe after loading; kind `03` (Ironman) and unmeasured kinds are refused (`[T]` CK3 1.21.1.1, 20 December 2026). See [docs/measured-facts.md](measured-facts.md#save-files-t) (Save Files). |
 | `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). |
@@ -936,7 +936,7 @@ def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report
 
 Restore player files and move newly produced saves. Call while CK3 is closed. A new save that cannot be moved, or a backed-up file that cannot be copied back (disk full, file open in another program), is reported in `anomalies`, and the other files are still restored.
 
-`commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it.
+`commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it. When `keep_replaced` is true, none is recorded, because you may have written it since: this is the case after `Guardian.resume`, and once `Game.close()` has raised without restoring.
 
 ### `Report`
 

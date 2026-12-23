@@ -12,7 +12,9 @@ the server gives its orders in a small file of the session folder.
 
 If the keeper was killed too, the next launch repairs the session, but only when no player
 file has changed since: a restore done after the player has played again would undo their
-game. When in doubt nothing is touched and the person is told what to do.
+game. When in doubt nothing is touched and the person is told what to do. For the same reason,
+a session that ends while the player is playing their own game is left to the person for good
+(:func:`leave_to_the_person`): nothing is restored the moment they quit.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from ..guardian import (
@@ -39,11 +41,13 @@ from ..guardian import (
     RestoreBusy,
     latest_change,
     needs_restore,
+    played_since,
     read_snapshot,
     record_watcher,
     recorded_process,
 )
-from ..status import _process_start
+from ..leftovers import restore_command
+from ..status import _append_log, _process_start
 from ..system_tool import system_tool
 from ..windows_job import CREATE_BREAKAWAY_FROM_JOB, in_job, start_outside_jobs
 
@@ -54,6 +58,8 @@ ALIVE_SECONDS = 30.0
 ORDERS_NAME = "agent_keeper.json"
 READY_NAME = "agent_keeper_ready.json"
 POLL_SECONDS = 0.2
+#: Once the game of the session has ended, a CK3 still there after this is the player's.
+OTHER_GAME_SECONDS = 5.0
 _READY_SECONDS = 30.0
 _PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
 #: ``-P`` keeps the current folder out of the import path of the new process. The package
@@ -73,7 +79,8 @@ class Leftover:
     """A session folder that still holds a guardian backup."""
 
     folder: Path
-    status: str  # "restored", "active", "restoring", "changed", "game_running", "failed"
+    # "restored", "active", "restoring", "changed", "left", "game_running", "failed"
+    status: str
     detail: str = ""
 
 
@@ -94,20 +101,63 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
 # --- session record ----------------------------------------------------------
 
 
-def write_record(folder: Path, user_dir: Path, *, now: float | None = None) -> None:
-    """Write the sign of life of a session (time and CK3 user directory)."""
-    data = {"alive": time.time() if now is None else now, "user_dir": str(user_dir)}
-    _write_json(folder / RECORD_NAME, data)
+@dataclass(frozen=True, slots=True)
+class Record:
+    """What a session says about itself.
+
+    ``alive`` is its last sign of life, ``game_ended`` the time when its game was first seen
+    ended. ``left`` says why the files are left to the person, once they are.
+    """
+
+    alive: float
+    user_dir: Path
+    game_ended: float | None = None
+    left: str | None = None
+
+    @property
+    def end(self) -> float:
+        """The end of the run, as far as we know: well after it, a change is the player's."""
+        return self.alive if self.game_ended is None else self.game_ended
 
 
-def read_record(folder: Path) -> tuple[float, Path] | None:
-    """Return ``(last sign of life, user directory)``, or None if the record is unreadable."""
+def write_record(
+    folder: Path, user_dir: Path, *, now: float | None = None, game_ended: float | None = None
+) -> None:
+    """Write the sign of life of a session, and when its game ended if it has."""
+    _write_record(folder, Record(time.time() if now is None else now, user_dir, game_ended))
+
+
+def _write_record(folder: Path, record: Record) -> None:
+    _write_json(folder / RECORD_NAME, {**asdict(record), "user_dir": str(record.user_dir)})
+
+
+def read_record(folder: Path) -> Record | None:
+    """Return the record of a session, or None if it is unreadable."""
     try:
         data = json.loads((folder / RECORD_NAME).read_text(encoding="utf-8"))
-        alive, user_dir = float(data["alive"]), Path(data["user_dir"])
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        ended, left = data.get("game_ended"), data.get("left")
+        record = Record(
+            float(data["alive"]),
+            Path(data["user_dir"]),
+            None if ended is None else float(ended),
+            None if left is None else str(left),
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
-    return (alive, user_dir) if math.isfinite(alive) else None
+    return record if math.isfinite(record.alive) and math.isfinite(record.end) else None
+
+
+def leave_to_the_person(folder: Path, reason: str) -> None:
+    """Never restore this session automatically: only the ``restore`` command will."""
+    record = read_record(folder)
+    if record is not None and record.left is None:
+        _write_record(folder, replace(record, left=reason))
+        _append_log(
+            folder,
+            f"player files not restored: {reason}. Nothing will be restored automatically. Close "
+            "CK3, stop the program that uses the MCP server, then run: "
+            f"{restore_command(folder / BACKUP_NAME, record.user_dir)}",
+        )
 
 
 # --- recovery ----------------------------------------------------------------
@@ -115,10 +165,15 @@ def read_record(folder: Path) -> tuple[float, Path] | None:
 
 def _may_be_running(is_running: Callable[[], bool]) -> bool:
     """True also when Windows cannot tell: nothing is restored under a running game."""
+    return _is_running(is_running) is not False
+
+
+def _is_running(is_running: Callable[[], bool]) -> bool | None:
+    """Return None when Windows cannot tell."""
     try:
         return is_running()
     except RuntimeError:
-        return True
+        return None
 
 
 def restore_session(
@@ -170,16 +225,20 @@ def recover(
     record = read_record(folder)
     if record is None:
         return Leftover(folder, "failed", "the session record is missing or unreadable")
-    alive, user_dir = record
+    if record.left is not None:
+        return Leftover(folder, "left", record.left)
+    user_dir = record.user_dir
     if not just_died and _is_being_restored(folder):
         return Leftover(folder, "restoring", "the files are being restored")
-    if not just_died and time.time() - alive < ALIVE_SECONDS:
+    if not just_died and time.time() - record.alive < ALIVE_SECONDS:
         return Leftover(folder, "active", "another session is running or has just stopped")
     if _may_be_running(is_running):
         return Leftover(
             folder, "game_running", "Crusader Kings III is running, or Windows cannot tell"
         )
-    if not just_died and latest_change(user_dir) > alive + CHANGE_MARGIN:
+    # A server that dies long after its game leaves the player time to play.
+    waited = not just_died or record.game_ended is not None
+    if waited and played_since(user_dir, record.end):
         return Leftover(
             folder, "changed", "a save or a settings file was changed after the interruption"
         )
@@ -201,7 +260,7 @@ def recover(
         # a change of the player.
         own = latest_change(user_dir) - CHANGE_MARGIN + 1
         with contextlib.suppress(OSError):
-            write_record(folder, user_dir, now=max(alive, own))
+            _write_record(folder, replace(record, alive=max(record.end, own), game_ended=None))
         return Leftover(folder, "failed", "; ".join(report.anomalies))
     with contextlib.suppress(OSError):  # left when the keeper was killed
         (folder / ORDERS_NAME).unlink()
@@ -250,7 +309,7 @@ class Orders:
     attempt: str  # a keeper started by an earlier attempt finds another one here, and leaves
     server: ProcessId
     game: ProcessId | None = None
-    state: str = "watch"  # then "done" (files restored) or "take over"
+    state: str = "watch"  # then "done" (files restored), "leave" (to the person) or "take over"
     tied: bool = False  # Windows may stop the keeper together with the client
 
     def write(self, folder: Path) -> None:
@@ -336,9 +395,11 @@ def watch(
             break
         time.sleep(POLL_SECONDS)
     result = None
-    if orders.state != "done" and needs_restore(folder / BACKUP_NAME):
+    if orders.state not in ("done", "leave") and needs_restore(folder / BACKUP_NAME):
         result = _take_over(folder, orders, is_running, end_game, wait)
         _log(folder, f"server stopped, {result.status} ({result.detail})")
+    elif watching and orders.state == "leave":
+        _log(folder, "ended, the server left the files to the person")
     elif watching:
         who = "the server" if orders.state == "done" else "another process"
         _log(folder, f"ended, {who} restored the files")
@@ -360,11 +421,22 @@ def _take_over(
     if game is not None and game.start is not None and game.is_alive():
         end_game(game.pid)
     # A game that the server had no time to name may be ending with it, in the same job.
-    deadline = time.monotonic() + wait
-    while _may_be_running(is_running) and time.monotonic() < deadline:
+    ended = game is not None and not game.is_alive()
+    started = time.monotonic()
+    while (running := _is_running(is_running)) is not False:
+        # Not when Windows cannot tell: that may not last.
+        others = ended and running
+        if time.monotonic() - started >= (min(wait, OTHER_GAME_SECONDS) if others else wait):
+            break
         time.sleep(0.5)
     time.sleep(min(2.0, wait))  # as Game.close: let Windows release the files
     result = recover(folder, is_running=is_running, just_died=True)
+    if result is not None and (
+        result.status == "changed"
+        or (result.status == "game_running" and ended and _is_running(is_running))
+    ):
+        with contextlib.suppress(OSError):
+            leave_to_the_person(folder, result.detail)
     return result or Leftover(folder, "restored", "the files were already restored")
 
 
@@ -418,7 +490,14 @@ class Keeper:
 
     def done(self) -> None:
         """Tell the keeper that the files are restored, and give it a moment to exit."""
-        self._tell(state="done")
+        self._end("done")
+
+    def leave(self) -> None:
+        """Tell the keeper that the person will restore the files, and let it exit."""
+        self._end("leave")
+
+    def _end(self, state: str) -> None:
+        self._tell(state=state)
         deadline = time.monotonic() + 5
         while self._process.is_alive() and time.monotonic() < deadline:
             time.sleep(0.05)

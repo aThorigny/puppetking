@@ -233,6 +233,14 @@ def latest_change(user_dir: Path) -> float:
     return latest
 
 
+def played_since(user_dir: Path, end: float) -> bool:
+    """Whether the player may have played since the game of a run ended, at ``end``.
+
+    That is, whether a save or a settings file was changed well after it.
+    """
+    return latest_change(user_dir) > end + CHANGE_MARGIN
+
+
 def _mode(path: Path) -> int:
     """Return the type and permissions of ``path``, or 0 when nothing is there.
 
@@ -375,8 +383,18 @@ class Guardian:
         self._absent: list[str] = []
         self._temporary = temporary_user_dir
         self._id: str | None = None  # the backup this guardian made or resumed
-        # Set when the player may have played since the run: the files on disk can be theirs.
+        # Set when the player may have played since the run: the files on disk can be theirs,
+        # even under the name of a save that the run wrote.
         self.keep_replaced = False
+
+    def find_save(self, name: str) -> Path | None:
+        """Return the save ``name``, without ``.ck3``, or ``None`` if it is not in ``save games``.
+
+        ``name`` can hold a subfolder, or be a full path. Only a save that :meth:`resume` can
+        put back later is accepted.
+        """
+        path = os.path.abspath(self.saves_dir / f"{name}.ck3")  # also resolves ".."
+        return self._in_save_games(path)
 
     def files_to_copy(self, loaded_save: Path | None = None) -> list[Path]:
         """Return the existing files that :meth:`protect` will back up."""
@@ -542,15 +560,23 @@ class Guardian:
                     name = _inside(path, folder)
                     if name in ROOT_FILES:
                         return self.user_dir / name
-                for folder in (self.saves_dir, self.saves_dir.resolve()):
-                    name = _inside(path, folder)
-                    # A colon would name a stream of another file on Windows.
-                    if name and name.casefold().endswith(".ck3") and ":" not in name:
-                        return self.saves_dir / name
+            save = self._in_save_games(recorded)
+            if save is not None:
+                return save
         raise ValueError(
             f"{SNAPSHOT_FILE} names a file that is not a settings file or a save of "
             f"{self.user_dir}: {recorded!r}"
         )
+
+    def _in_save_games(self, recorded: str) -> Path | None:
+        """Return ``recorded`` as a path of ``save games``, or ``None`` if it is elsewhere."""
+        for path in _spellings(recorded):
+            for folder in (self.saves_dir, self.saves_dir.resolve()):
+                name = _inside(path, folder)
+                # A colon would name a stream of another file on Windows.
+                if name and name.casefold().endswith(".ck3") and ":" not in name:
+                    return self.saves_dir / name
+        return None
 
     def _checked_copy(self, recorded: object) -> Path:
         """Return the path of a copy, or raise ``ValueError`` if it is not in the backup."""
@@ -802,7 +828,8 @@ class Guardian:
         """Restore player files and move newly produced saves. Call while CK3 is closed.
 
         ``commands`` are the console commands typed during the run: a save written by one
-        of them is recorded, so that the next run can replace it.
+        of them is recorded, so that the next run can replace it. With ``keep_replaced``, none
+        is: the player may have written it since.
 
         Once every file was put back or moved, the backup no longer prevents a launch, even if
         other anomalies are reported. Another process may want to do the same: call this inside
@@ -819,7 +846,7 @@ class Guardian:
             dest = output_dir / entry.name
             try:
                 output_dir.mkdir(parents=True, exist_ok=True)
-                if entry.name.casefold() in run_saves:
+                if entry.name.casefold() in run_saves and not self.keep_replaced:
                     kept = self.move_run_save(entry, dest)
                 else:
                     kept = move_file(entry, dest)

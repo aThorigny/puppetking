@@ -29,13 +29,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .guardian import (
-    CHANGE_MARGIN,
     AlreadyRestored,
     Guardian,
     ProcessId,
     backup_id,
-    latest_change,
     needs_restore,
+    played_since,
     record_watcher,
 )
 from .status import _append_log, _process_start
@@ -118,7 +117,7 @@ def run(
         return None  # already restored; another run may even have its own backup there
     command = f'python -m puppetking restore "{watch.output}"'
     ended = ending.game_ended
-    if ended is not None and latest_change(Path(watch.user_dir)) > ended + CHANGE_MARGIN:
+    if ended is not None and played_since(Path(watch.user_dir), ended):
         return (
             "player files not restored: a save or a settings file was changed after the game of "
             "the run had closed, so you may have played since. To see what a restoration would "

@@ -128,11 +128,12 @@ This is how your files are restored in each case:
 | The game crashes | The server notices within seconds and restores. |
 | The client disconnects | The server closes the game, then exits. If the client does not give it enough time, the keeper goes on. |
 | The client or the server is killed | The keeper closes the game and restores. |
+| You are playing your own game when the session ends, or a save or settings file was changed more than 2 minutes after the game of the session ended | Nobody, on purpose: see below. |
 | Everything is killed at once, the keeper too, or the computer stops | The next start of the server restores, **if** no save or settings file has changed since, and no save was added, renamed, or deleted. |
 
 The *keeper* is a small invisible process, started with each session. It closes only the game of its own session, restores nothing while another CK3 is running (or when Windows does not say whether one is), and ends with the session. It writes in the `pilot_log.txt` of the session folder when it starts to watch and when it ends. While it is restoring, a new launch is refused with "try again in a moment".
 
-In the last case of the table, if you have played in the meantime, nothing is touched, because restoring would undo your game. New launches are refused until you follow [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script); the backup is in `<output>/<session>/_guardian_backup`.
+In the last two cases of the table, if you have played in the meantime, nothing is touched, because restoring would undo your game. The server does not try again when you quit: your new saves stay where they are. If the server or the keeper found this out, `pilot_log.txt` in the session folder gives the command to run: close CK3, stop the program that uses the server, then run it. It first only shows what it would do. New launches are refused until you follow [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script); the backup is in `<output>/<session>/_guardian_backup`.
 
 A backup can also be kept although all your files were put back, because something else had changed, such as a save deleted during the session. It prevents no launch, and you can delete it. A launch is refused too when another run on the same CK3 user folder, with another output folder, still has files to put back: see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run).
 
