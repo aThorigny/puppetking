@@ -277,7 +277,7 @@ def describe_result(
             return ""
         return f": {answer.reason}" + (f" (logs in {answer.folder})" if answer.folder else "")
 
-    base = "with only the mods given to --keep" if keep else "without any mod"
+    base = "with only the mods given to --always-load" if keep else "without any mod"
     if result.status == "not-reproduced":
         return [f"No problem with the full list: {problem} did not happen. Nothing to look for."]
     if result.status == "without-mods":
@@ -302,7 +302,7 @@ def describe_result(
     else:
         lines.append(f"The problem happens with {which} loaded together (seen twice):")
     lines += [
-        f"  - {names.get(mod, mod)} ({mod})" + (" [--keep]" if mod in keep else "")
+        f"  - {names.get(mod, mod)} ({mod})" + (" [--always-load]" if mod in keep else "")
         for mod in result.mods
     ]
     if not result.smallest:

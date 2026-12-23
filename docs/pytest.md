@@ -82,7 +82,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 |---|---|
 | `--run-game` | Run the tests that use the game. Without it, they are skipped. |
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
-| `--ck3-output DIR` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
+| `--ck3-output FOLDER` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
@@ -95,7 +95,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore your files and end the run. See [Look Around After a Failure](#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-series NAME` | Series name in the timing journal. Default: the name of the pytest root folder. See [Timing and Progress](#timing-and-progress). |
-| `--ck3-journal PATH` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
+| `--ck3-journal FILE` | Timing journal file, relative to the pytest rootdir. Default: the per-user journal `%LOCALAPPDATA%\puppetking\timings.jsonl`. |
 | `--ck3-max-runs N`, `--ck3-max-age-days DAYS`, `--ck3-max-size SIZE`, `--ck3-compress` | Before the launch, delete or compress the files of old runs in the output folder. Off by default. See [Disk Space and Old Runs](disk-space.md). |
 | `--ck3-milestones 25,50,75` | Percentages of the run (whole numbers from 1 to 99) that send a milestone event, for example to Discord. Off by default. |
 | `--ck3-update-snapshots` | Write the reference files of `ck3_snapshot` that are missing or different, instead of failing. See [Snapshots](values.md#snapshots). |

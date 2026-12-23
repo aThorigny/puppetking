@@ -422,7 +422,7 @@ def test_a_killed_server_still_restores_the_files(tmp_path, user_dir):
         ["--save", "PK_*", "--output", "SAVES/sub"],
         ["--save", "PK_*", "--output", "OUT", "--allow-command", "quit"],
         ["--save", "PK_*", "--output", "OUT", "--max-days", "0"],
-        ["--save", "PK_*", "--output", "OUT", "--ck3-option=-userdir=OTHER/"],
+        ["--save", "PK_*", "--output", "OUT", "--option=-userdir=OTHER/"],
     ],
 )
 def test_bad_options_stop_the_server(tmp_path, user_dir, arguments, capsys):
@@ -440,7 +440,7 @@ def test_options_reach_the_policy(tmp_path):
         parser.parse_args(
             ["--save", "A", "--save", "B", "--output", str(tmp_path), "--mod", "mod/a.mod",
              "--allow-command", "add_trait", "--mouse", "shared", "--max-days", "10",
-             "--ck3-option=-userdir=C:/x/", "--console-scancode", "0x2B"]
+             "--option=-userdir=C:/x/", "--console-scancode", "0x2B"]
         )  # fmt: skip
     )
     assert policy.saves == ("A", "B") and policy.mods == ("mod/a.mod",)

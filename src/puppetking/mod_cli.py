@@ -86,6 +86,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     errors.add_argument(
         "--output",
         default="puppetking-results/errors",
+        metavar="FOLDER",
         help="folder for the logs of each load (default: %(default)s)",
     )
     errors.add_argument(
@@ -121,7 +122,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
         help="mod to test instead of your current mod list (repeat for all, in load order)",
     )
     find.add_argument(
-        "--keep",
+        "--always-load",
         action="append",
         default=[],
         metavar="mod/NAME.mod",
@@ -137,6 +138,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     find.add_argument(
         "--output",
         default="puppetking-results/find-mod",
+        metavar="FOLDER",
         help="folder for the journal and the logs (default: %(default)s)",
     )
     find.add_argument(
@@ -365,10 +367,10 @@ def _run_find_mod(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not mods:
         raise CommandError("no mod to test: your current mod list is empty (or use --mod)")
     names = {mod.descriptor: mod.name for mod in mods}
-    keep = [normalize_descriptor(name) for name in args.keep]
+    keep = [normalize_descriptor(name) for name in args.always_load]
     for name in keep:
         if name not in names:
-            raise CommandError(f"--keep {name}: this mod is not in the list to test")
+            raise CommandError(f"--always-load {name}: this mod is not in the list to test")
     needs, warnings = dependencies(mods)
     for warning in warnings:
         err.write(f"warning: {warning}\n")

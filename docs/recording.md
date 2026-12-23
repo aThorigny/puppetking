@@ -29,7 +29,7 @@ Close the console before Ctrl+C. If it is still open, Puppet King presses the co
 | `--save NAME` | Starting save, without `.ck3`. Required. |
 | `--mod mod/NAME.mod` | Mod to enable. Repeat it for several mods. |
 | `--ai` | Let the AI characters act, and write `ai = true` in the file. |
-| `--output DIR` | Folder for the saves you make while recording. Default: `puppetking-results`. |
+| `--output FOLDER` | Folder for the saves you make while recording. Default: `puppetking-results`. |
 | `--option=OPTION` | Extra option for the game, for example to use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--overwrite` | Replace the file if it already exists. |
 
