@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -66,9 +67,10 @@ def read_record(folder: Path) -> tuple[float, Path] | None:
     """Return ``(last sign of life, user directory)``, or None if the record is unreadable."""
     try:
         data = json.loads((folder / RECORD_NAME).read_text(encoding="utf-8"))
-        return float(data["alive"]), Path(data["user_dir"])
-    except (OSError, ValueError, KeyError, TypeError):
+        alive, user_dir = float(data["alive"]), Path(data["user_dir"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
+    return (alive, user_dir) if math.isfinite(alive) else None
 
 
 def _latest_change(user_dir: Path) -> float:

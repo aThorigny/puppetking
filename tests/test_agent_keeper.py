@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import time
@@ -80,6 +81,16 @@ def test_watch_touches_nothing_while_a_game_runs(broken):
         wait=0.1,
     )
     assert result.status == "game_running" and player_files(user_dir) == changed
+
+
+@pytest.mark.parametrize("alive", ["NaN", "1e999"])
+def test_recover_refuses_a_record_without_a_real_date(broken, alive):
+    user_dir, folder, _ = broken
+    before = player_files(user_dir)
+    text = json.dumps({"alive": 0, "user_dir": str(user_dir)}).replace("0", alive, 1)
+    (folder / keeper.RECORD_NAME).write_text(text, encoding="utf-8")
+    assert keeper.recover(folder, is_running=lambda: False).status == "failed"
+    assert player_files(user_dir) == before
 
 
 def test_recover_waits_for_a_session_that_may_be_alive(broken):
