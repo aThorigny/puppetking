@@ -15,7 +15,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, game, mod_cli
+from . import __version__, cleanup_cli, compare_runs, game, mod_cli
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
 
@@ -367,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     sta.add_argument("folder", metavar="FOLDER", help="series output folder (holds status.json)")
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
+    compare_runs.add_command(subparsers)
     cleanup_cli.add_commands(subparsers)
     subparsers.add_parser(
         "mcp",
@@ -389,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_scenarios(args)
     if args.command == "record":
         return run_record(args)
+    if args.command == "compare-runs":
+        return compare_runs.run_command(args)
     if args.command in ("clean", "unpack"):
         return cleanup_cli.run_command(args)
     if args.command in ("errors", "find-mod"):

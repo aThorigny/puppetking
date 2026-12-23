@@ -72,6 +72,9 @@ class TestRecord:
     ``attempt``, with the failed ones before it in ``earlier_attempts``. ``outcome`` is
     then ``"flaky"`` unless the last attempt failed too, and ``last_outcome`` keeps how
     that last attempt ended (``"passed"``, ``"skipped"``, or ``"interrupted"`` by Ctrl+C).
+
+    ``error_line`` is the first line of the error, and ``finished`` is ``False`` for a test
+    cut short before its result was known; both are for ``results.json``.
     """
 
     __test__ = False  # not a test class, even though its name starts with "Test"
@@ -104,6 +107,8 @@ class TestRecord:
     attempt: int = 1
     earlier_attempts: list[TestRecord] = field(default_factory=list)
     last_outcome: str | None = None
+    error_line: str | None = None
+    finished: bool = True
 
 
 @dataclass
@@ -132,7 +137,8 @@ class RunInfo:
     the steps are missing or stopped. ``retries`` is the ``--ck3-retries`` option;
     ``reload_count`` and ``reload_seconds`` leave out the reloads made for a retry.
     ``kept_open`` is the time the game was left open after a failure, which
-    ``total_seconds`` leaves out.
+    ``total_seconds`` leaves out. ``mods`` are the descriptors of the mods, in order, and
+    ``stopped`` is ``True`` when the run ended before all its tests.
     """
 
     puppetking_version: str
@@ -159,15 +165,30 @@ class RunInfo:
     trace_note: str | None = None
     retries: int = 0
     kept_open: KeptOpen | None = None
+    mods: list[str] = field(default_factory=list)
+    stopped: bool = False
 
 
 _GAME_ERRORS_MAX = 50
 
 
 _BOUNDARY_CHARS = r"""\s'"`)\]},;:<>"""
-_DRIVE_ABS_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\{1,2}|/)[^\s'\"`()\[\]{}<>,;:*?|]*")
+# A folder can have spaces ("D:\\Jane Doe\\x.txt"), so what comes before a separator is part of
+# the path. A file name ends at the first space, unless the whole path is in quotes.
+_FILE_EXT = r"\.(?:ck3|csv|exe|gui|html|json|log|md|mod|png|py|toml|txt|yml)\s"
+_FOLDER = (
+    rf"(?:(?!{_FILE_EXT})[^\\/'\"`()\[\]{{}}<>,;:*?|\r\n]|(?<=\w)'(?=\w)"
+    r"|\([^\\/'\"`()<>:*?|\r\n]*\))+"
+)
+_FILE = r"[^\s'\"`()\[\]{}<>,;:*?|\\/]*"
+_QUOTED_ABS_RE = re.compile(
+    r"""(?<=(['"]))(?:[A-Za-z]:(?:\\{1,2}|/)|\\{2,4}(?=[^\\?.]))(?:(?!\1)[^:*?<>|\r\n])*(?=\1)"""
+)
+_DRIVE_ABS_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\{{1,2}}|/)(?:{_FOLDER}(?:\\{{1,2}}|/))*{_FILE}"
+)
 _UNC_ABS_RE = re.compile(
-    r"(?<![A-Za-z0-9_\\])\\{2,4}[A-Za-z0-9._-]+(?:\\{1,2}[^\s'\"`()\[\]{}<>,;:*?|\\]+)+"
+    rf"(?<![A-Za-z0-9_\\])\\{{2,4}}[A-Za-z0-9._-]+\\{{1,2}}(?:{_FOLDER}\\{{1,2}})*{_FILE}"
 )
 
 
@@ -225,6 +246,7 @@ def _sanitize(text: str, output_dir: Path) -> str:
             re.IGNORECASE,
         )
         cleaned = pattern.sub("~", cleaned)
+    cleaned = _QUOTED_ABS_RE.sub(_replace_abs_path, cleaned)
     cleaned = _DRIVE_ABS_RE.sub(_replace_abs_path, cleaned)
     cleaned = _UNC_ABS_RE.sub(_replace_abs_path, cleaned)
     return cleaned

@@ -59,6 +59,7 @@ These are never touched:
 - **Files Puppet King did not record**: anything you copied there, saves from versions without this record, and saves the guardian moved out of `save games` at the end of a run, because one of them could be yours. Delete them by hand if you do not need them. The plan lists the saves among them.
 - **Files kept aside for you**: the `<name>_kept1.ck3` saves and the `_replaced_by_restore` folder (see [Files Already in the Output Folder](safety.md#files-already-in-the-output-folder)). `puppetking-saves.json`, described there, only decides which save a new one of the same name may replace; a cleanup never reads it.
 - **The images of `report.html`**, in `report-files`. The next run replaces those of the same tests; delete the folder by hand to free the rest.
+- **The results of earlier runs**, `results-<date>.json`: a few kilobytes each, kept so that you can [compare two runs](report.md#compare-two-runs).
 - **The most recent run**, whatever the limits: `report.md` and `report.html` link to its files.
 - **Runs that may still be going on**: the Python process that wrote the files is alive, or the files come from another computer.
 - **Links and junctions**, what they point to, and files that also exist under another name.

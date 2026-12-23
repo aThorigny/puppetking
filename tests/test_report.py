@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from puppetking.report import (
     render,
     write_report,
 )
+from puppetking.run_results import error_line, read_results, write_results
 
 
 def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
@@ -912,3 +914,148 @@ def test_render_retries_line_only_with_the_option(tmp_path: Path):
     md = render(_retry_run(0), [passed], tmp_path)
     assert "Retries" not in md
     assert "Status: passed (1.00 s)" in md
+
+
+# --- results.json -------------------------------------------------------------------------
+STARTED = datetime(2026, 12, 23, 18, 30, 5, tzinfo=timezone(timedelta(hours=1)))
+
+
+def _run_info(**changes) -> RunInfo:
+    values = {
+        "puppetking_version": "0.4.0",
+        "save": "Test_1066_09_15",
+        "start_date": None,
+        "end_date": None,
+        "game_version": "1.21.2",
+        "started_at": STARTED,
+        "mods": ["mod/a.mod"],
+    }
+    return RunInfo(**{**values, **changes})
+
+
+def test_results_hold_the_run_and_its_tests(tmp_path):
+    failed = TestRecord("t.py::b", "failed", 1.0, error_line="AssertionError: b")
+    flaky = TestRecord("t.py::c", "flaky", 1.0, attempt=2, last_outcome="passed")
+    flaky.earlier_attempts = [TestRecord("t.py::c", "failed", 1.0, error_line="first try")]
+    cut = TestRecord("t.py::d", "passed", 1.0, finished=False)
+    path = tmp_path / "results.json"
+    tests = [TestRecord("t.py::a", "passed", 1.0), failed, flaky, cut]
+    assert write_results(path, _run_info(stopped=True), tests, tmp_path) is None
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "format": 1,
+        "puppetking_version": "0.4.0",
+        "game_version": "1.21.2",
+        "date": "2026-12-23T18:30:05+01:00",
+        "save": "Test_1066_09_15",
+        "mods": ["mod/a.mod"],
+        "stopped": True,
+        "tests": [
+            {"test": "t.py::a", "status": "passed", "flaky": False, "error": None},
+            {
+                "test": "t.py::b",
+                "status": "failed",
+                "flaky": False,
+                "error": "AssertionError: b",
+            },
+            {"test": "t.py::c", "status": "passed", "flaky": True, "error": "first try"},
+        ],
+    }
+    assert [test.flaky for test in read_results(tmp_path).tests] == [False, False, True]
+
+
+def test_results_have_no_personal_path(tmp_path):
+    out = tmp_path / "out"
+    error = f"no {out / 'x.ck3'} nor {Path.home() / 'secret'} nor C:\\Users\\Someone\\y.txt"
+    tests = [
+        TestRecord("t.py::a[C:\\Users\\Someone\\x]", "failed", 1.0, error_line=error),
+        TestRecord("t.py::a[D:\\Other\\x]", "passed", 1.0),
+    ]
+    run = _run_info(save="C:\\Users\\Someone\\Test", mods=["C:\\Users\\Someone\\a.mod"])
+    write_results(out / "results.json", run, tests, out)
+    text = (out / "results.json").read_text(encoding="utf-8")
+    assert "Someone" not in text
+    assert str(Path.home() / "secret") not in text
+    assert tmp_path.name not in text
+    results = read_results(out)
+    assert results.save == "Test"
+    assert [test.test for test in results.tests] == ["t.py::a[<abs>/x]", "t.py::a[<abs>/x] (2)"]
+
+
+@pytest.mark.parametrize(
+    ("text", "clean"),
+    [
+        (r"no D:\Jane Doe\my mods\a.mod here", "no <abs>/a.mod here"),
+        (r"no 'D:\\Doe, Jane\\x\\a b.txt'", "no '<abs>/a b.txt'"),
+        ("no D:/Jane Doe/x/a.ck3", "no <abs>/a.ck3"),
+        (r"no \\nas\Jane Doe\a.ck3", "no <abs>/a.ck3"),
+        (r"no D:\Jane's files (old)\a.ck3", "no <abs>/a.ck3"),
+        (r"(D:\Jane Doe\a.txt) and b/c", "(<abs>/a.txt) and b/c"),
+        (r"D:\Jane Doe\a.txt and b/c", "<abs>/a.txt and b/c"),
+        (r"D:\Jane Doe\a.py:12: gold/month", "<abs>/a.py:12: gold/month"),
+        ("see https://example.com/a b/c", "see https://example.com/a b/c"),
+        (r"pattern \\d and \\w", r"pattern \\d and \\w"),
+    ],
+)
+def test_results_leave_out_folders_with_spaces(tmp_path, text, clean):
+    tests = [TestRecord(f"t.py::a[{text}]", "failed", 1.0, error_line=text)]
+    write_results(tmp_path / "results.json", _run_info(mods=[text]), tests, tmp_path)
+    results = read_results(tmp_path)
+    assert results.tests[0].error == clean
+    assert results.tests[0].test == f"t.py::a[{clean}]"
+    assert results.mods == (clean,)
+
+
+def test_results_ignore_object_addresses_and_cut_long_errors(tmp_path):
+    tests = [
+        TestRecord("a", "failed", 1.0, error_line="assert <G object at 0x7F12AB34CD> is None"),
+        TestRecord("b", "failed", 1.0, error_line="x" * 1000),
+    ]
+    write_results(tmp_path / "results.json", _run_info(), tests, tmp_path)
+    first, second = read_results(tmp_path).tests
+    assert first.error == "assert <G object at 0x...> is None"
+    assert len(second.error) == 300
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("", None),
+        ("\n  first  one\nsecond", "first one"),
+        ("2 of 3 checks failed:\n\n  1. gold\n  2. age", "2 of 3 checks failed: 1. gold"),
+        ("alone:", "alone:"),
+    ],
+)
+def test_error_line(text, line):
+    assert error_line(text) == line
+
+
+def test_results_of_earlier_runs_are_kept(tmp_path):
+    path = tmp_path / "results.json"
+    write_results(path, _run_info(save="one"), [], tmp_path)
+    second = write_results(path, _run_info(save="two"), [], tmp_path)
+    third = write_results(path, _run_info(save="three"), [], tmp_path)
+    assert second.name == "results-20261223-183005.json"
+    assert third.name == "results-20261223-183005-2.json"
+    assert [read_results(p).save for p in (second, third, path)] == ["one", "two", "three"]
+    assert len(list(tmp_path.iterdir())) == 3
+
+
+def test_an_unreadable_results_file_is_kept_too(tmp_path):
+    path = tmp_path / "results.json"
+    path.write_text("mine", encoding="utf-8")
+    kept = write_results(path, _run_info(), [], tmp_path)
+    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+def test_a_failed_write_leaves_the_earlier_results(tmp_path, monkeypatch):
+    path = tmp_path / "results.json"
+    write_results(path, _run_info(save="one"), [], tmp_path)
+
+    def refuse(*_args):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr("puppetking.run_results.os.rename", refuse)
+    with pytest.raises(PermissionError):
+        write_results(path, _run_info(save="two"), [], tmp_path)
+    assert read_results(path).save == "one"
+    assert len(list(tmp_path.iterdir())) == 1
