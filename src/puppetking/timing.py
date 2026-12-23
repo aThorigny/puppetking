@@ -262,7 +262,8 @@ class Journal:
         text = self.path.read_text(encoding="utf-8", errors="replace")
         non_empty = [
             (line_no, line)
-            for line_no, line in enumerate(text.splitlines(), start=1)
+            # Not splitlines(): it also cuts at characters that JSON leaves in a label.
+            for line_no, line in enumerate(text.split("\n"), start=1)
             if line.strip()
         ]
         records: list[StepRecord] = []

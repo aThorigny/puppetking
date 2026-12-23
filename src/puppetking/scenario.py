@@ -193,6 +193,8 @@ _RUN_FILE_RE = re.compile(r"run\s+(\S.*)", re.IGNORECASE)
 #: A file inside the run folder: no drive, no leading slash, no ".." part.
 _RUN_FOLDER_FILE_RE = re.compile(r"(?![\\/])(?!.*:)(?!(?:.*[\\/])?\.\.(?:[\\/]|$)).+")
 _MAX_SHOWN = 20
+# Only used once Python refused to convert a number of more than 4300 digits.
+_LONG_NUMBER_RE = re.compile(r"\d[0-9a-fA-Fox_]{1000}")
 
 
 @dataclass(frozen=True)
@@ -1204,13 +1206,21 @@ def parse_scenario(source: str, path: str | Path = f"scenario{SUFFIX}") -> Scena
     try:
         data = tomllib.loads(source)
         reader = _Reader(Path(path), source, data)
+        scenario = reader.read()
     except tomllib.TOMLDecodeError as exc:
         raise ScenarioFileError(path, [_syntax_problem(source, exc)], source) from exc
     except RecursionError:
         raise ScenarioFileError(
             path, [Problem(1, "too many lists or tables inside each other")]
         ) from None
-    scenario = reader.read()
+    except ValueError as exc:
+        number = _LONG_NUMBER_RE.search(source)
+        if number is None:
+            raise
+        line = source.count("\n", 0, number.start()) + 1
+        raise ScenarioFileError(
+            path, [Problem(line, "a number has too many digits")], source
+        ) from exc
     if scenario is None:
         raise ScenarioFileError(path, reader.problems, source)
     return scenario

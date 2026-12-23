@@ -83,6 +83,7 @@ def test_failed_write_keeps_the_earlier_file(tmp_path, monkeypatch):
         json.dumps({"format": 2, "errors": []}),
         json.dumps({"format": 1, "errors": [{"count": 1}]}),
         json.dumps({"format": 1, "errors": ["x"]}),
+        pytest.param("[" * 100_000, id="nested"),
     ],
 )
 def test_invalid_baseline_is_refused(tmp_path, content):

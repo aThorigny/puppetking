@@ -342,3 +342,10 @@ def test_outcome_and_series_kinds_round_trip():
     assert list(data.keys())[-1] == "outcome"
     assert data["outcome"] == "failed"
     assert StepRecord.from_dict(data) == record
+
+
+def test_journal_keeps_a_label_with_a_unicode_line_separator(tmp_path):
+    journal = Journal(tmp_path / "timings.jsonl")
+    record = _sample_record(label="first\u2028second\x85third")
+    journal.append(record)
+    assert journal.read() == [record]
