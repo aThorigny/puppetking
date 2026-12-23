@@ -15,6 +15,7 @@ Example::
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -33,18 +34,23 @@ _MAX_DEPTH = 1000
 _UTF8_BOM = b"\xef\xbb\xbf"
 
 # Single compiled bytes tokenizer: skips whitespace and '#' comments in C before
-# capturing the next token. No possessive quantifiers: they misbehave in early
-# Python 3.11 releases. Backtracking stays linear instead: a comment always runs to
-# the end of its line, and the fallback token never matches whitespace or '#', so
-# only trailing whitespace at the end of the slice is retried, once per character.
+# capturing the next token. Backtracking stays linear: a comment always runs to the
+# end of its line, and the fallback token never matches whitespace or '#', so only
+# trailing whitespace at the end of the slice is retried, once per character.
+#
+# Giving characters back never changes the result here, so the repeated groups are
+# possessive: a normal repeated group keeps about 100 bytes of memory per turn, and
+# 10 MB of spaces needed 1 GB. Possessive groups misbehave before Python 3.11.5
+# (python/cpython#106052), where the normal ones are kept.
+_POSSESSIVE = b"+" if sys.version_info >= (3, 11, 5) else b""
+_STRING = rb'"[^"\\]*(?:\\.[^"\\]*)*' + _POSSESSIVE + rb'"'
 _TOKEN_RE = re.compile(
-    rb"(?:\s|#[^\r\n]*(?![^\r\n]))*"
-    rb"(?:"
-    rb'("[^"\\]*(?:\\.[^"\\]*)*")'
+    rb"(?:\s|#[^\r\n]*(?![^\r\n]))*" + _POSSESSIVE + rb"(?:"
+    rb"(" + _STRING + rb")"
     rb"|(\{)"
     rb"|(\})"
     rb"|(<=|>=|!=|\?=|[=<>])"
-    rb"|((?:[^\s\"={}<>#!?]+|[!?](?!=))+)"
+    rb"|((?:[^\s\"={}<>#!?]+|[!?](?!=))+" + _POSSESSIVE + rb")"
     rb"|([^\s#])"
     rb")",
     re.DOTALL,
