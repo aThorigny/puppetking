@@ -57,6 +57,8 @@ _TOK_WORD = 5
 _TOK_BAD = 6
 
 _UNESCAPE_RE = re.compile(rb'\\(["\\])')
+# Python refuses to convert thousands of digits: such a number is kept as text.
+_MAX_INT_LENGTH = 600
 _INT_RE = re.compile(rb"[+-]?\d+")
 _FLOAT_RE = re.compile(rb"[+-]?(?:\d+\.\d+|\.\d+)")
 _DATE_RE = re.compile(rb"-?\d+\.\d+\.\d+")
@@ -221,7 +223,7 @@ def _decode_word(raw: bytes) -> int | float | bool | str:
     b0 = raw[0]
     if 48 <= b0 <= 57 or b0 == 45 or b0 == 43 or b0 == 46:
         if b"." not in raw:
-            if _INT_RE.fullmatch(raw):
+            if len(raw) <= _MAX_INT_LENGTH and _INT_RE.fullmatch(raw):
                 return int(raw)
         elif _FLOAT_RE.fullmatch(raw):
             return float(raw)

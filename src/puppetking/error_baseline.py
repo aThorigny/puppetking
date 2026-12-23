@@ -69,7 +69,7 @@ def read_baseline(path: str | Path) -> Baseline:
         data = json.loads(source.read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise BaselineError(f"cannot read the baseline {source}: {exc.strerror or exc}") from exc
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise BaselineError(f"{source} is not a baseline: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("errors"), list):
         raise BaselineError(f"{source} is not a baseline")
