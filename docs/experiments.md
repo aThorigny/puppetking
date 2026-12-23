@@ -2,6 +2,8 @@
 
 Does an event really bring in more gold over a year? Does a mod slow the game down? One run with it and one run without it cannot tell: the game has a lot of chance in it. `compare` runs each case several times from the same save, alternates the cases, and says whether the difference is larger than chance usually makes it.
 
+To see which *tests* changed between two pytest runs, use the `compare-runs` command instead: see [Compare Two Runs](report.md#compare-two-runs).
+
 See also the [API Reference](api.md#compare-and-compare_launches), [Reading and Checking Saves](saves.md), and the [Documentation Index](README.md).
 
 > **Read this first `[T]`.** With the AI off, which is the default of `Game.launch`, the game replays **exactly the same history** each time the same save is reloaded, and also after a new launch (CK3 1.21.1.1, 22 December 2026). Repeating a run then adds nothing: ten runs are ten copies. Puppet King detects it and gives no conclusion. With the AI on, it is not measured yet `[?]`. See [Does the game replay the same chance?](#does-the-game-replay-the-same-chance).

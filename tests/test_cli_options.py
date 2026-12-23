@@ -11,6 +11,7 @@ pytest.importorskip("winreg", reason="the main command line needs Windows")
 from puppetking import __main__ as cli
 
 COMMANDS = ["run", "record", "errors", "find-mod", "clean", "unpack", "mcp", "estimate", "timings"]
+COMMANDS += ["compare-runs"]
 
 
 def _help(capsys, *argv: str) -> str:

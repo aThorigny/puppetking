@@ -148,6 +148,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Écrire un test **sans code**, dans un petit fichier TOML | `python -m puppetking run my_test.ck3test.toml` | [Scénarios](docs/scenarios.md) |
 | Écrire des tests en Python, avec **pytest** | `pip install "puppetking[pytest]"`, puis `python -m pytest --run-game --ck3-save NOM` | [pytest](docs/pytest.md) |
 | Comprendre un test en échec, étape par étape | `report.html`, écrit à la fin d'une série pytest ; `--ck3-trace=on-failure` ajoute une capture par étape | [Rapport](docs/report.md) |
+| Voir quels tests ont **changé après une mise à jour du jeu** | `python -m puppetking compare-runs ANCIEN NOUVEAU` | [Rapport](docs/report.md#compare-two-runs) |
 | Ne voir que les **nouvelles erreurs** de vos mods, ou trouver quels mods font planter le jeu au chargement (pas encore essayé sur un vrai plantage) | `python -m puppetking errors` (avec une référence), `python -m puppetking find-mod` | [Mods](docs/mods.md) |
 | Lire une sauvegarde, vérifier son contenu, comparer deux sauvegardes | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Sauvegardes](docs/saves.md) |
 | Comparer des valeurs à un fichier de référence, ou les suivre dans le temps en CSV ou en graphique | `ck3_snapshot`, `track_values` | [Valeurs](docs/values.md) |

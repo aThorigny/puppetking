@@ -148,6 +148,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Write a test **without code**, in a small TOML file | `python -m puppetking run my_test.ck3test.toml` | [Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md) |
 | Write tests in Python, with **pytest** | `pip install "puppetking[pytest]"`, then `python -m pytest --run-game --ck3-save NAME` | [pytest](https://github.com/aThorigny/puppetking/blob/main/docs/pytest.md) |
 | Understand a failed test, step by step | `report.html`, written at the end of a pytest run; `--ck3-trace=on-failure` adds a capture per step | [Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md) |
+| See which tests **changed after a game update** | `python -m puppetking compare-runs OLD NEW` | [Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md#compare-two-runs) |
 | See only the **new errors** of your mods, or find which mods crash the game while it loads (not tried on a real crash yet) | `python -m puppetking errors` (with a baseline), `python -m puppetking find-mod` | [Mods](https://github.com/aThorigny/puppetking/blob/main/docs/mods.md) |
 | Read a save, check its content, compare two saves | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md) |
 | Compare values with a reference file, or follow them over time as CSV or a chart | `ck3_snapshot`, `track_values` | [Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md) |

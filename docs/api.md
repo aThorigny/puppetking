@@ -1431,6 +1431,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore the player files and end the run. See [Testing a Mod with pytest](pytest.md#look-around-after-a-failure---ck3-keep-open). |
 | `--ck3-update-snapshots` | Write the reference files of [`ck3_snapshot`](#reference-files-ck3_snapshot) that are missing or different, instead of failing. |
 | `--ck3-series NAME`, `--ck3-journal FILE`, `--ck3-milestones 25,50,75` | Name of the series, timing journal and progress milestones. See [Timing a Series, Progress and Notifications](timing.md). |
+| `--ck3-results FILE` | Results file to compare with another run. Default: `results.json` in the output folder. An existing file is kept under a dated name. See [Compare Two Runs](report.md#compare-two-runs). |
 | `--ck3-max-runs N`, `--ck3-max-age-days DAYS`, `--ck3-max-size SIZE`, `--ck3-compress` | Before the launch, clean the output folder with this [`CleanupPolicy`](#cleanup). Off by default. |
 
 ```python
@@ -1548,6 +1549,12 @@ python -m puppetking status FOLDER
 ```
 
 Print the progress of a series from `FOLDER/status.json`, with a `stale` line when the run is no longer alive. Returns `1` when there is no readable `status.json`.
+
+```bash
+python -m puppetking compare-runs OLD NEW
+```
+
+Show which tests changed between two pytest runs, from their `results.json` files or their output folders. Never launches the game. Returns `1` when a test is newly failing or missing, `2` when a file cannot be read, `0` otherwise. See [Compare Two Runs](report.md#compare-two-runs). To repeat an experiment and compare its cases, see [`compare`](#compare-and-compare_launches) instead.
 
 ```bash
 python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--series NAME] [--no-failure-save]

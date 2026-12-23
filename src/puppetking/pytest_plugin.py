@@ -50,6 +50,9 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Progress percentages that send a milestone event (off by default).
 ``--ck3-update-snapshots``
     Write the reference files of ``ck3_snapshot`` that are missing or different.
+``--ck3-results FILE``
+    Results file to compare with another run (default: ``results.json`` in the output
+    folder). The file of the run before is kept under a dated name.
 ``--ck3-max-runs N``, ``--ck3-max-age-days DAYS``, ``--ck3-max-size SIZE``, ``--ck3-compress``
     Before the launch, clean the files of old runs (off by default).
 
@@ -107,6 +110,7 @@ from puppetking.report import (
     write_report,
 )
 from puppetking.report_html import write_html_report
+from puppetking.run_results import RESULTS_FILE, error_line, write_results
 from puppetking.trace import StepCamera, StepCollector
 
 if TYPE_CHECKING:
@@ -132,6 +136,7 @@ TRACE_DEFAULT = "off"
 @dataclass
 class _SessionState:
     save: str | None = None
+    mods: tuple[str, ...] = ()
     game: Game | None = None
     start_date: str | None = None
     end_date: str | None = None
@@ -177,6 +182,26 @@ _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
 
 def _output_dir(config: pytest.Config) -> Path:
     return config.rootpath / config.getoption("--ck3-output")
+
+
+def _results_path(config: pytest.Config) -> Path:
+    value = config.getoption("--ck3-results")
+    return config.rootpath / value if value else _output_dir(config) / RESULTS_FILE
+
+
+def _error_line(report: pytest.TestReport) -> str | None:
+    crash = getattr(report.longrepr, "reprcrash", None)
+    return error_line(crash.message if crash is not None else report.longreprtext)
+
+
+def _run_was_stopped(session: pytest.Session, state: _SessionState) -> bool:
+    """Whether some tests did not get to run: Ctrl+C, ``-x``, a collection error..."""
+    return session.exitstatus in (
+        pytest.ExitCode.INTERRUPTED,
+        pytest.ExitCode.INTERNAL_ERROR,
+    ) or any(
+        _key(state, item.nodeid) not in state.ended for item in getattr(session, "items", ())
+    )
 
 
 def _tail_lines(text: str, limit: int = _ERROR_MAX_LINES) -> str | None:
@@ -775,11 +800,13 @@ class _RunCollector:
             if report.when == "call":
                 record.outcome = "failed"
                 record.error = _tail_lines(report.longreprtext)
+                record.error_line = _error_line(report)
             else:
                 if record.outcome != "failed":
                     record.outcome = "error"
                 if record.error is None:
                     record.error = _tail_lines(report.longreprtext)
+                    record.error_line = _error_line(report)
         elif report.outcome == "skipped" and record.outcome == "passed":
             record.outcome = "xfailed" if wasxfail else "skipped"
             record.skip_reason = _skip_reason(report)
@@ -958,6 +985,7 @@ class _RunCollector:
 
             _attach_log(state)
             for key, record in state.records.items():
+                record.finished = key in state.ended or record.attempt > 1
                 commands: list[str] = []
                 command_steps: list[tuple[str, ...]] = []
                 command_probes: list[bool] = []
@@ -1018,6 +1046,8 @@ class _RunCollector:
             run_info.trace_note = state.trace_note or (camera.note if camera else None)
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.kept_open = state.kept_open
+            run_info.mods = list(state.mods)
+            run_info.stopped = _run_was_stopped(session, state)
             run_info.retries = session.config.getoption("--ck3-retries")
             run_info.reload_count = len(reloads)
             run_info.reload_seconds = sum(f.duration or 0.0 for f in reloads)
@@ -1037,15 +1067,18 @@ class _RunCollector:
                 self._report_failed(tr, label, exc)
                 continue
             if tr is not None:
-                try:
-                    display = (
-                        report_path.resolve()
-                        .relative_to(session.config.rootpath.resolve())
-                        .as_posix()
-                    )
-                except ValueError:
-                    display = str(report_path)
-                tr.write_line(f"Puppet King {label}: {display}")
+                tr.write_line(f"Puppet King {label}: {_display(session.config, report_path)}")
+        results_path = _results_path(session.config)
+        try:
+            kept = write_results(results_path, run_info, tests, output_dir)
+        except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
+            self._report_failed(tr, "results", exc)
+            return
+        if tr is not None:
+            before = f" (run before: {_display(session.config, kept)})" if kept else ""
+            tr.write_line(
+                f"Puppet King results: {_display(session.config, results_path)}{before}"
+            )
 
     @staticmethod
     def _report_failed(tr: Any, label: str, exc: Exception) -> None:
@@ -1054,6 +1087,14 @@ class _RunCollector:
             tr.write_line(msg)
         else:
             sys.stderr.write(msg + "\n")
+
+
+def _display(config: pytest.Config, path: Path) -> str:
+    """A path to print: relative to the rootdir when it is inside."""
+    try:
+        return path.resolve().relative_to(config.rootpath.resolve()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def _junit_earlier_attempts(
@@ -1364,6 +1405,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="progress percentages that send a milestone event (off by default)",
     )
     group.addoption(
+        "--ck3-results",
+        default=None,
+        metavar="FILE",
+        help=(
+            "results file to compare with another run, relative to the rootdir (default: "
+            "results.json in the output folder); an existing file is kept under a dated name"
+        ),
+    )
+    group.addoption(
         "--ck3-max-runs",
         default=None,
         metavar="N",
@@ -1425,7 +1475,11 @@ def pytest_configure(config: pytest.Config) -> None:
         if config.getoption("--ck3-keep-open") and os.environ.get("CI"):
             raise pytest.UsageError("--ck3-keep-open waits for a person: not for a CI run")
         _cleanup_policy(config)
-        config.stash[_STATE_KEY] = _SessionState(save=save)
+        if _results_path(config).is_dir():
+            raise pytest.UsageError("--ck3-results takes a file, not a folder")
+        config.stash[_STATE_KEY] = _SessionState(
+            save=save, mods=tuple(config.getoption("--ck3-mods"))
+        )
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
             collector = _RunCollector(config)
             config.pluginmanager.register(collector, name="puppetking-report")
@@ -1694,6 +1748,7 @@ def game(
 
     state = pytestconfig.stash[_STATE_KEY]
     state.save = ck3_save
+    state.mods = tuple(ck3_mods)
     extra: dict[str, object] = {"series": state.series} if state.series is not None else {}
     policy = _cleanup_policy(pytestconfig)
     if policy.active:

@@ -3161,3 +3161,160 @@ def test_a_bad_cleanup_option_is_a_usage_error(pytester, run, fake_game, option)
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*--ck3-max-runs, --ck3-max-age-days or --ck3-max-size:*"])
     assert fake_game == []
+
+
+# --- results.json -------------------------------------------------------------------------
+MIXED_TESTS = """
+import pytest
+
+def test_ok(game):
+    pass
+
+def test_bad(game):
+    assert 1 == 2, "wrong gold"
+
+def test_said(game):
+    pytest.fail("said so\\nmore", pytrace=False)
+
+def test_offline():
+    pass
+"""
+
+
+def _results(pytester, name="puppetking-results/results.json") -> dict:
+    return json.loads((pytester.path / name).read_text(encoding="utf-8"))
+
+
+def _by_test(results: dict) -> dict:
+    return {
+        item["test"].split("::")[-1]: (item["status"], item["flaky"], item["error"])
+        for item in results["tests"]
+    }
+
+
+def test_results_are_written_next_to_the_report(pytester, run, fake_game):
+    pytester.makepyfile(MIXED_TESTS)
+    result = run("--run-game", "--ck3-save", "s", "--ck3-mods", "mod/a.mod")
+    result.stdout.fnmatch_lines(["Puppet King results: puppetking-results/results.json"])
+    results = _results(pytester)
+    assert (results["save"], results["mods"], results["stopped"]) == ("s", ["mod/a.mod"], False)
+    assert _by_test(results) == {
+        "test_ok": ("passed", False, None),
+        "test_bad": ("failed", False, "AssertionError: wrong gold"),
+        "test_said": ("failed", False, "Failed: said so"),
+        "test_offline": ("passed", False, None),
+    }
+
+
+def test_results_of_the_run_before_are_kept(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "one")
+    result = run("--run-game", "--ck3-save", "two")
+    result.stdout.fnmatch_lines(
+        ["*results.json (run before: puppetking-results/results-????????-??????.json)"]
+    )
+    kept = list((pytester.path / "puppetking-results").glob("results-*.json"))
+    assert len(kept) == 1
+    assert json.loads(kept[0].read_text(encoding="utf-8"))["save"] == "one"
+    assert _results(pytester)["save"] == "two"
+
+
+def test_ck3_results_chooses_the_file(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-results", "runs/before.json")
+    assert len(_results(pytester, "runs/before.json")["tests"]) == 2
+    assert not (pytester.path / "puppetking-results" / "results.json").exists()
+
+
+def test_ck3_results_refuses_a_folder(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    pytester.mkdir("runs")
+    result = run("--run-game", "--ck3-save", "s", "--ck3-results", "runs")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*--ck3-results takes a file*"])
+    assert fake_game == []
+
+
+def test_no_results_without_run_game(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--ck3-results", "r.json")
+    assert not (pytester.path / "r.json").exists()
+
+
+def test_a_run_stopped_by_x_is_marked(pytester, run, fake_game):
+    pytester.makepyfile(MIXED_TESTS)
+    run("--run-game", "--ck3-save", "s", "-x")
+    results = _results(pytester)
+    assert results["stopped"] is True
+    assert list(_by_test(results)) == ["test_ok", "test_bad"]
+
+
+def test_x_on_the_last_test_does_not_stop_anything(pytester, run, fake_game):
+    pytester.makepyfile("def test_ok(game):\n    pass\n\ndef test_bad(game):\n    assert 0\n")
+    run("--run-game", "--ck3-save", "s", "-x")
+    assert _results(pytester)["stopped"] is False
+
+
+def test_ctrl_c_marks_the_run_and_leaves_the_cut_test_out(pytester, run, fake_game):
+    pytester.makepyfile(
+        "def test_ok(game):\n    pass\n\n"
+        "def test_cut(game):\n    game.run('err:late')\n    raise KeyboardInterrupt\n"
+    )
+    run("--run-game", "--ck3-save", "s", ctrl_c=True)
+    results = _results(pytester)
+    assert results["stopped"] is True
+    assert list(_by_test(results)) == ["test_ok"]
+
+
+def test_a_collection_error_marks_the_run(pytester, run, fake_game):
+    pytester.makepyfile(test_a=TWO_GAME_TESTS, test_b="import nothing_like_this")
+    run("--run-game", "--ck3-save", "s")
+    results = _results(pytester)
+    assert (results["stopped"], results["tests"]) == (True, [])
+
+
+def test_deselected_tests_do_not_mark_the_run(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "-k", "one")
+    results = _results(pytester)
+    assert (results["stopped"], len(results["tests"])) == (False, 1)
+
+
+def test_results_say_which_tests_are_flaky(pytester, run, fake_game):
+    pytester.makepyfile(
+        "tries = []\n\ndef test_shaky(game):\n    tries.append(1)\n"
+        "    assert len(tries) > 1, 'first try'\n"
+    )
+    run(*RETRY)
+    results = _results(pytester)
+    assert results["stopped"] is False
+    assert _by_test(results) == {
+        "test_shaky": ("passed", True, "AssertionError: first try")
+    }
+
+
+def test_ctrl_c_during_a_retry_keeps_the_failure(pytester, run, fake_game):
+    pytester.makepyfile(
+        "tries = []\n\ndef test_shaky(game):\n    tries.append(1)\n"
+        "    if len(tries) > 1:\n        raise KeyboardInterrupt\n"
+        "    assert 0, 'first try'\n"
+    )
+    run(*RETRY, ctrl_c=True)
+    results = _results(pytester)
+    assert results["stopped"] is True
+    assert _by_test(results)["test_shaky"][0] == "failed"
+    assert "first try" in _by_test(results)["test_shaky"][2]
+
+
+def test_results_that_cannot_be_written_do_not_hide_the_run(
+    pytester, run, fake_game, monkeypatch
+):
+    def refuse(*_args):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(plugin, "write_results", refuse)
+    pytester.makepyfile(TWO_GAME_TESTS)
+    result = run("--run-game", "--ck3-save", "s")
+    result.assert_outcomes(passed=2)
+    result.stdout.fnmatch_lines(["Puppet King results failed: PermissionError: in use"])
+    assert (pytester.path / "puppetking-results" / "report.md").is_file()

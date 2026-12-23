@@ -92,11 +92,58 @@ Without it, the report is still written, with everything but the images, and say
 
 Saves take far more room than anything else: 167 MB each for a new game in 1066. That includes the save written when a test fails (`--ck3-no-failure-save` turns it off). The **Disk space** section shows the share of the saves made by your tests, of the failure saves, and of the captures. Files left by earlier runs in the same folder are not counted.
 
+## Compare Two Runs
+
+After an update of the game or of your mod, you want to know which tests changed. Each run also writes `results.json` in the output folder: the versions of the game and of Puppet King, the date, the save, the mods, and the result of each test. Run the same tests before and after, then compare:
+
+```bash
+python -m puppetking compare-runs puppetking-results/results-20261220-210412.json puppetking-results
+```
+
+The older run comes first. Give two results files, or two output folders. The command only reads the files: it never launches the game.
+
+The output looks like this (invented data):
+
+```text
+Old run: 2026-12-20 21:04, CK3 1.21.1.1, Puppet King 0.3.0
+  save: MyMod_Test_1066_09_15
+  mods: mod/my_mod.mod
+New run: 2026-12-23 18:30, CK3 1.21.2, Puppet King 0.3.0
+  save: MyMod_Test_1066_09_15
+  mods: mod/my_mod.mod
+
+Newly failing (1)
+  tests/test_my_mod.py::test_event_fires: passed -> failed
+    now:    AssertionError: expected text not found after 10 s: 'My event'
+
+New: in the new run only (1)
+  tests/test_my_mod.py::test_new_decision: passed
+
+Totals: 1 newly failing, 0 failing with another error, 0 newly flaky, 0 newly passing, 0 missing, 1 new, 12 unchanged
+```
+
+A notice says when the two runs did not use the same save or the same mods: a change can then come from them, not from the update.
+
+- **The run before is kept.** A new run renames the `results.json` it finds after the date of the run that wrote it, and prints the new name. To choose the file yourself, pass `--ck3-results before-update.json`.
+- **Failing** means failed or in error. A test that failed both times is listed only when the first line of its error changed. A number in that line, such as a date or an amount, is enough to make it different.
+- **Missing** tests were in the old run and are not in the new one: renamed, deleted, or left out with `-k` or `-m`. Use the same selection both times.
+- **A stopped run** (Ctrl+C, `-x`, `--ck3-keep-open`, or an error while pytest collected the tests) is marked. The tests it did not reach are listed as not run, not as missing.
+- **Tests that are now skipped or expected to fail** are listed apart: nothing checks them any more.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | No test is newly failing or missing. A new test that fails, a flaky test, or a test now skipped does not change this. |
+| `1` | A test is newly failing, or missing. |
+| `2` | A file cannot be read. |
+
+Scenarios started with `python -m puppetking run` write no `results.json`. [Run them with pytest](scenarios.md#running-scenarios-with-pytest) to compare them.
+
 ## Before You Share a Report
 
 - **Send the images too.** `report.html` reads its images from the `report-files` folder next to it, and links to the `captures` folder for the images left by text waits. Without these folders the page still opens, without the images.
 - **Captures are images of the game.** They show whatever was on screen, including the names of the characters in your save.
 - **Read the texts first.** Your home folder is replaced by `~` and other full paths are shortened, but an error message, a command, or a test name can hold any other text.
+- **`results.json`** holds no folder of your computer, but it has the names of your save, mods, and tests, and the first line of each error.
 - **To send text only**, use **Copy summary**: it has no image.
 
 ## See Also
