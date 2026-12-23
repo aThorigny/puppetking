@@ -30,7 +30,8 @@ Close the console before Ctrl+C. If it is still open, Puppet King presses the co
 | `--mod mod/NAME.mod` | Mod to enable. Repeat it for several mods. |
 | `--ai` | Let the AI characters act, and write `ai = true` in the file. |
 | `--output FOLDER` | Folder for the saves you make while recording. Default: `puppetking-results`. |
-| `--option=OPTION` | Extra option for the game, for example to use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--option=OPTION` | Extra option for the game. |
+| `--user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, for example with [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). A Python script keeps it, a scenario file does not. |
 | `--overwrite` | Replace the file if it already exists. |
 
 End the file name with `.py` to get a Python script instead of a scenario.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import platform
 import sys
 from contextlib import suppress
@@ -18,7 +19,9 @@ from typing import TYPE_CHECKING, TextIO
 from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
+from .guardian import same_folder
 from .measured_versions import describe_version, version_notice
+from .user_folder import folder_argument
 
 if TYPE_CHECKING:
     from .timing import StepRecord
@@ -72,7 +75,16 @@ def run_doctor(out: TextIO | None = None) -> int:
             emit("OK", "user directory", str(user_dir))
         else:
             missing_required = True
-            emit("MISSING", "user directory", f"{user_dir} (set CK3_USER_DIR to override)")
+            emit("MISSING", "user directory", f"{user_dir} (start the game once to create it)")
+    if os.environ.get("CK3_USER_DIR"):
+        usual = game.default_user_dir()
+        if not same_folder(user_dir, usual):
+            emit(
+                "NOTICE",
+                "CK3_USER_DIR",
+                f"names {user_dir}, but the game uses {usual} by default: a launch needs "
+                "--user-dir (user_dir in Python, --ck3-user-dir with pytest) as well",
+            )
 
     shortcuts_path = exe.parent.parent / "game" / "gui" / "shortcuts.shortcuts"
     try:
@@ -186,6 +198,16 @@ def run_status(folder: str, out: TextIO | None = None, err: TextIO | None = None
     return 0
 
 
+def _add_user_dir(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--user-dir",
+        type=folder_argument,
+        default=None,
+        metavar="FOLDER",
+        help="existing CK3 user folder to use instead of the one in Documents",
+    )
+
+
 def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
     from .scenario_cli import DEFAULT_OUTPUT, DEFAULT_SERIES
 
@@ -218,11 +240,9 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="OPTION",
-        help=(
-            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
-            "(repeat for several)"
-        ),
+        help="extra game option, written with '=' (repeat for several)",
     )
+    _add_user_dir(run)
     run.add_argument(
         "--series",
         default=DEFAULT_SERIES,
@@ -249,6 +269,7 @@ def run_scenarios(args: argparse.Namespace) -> int:
             series_name=args.series,
             check_only=args.check,
             failure_save=not args.no_failure_save,
+            user_dir=args.user_dir,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")
@@ -285,11 +306,9 @@ def _add_record_parser(subparsers: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="OPTION",
-        help=(
-            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
-            "(repeat for several)"
-        ),
+        help="extra game option, written with '=' (repeat for several)",
     )
+    _add_user_dir(rec)
     rec.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
 
 
@@ -306,6 +325,7 @@ def run_record(args: argparse.Namespace) -> int:
             options=args.option,
             output=args.output,
             overwrite=args.overwrite,
+            user_dir=args.user_dir,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")

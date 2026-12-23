@@ -18,7 +18,10 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Mod descriptor to enable, ``mod/<name>.mod`` (repeat for several mods).
 ``--ck3-option OPTION``
     Extra command-line option passed to the game (repeat for several).
-    Write it with ``=``: ``--ck3-option=-userdir=<folder>/``.
+    Write it with ``=``: ``--ck3-option=-<option>``.
+``--ck3-user-dir FOLDER``
+    Existing CK3 user folder to use instead of the one in Documents, relative to the
+    rootdir.
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
 ``--ck3-no-failure-capture``
@@ -113,6 +116,7 @@ from puppetking.report import (
 from puppetking.report_html import write_html_report
 from puppetking.run_results import RESULTS_FILE, error_line, write_results
 from puppetking.trace import LogPlace, LogSilence, StepCamera, StepCollector
+from puppetking.user_folder import folder_argument
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -1327,9 +1331,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=[],
         metavar="OPTION",
         help=(
-            "extra command-line option for the game, e.g. "
-            "--ck3-option=-userdir=C:/ck3-test/user/ (repeat for several; "
+            "extra command-line option for the game (repeat for several; "
             "use '=' because a value starting with '-' is refused after a space)"
+        ),
+    )
+    group.addoption(
+        "--ck3-user-dir",
+        type=folder_argument,
+        default=None,
+        metavar="FOLDER",
+        help=(
+            "existing CK3 user folder to use instead of the one in Documents, "
+            "relative to the rootdir"
         ),
     )
     group.addoption(
@@ -1740,6 +1753,13 @@ def ck3_options(pytestconfig: pytest.Config) -> tuple[str, ...]:
     return tuple(pytestconfig.getoption("--ck3-option"))
 
 
+@pytest.fixture(scope="session")
+def ck3_user_dir(pytestconfig: pytest.Config) -> Path | None:
+    """CK3 user folder given with --ck3-user-dir, or None for the one in Documents."""
+    folder = pytestconfig.getoption("--ck3-user-dir")
+    return None if folder is None else pytestconfig.rootpath / folder
+
+
 def _record_junit_properties(request: pytest.FixtureRequest, state: _SessionState) -> None:
     """Write the versions and the save name in the ``--junitxml`` file, if there is one."""
     with suppress(pytest.FixtureLookupError):  # -p no:junitxml
@@ -1757,6 +1777,7 @@ def game(
     ck3_output: Path,
     ck3_mods: tuple[str, ...],
     ck3_options: tuple[str, ...],
+    ck3_user_dir: Path | None,
 ) -> Iterator[Game]:
     """The running game, launched once for the whole session.
 
@@ -1775,6 +1796,8 @@ def game(
     policy = _cleanup_policy(pytestconfig)
     if policy.active:
         extra["cleanup"] = policy
+    if ck3_user_dir is not None:
+        extra["user_dir"] = ck3_user_dir
     try:
         running = Game.launch(
             ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra

@@ -109,10 +109,13 @@ class FakeGame:
         )
 
     @classmethod
-    def launch(cls, save, *, output, mods=(), options=(), series=None, cleanup=None):
+    def launch(
+        cls, save, *, output, mods=(), options=(), series=None, cleanup=None, user_dir=None
+    ):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         cls.series = series
         cls.cleanup = cleanup
+        cls.wanted_user_dir = user_dir
         cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
@@ -388,6 +391,16 @@ def test_fixture_value(ck3_options):
     )
     result.assert_outcomes(passed=1)
     assert fake_game == []
+
+
+def test_user_dir_option(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-user-dir", "user").assert_outcomes(passed=2)
+    assert FakeGame.wanted_user_dir == pytester.path / "user"
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert FakeGame.wanted_user_dir is None
+    result = run("--run-game", "--ck3-save", "s", "--ck3-user-dir=")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
 
 
 def test_game_is_closed_after_a_failure(pytester, run, fake_game):

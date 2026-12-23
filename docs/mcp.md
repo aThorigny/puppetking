@@ -46,7 +46,7 @@ Most clients read a JSON file with this content; your client's documentation say
 
 Clients that add servers from a terminal take the same command: `C:/Path/To/python.exe -m puppetking mcp --save "PK_*" --output C:/ck3-agent/output`.
 
-`CK3_EXE` and `CK3_USER_DIR` work as usual; set them in the client's `env` field. For the strongest separation, use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game): set `CK3_USER_DIR` to its user directory and add `--option=-userdir=` with the **same** folder, such as `--option=-userdir=C:/ck3-test/user/`. The server refuses to start when `-userdir=` names another folder than the one it protects.
+`CK3_EXE` works as usual; set it in the client's `env` field. For the strongest separation, use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game) and give its user folder with `--user-dir`, such as `--user-dir C:/ck3-test/user`. The server refuses to start when the game would use another folder than the one it protects.
 
 Then ask, for example: *"Launch PK_Test_1066_09_15, note the player's gold, run `effect add_gold = 100`, save, and check that the gold went up by 100. Then close the game."*
 
@@ -65,6 +65,7 @@ Then ask, for example: *"Launch PK_Test_1066_09_15, note the player's gold, run 
 | `--idle-minutes N` | `15` | The game is closed when the agent has been silent for this time. |
 | `--call-seconds N` | `40` | Longest wait of one tool call. Keep it below your client's own limit. |
 | `--option OPTION` | none | Extra game option, written with `=`. Repeatable. |
+| `--user-dir FOLDER` | the one in Documents | Existing CK3 user folder for the game and for Puppet King. |
 | `--console-scancode N` | `0x29` | Console key, see [Keyboard Handling](keyboard.md). |
 
 ## Tools

@@ -31,6 +31,7 @@ def launch(
     ocr_language: str = "auto",
     series: Series | None = None,
     cleanup: CleanupPolicy | None = None,
+    user_dir: str | Path | None = None,
 ) -> Game
 ```
 
@@ -50,8 +51,11 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 | `cleanup` | `None` | A [`CleanupPolicy`](#cleanup): delete or compress files of old runs in `output` before the launch. A cleanup that fails is written to `pilot_log.txt` and never stops the run. |
+| `user_dir` | `None` | Existing CK3 user folder to use instead of the one in Documents. The game is launched with `-userdir=<user_dir>/` (`[T]` CK3 1.21.1.1), and the starting save, logs, mods, and guardian backups come from that folder. Cannot be combined with a `-userdir=` option. |
 
-Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
+The launch is refused when the game and Puppet King would not use the same user folder: a `-userdir=` option that names another folder than the one in use, or `CK3_USER_DIR` set to another folder than the default one without `user_dir` or `-userdir=`. Links are followed and case is ignored.
+
+Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
 ### `Game` Attributes
 
@@ -561,7 +565,7 @@ def check_load(
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format, written to `dlc_load.json` (`enabled_mods`, preserving existing `disabled_dlcs`) before launch. Each mod is checked against `<name>|<mod>|Enabled` lines in `logs/debug.log` (`[T]` CK3 1.21.1.1). With `()`, `dlc_load.json` is left as is: the game loads the player's current playset, and no mod is checked. |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. Options starting with `-loadsave` (case-insensitive) are refused with `ValueError`: `check_load` never loads a save. |
 | `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
-| `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
+| `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Two different folders for the game and Puppet King are refused as in [`Game.launch`](#gamelaunch). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
 
 Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space) and protects player files with `Guardian`.
 
@@ -1020,7 +1024,7 @@ Locate `ck3.exe` via `CK3_EXE`, Steam libraries, or the default Steam path.
 def find_user_dir() -> Path
 ```
 
-Locate the CK3 user directory via `CK3_USER_DIR` or Windows Known Folder.
+Locate the CK3 user directory via `CK3_USER_DIR` or Windows Known Folder. The game itself does not read `CK3_USER_DIR`: to launch it with another folder, use `user_dir` of [`Game.launch`](#gamelaunch).
 
 #### `is_game_running`
 
@@ -1497,7 +1501,8 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-save NAME` | Throwaway save to load (name inside `save games`, without `.ck3`). Defaults to `PUPPETKING_TEST_SAVE`. Required with `--run-game`. |
 | `--ck3-output FOLDER` | Folder for saves and guardian backups, relative to the rootdir. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
-| `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
+| `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`). |
+| `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir: `user_dir` of [`Game.launch`](#gamelaunch). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
@@ -1641,13 +1646,13 @@ python -m puppetking restore FOLDER [--apply] [--user-dir FOLDER]
 Put back the player files left by a run that was stopped abruptly; `FOLDER` is its output folder. Without `--apply`, only shows what would be done. Never launches the game. Returns `0` when everything was restored or only shown, or `1` when it was refused or when something could not be restored. See [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ```bash
-python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--series NAME] [--no-failure-save]
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--series NAME] [--no-failure-save]
 ```
 
 Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
-python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--overwrite]
+python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--overwrite]
 ```
 
 Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).

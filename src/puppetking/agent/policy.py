@@ -68,6 +68,7 @@ class Policy:
     max_saves: int = 20
     call_seconds: float = 40
     console_scancode: int = 0x29
+    user_dir: Path | None = None
     _commands: frozenset[str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -96,6 +97,8 @@ class Policy:
                 raise PolicyError(f"the command {command!r} cannot be allowed: {reason}")
             names.add(command.casefold())
         object.__setattr__(self, "output", Path(self.output).resolve())
+        if self.user_dir is not None:
+            object.__setattr__(self, "user_dir", Path(self.user_dir).absolute())
         object.__setattr__(self, "_commands", frozenset(names))
 
     @property

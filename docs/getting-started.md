@@ -39,7 +39,7 @@ python -m puppetking doctor
 
 - **`ck3.exe`**: discovered via `CK3_EXE`, Steam's registry entry (`HKCU\Software\Valve\Steam`) and `libraryfolders.vdf`, or the default Steam install path.
 - **CK3 version**: version of the installed game, with a notice when Puppet King was never measured on it (see [Frequently Asked Questions](faq.md#what-happens-when-crusader-kings-iii-updates)), or `unknown` when it cannot be read.
-- **CK3 user directory**: discovered via `CK3_USER_DIR` or Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`).
+- **CK3 user directory**: discovered via Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`), or `CK3_USER_DIR` when it is set. A notice says when `CK3_USER_DIR` names another folder than the one the game uses by default.
 - **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
 - **`ck3.exe running`**: whether an instance of CK3 is currently open.
 - **Keyboard layout**: active Windows keyboard layout KLID (`GetKeyboardLayoutNameW`).
@@ -48,13 +48,14 @@ python -m puppetking doctor
 
 `doctor` exits with code `0` when both `ck3.exe` and the user directory exist (even if optional `[screen]` dependencies are absent), and `1` otherwise.
 
-If `ck3.exe` or the user directory shows `[MISSING]`, set environment variables before running your script:
+If `ck3.exe` shows `[MISSING]`, set `CK3_EXE` before running your script:
 
 ```powershell
 $env:CK3_EXE = "D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3.exe"
-$env:CK3_USER_DIR = "C:\Users\<you>\Documents\Paradox Interactive\Crusader Kings III"
 python -m puppetking doctor
 ```
+
+If the user directory shows `[MISSING]`, start the game once: it creates the folder. To use another folder, for example for tests, give it to the launch itself: `Game.launch(..., user_dir="C:/ck3-test/user")`, `--user-dir` for the `run`, `record`, and `mcp` commands, or `--ck3-user-dir` with pytest. See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game).
 
 ## Which Saves Work
 

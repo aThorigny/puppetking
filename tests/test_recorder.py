@@ -17,6 +17,7 @@ from puppetking import dates
 from puppetking.debug_log import DebugLog, LogTimeout
 from puppetking.guardian import Guardian
 from puppetking.scenario import load_scenario
+from puppetking.user_folder import UserFolderError, choose_user_folder
 
 START = "1066.9.15"
 PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
@@ -115,11 +116,18 @@ class Session:
         module = types.ModuleType("puppetking.game")
         module.Game = self
         module.PilotError = PilotError
-        module.find_user_dir = lambda: self.user_dir
+        module.launch_user_dir = self.launch_user_dir
         module.save_date = self.read_date
         monkeypatch.setitem(sys.modules, "puppetking.game", module)
         monkeypatch.setattr(recorder.time, "sleep", self.sleep)
         monkeypatch.setattr(recorder.time, "monotonic", lambda: self.clock)
+
+    def launch_user_dir(self, wanted, options):
+        usual = self.tmp_path / "user"
+        try:
+            return choose_user_folder(wanted, options, find=lambda: usual, default=lambda: usual)
+        except UserFolderError as exc:
+            raise PilotError(str(exc)) from None
 
     @staticmethod
     def read_date(path) -> str:
@@ -197,6 +205,22 @@ def test_player_files_go_through_the_guardian(session):
     assert (session.tmp_path / "results" / "gold_recording" / "mine.ck3").is_file()
     assert (session.user_dir / "console_history.txt").read_text(encoding="utf-8") == "observe\n"
     assert "Save made while recording" in session.out.getvalue()
+
+
+def test_the_chosen_user_folder_is_followed_and_kept_in_a_script(session):
+    session.target = session.tmp_path / "gold.py"
+    usual, session.user_dir = session.user_dir, session.user_dir.rename(session.tmp_path / "other")
+    usual.mkdir()
+    assert session.record("observe", user_dir=str(session.user_dir)) == 0
+    assert session.launches[0]["user_dir"] == str(session.user_dir)
+    assert f"user_dir={session.user_dir.as_posix()!r}" in session.text
+
+
+@pytest.mark.parametrize("kwargs", [{"user_dir": "missing"}, {"options": ["-userdir=x/"]}])
+def test_a_user_folder_that_cannot_be_used_launches_nothing(session, kwargs):
+    assert session.record(**kwargs) == recorder.EXIT_REFUSED
+    assert session.launches == []
+    assert "The game was not launched" in session.err.getvalue()
 
 
 def test_second_recording_keeps_the_saves_of_the_first(session):
@@ -395,7 +419,7 @@ def test_command_line(monkeypatch, capsys):
 
     monkeypatch.setattr(recorder, "record", fake)
     argv = ["record", "a.py", "--save", "s", "--mod", "mod/a.mod", "--mod", "mod/b.mod", "--ai"]
-    assert main([*argv, "--option=-x", "--overwrite"]) == 0
+    assert main([*argv, "--option=-x", "--overwrite", "--user-dir", "u"]) == 0
     assert calls == [
         (
             ("a.py",),
@@ -406,6 +430,7 @@ def test_command_line(monkeypatch, capsys):
                 "options": ["-x"],
                 "output": "puppetking-results",
                 "overwrite": True,
+                "user_dir": "u",
             },
         )
     ]

@@ -10,6 +10,7 @@ import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +21,7 @@ from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
 from puppetking import load_check
 from puppetking import safe_move
+from puppetking.__main__ import main
 from puppetking.debug_log import DebugLog, LogSilent, LogTimeout
 from puppetking.game import (
     Game,
@@ -259,7 +261,7 @@ def test_launch_is_watched_before_any_player_file_changes(tmp_path, monkeypatch,
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     _write(user_dir / "dlc_load.json", "{}")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     fake_start = game_mod.restore_watch.start
@@ -304,7 +306,7 @@ def test_launch_backs_up_loaded_save_before_starting(tmp_path, monkeypatch):
     save = user_dir / "save games" / "my_save.ck3"
     _write(save, "meta_date=1066.9.15\n")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     seen_copies: dict[str, str] = {}
@@ -333,7 +335,7 @@ def test_launch_refuses_if_previous_run_not_restored(tmp_path, monkeypatch):
     backups = output / "_guardian_backup"
     Guardian(user_dir, backups).protect()
     _write(user_dir / "save games" / "autosave.ck3", "run")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     popen_calls = []
@@ -356,7 +358,7 @@ def test_launch_mods_writes_dlc_load_after_backup(tmp_path, monkeypatch):
     dlc_orig = {"enabled_mods": [], "disabled_dlcs": ["dlc/dlc001.dlc"]}
     _write(user_dir / "dlc_load.json", json.dumps(dlc_orig, indent=2))
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -392,7 +394,7 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
     )
     _write(user_dir / "dlc_load.json", dlc_orig_text)
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -419,7 +421,7 @@ def test_launch_that_fails_before_the_game_puts_the_mod_list_back(
     if mod_list is not None:
         dlc_load.write_text(mod_list, encoding="latin-1")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     error = KeyboardInterrupt() if step == "ctrl_c" else OSError(errno.ENOSPC, "disk full")
@@ -457,7 +459,7 @@ def test_ctrl_c_just_after_the_game_started_keeps_the_backup(
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     started = []
 
@@ -487,7 +489,7 @@ def test_launch_keeps_the_backup_when_the_mod_list_cannot_be_put_back(tmp_path, 
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     _write(user_dir / "dlc_load.json", "{}")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -566,7 +568,7 @@ def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypa
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -617,7 +619,7 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -1554,7 +1556,7 @@ def test_console_scancode_override(tmp_path, monkeypatch):
 def test_console_scancode_rejects_out_of_range(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1571,7 +1573,7 @@ def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
     save = user_dir / "save games" / "ironman_save.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"SAV01030123456700000100\n\x00\x01\xff\xfePK\x03\x04binary_ironman")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1584,7 +1586,7 @@ def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
 def test_launch_refuses_output_inside_save_games(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1598,7 +1600,7 @@ def test_launch_refuses_low_disk_space(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     save = user_dir / "save games" / "my_save.ck3"
     _write(save, "meta_date=1066.9.15\n" + ("x" * 1000))
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1630,7 +1632,7 @@ class _FakeAliveProcessWithWait:
 def test_launch_unknown_mouse_policy_does_not_launch(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1653,7 +1655,7 @@ def test_background_restores_foreground(tmp_path, monkeypatch, background):
     output = (tmp_path / f"output_{background}").resolve()
     debug_log_path = user_dir / "logs" / "debug.log"
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -2163,7 +2165,7 @@ def test_launch_skips_preexisting_error_log(tmp_path, monkeypatch):
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -4058,7 +4060,7 @@ def test_timing_launch_success_and_missing_mod(tmp_path, monkeypatch):
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "out_ok").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -4112,7 +4114,7 @@ def test_timing_launch_success_and_missing_mod(tmp_path, monkeypatch):
     _write(user_dir_fail / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     debug_log_fail = user_dir_fail / "logs" / "debug.log"
     output_fail = (tmp_path / "out_fail").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir_fail))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir_fail)
 
     sleep_calls_fail = {"n": 0}
 
@@ -4270,7 +4272,7 @@ def test_timing_save_field_strips_subfolders_for_launch_and_reload(tmp_path, mon
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "out_sub").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -4351,7 +4353,7 @@ def test_timing_launch_closes_game_if_timing_setup_raises(tmp_path, monkeypatch)
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     output = (tmp_path / "out_setup_err").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -4927,7 +4929,7 @@ def _setup_simulated_launch(
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
@@ -5062,7 +5064,7 @@ def test_launch_kinds_00_and_02_without_meta_date_refused(tmp_path, monkeypatch,
     save = user_dir / "save games" / f"bad_{kind}.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(f"SAV01{kind}0123456700000010\nmeta_data={{}}\n".encode("ascii"))
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -5077,7 +5079,7 @@ def test_launch_refuses_unsupported_save_kind_05(tmp_path, monkeypatch):
     save = user_dir / "save games" / "kind05.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"SAV01050123456700000000\nPK\x03\x04\x00\xff")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -5092,7 +5094,7 @@ def test_launch_refuses_non_ck3_file_without_header_or_meta_date(tmp_path, monke
     save = user_dir / "save games" / "not_a_save.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"\x00\x01\xff\xfenot_a_ck3_save_payload")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -5446,7 +5448,7 @@ def _old_run(output: Path, monkeypatch, *names: str) -> None:
 def _prepare_launch(tmp_path, monkeypatch) -> Path:
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "missing_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     return (tmp_path / "out").resolve()
@@ -5503,3 +5505,87 @@ def test_launch_with_cleanup_and_no_output_yet(tmp_path, monkeypatch):
     output = _prepare_launch(tmp_path, monkeypatch)
     with pytest.raises(PilotError, match="failed to launch"):
         Game.launch("my_save", output=output, cleanup=CleanupPolicy(max_runs=1))
+
+
+# --- One user folder for the game and for Puppet King ------------------------
+
+
+@pytest.fixture
+def two_folders(tmp_path, monkeypatch):
+    """The usual folder and another one, with the same names of files; the game never starts."""
+    folders = tmp_path / "usual", tmp_path / "other user"
+    for folder in folders:
+        _write(folder / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+        _write(folder / "save games" / "autosave.ck3", folder.name)
+        _write(folder / "dlc_load.json", "{}")
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: folders[0])
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(game_mod.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    return SimpleNamespace(usual=folders[0], other=folders[1], calls=calls)
+
+
+@pytest.mark.parametrize("way", ["user_dir", "option and variable"])
+def test_game_guardian_and_restore_use_the_same_folder(two_folders, tmp_path, monkeypatch, way):
+    other, output = two_folders.other, tmp_path / "out"
+    option = f"-userdir={other.as_posix()}/"
+    kwargs = {"user_dir": other} if way == "user_dir" else {"options": (option,)}
+    if way != "user_dir":
+        monkeypatch.setenv("CK3_USER_DIR", str(other))
+
+    class Killed(BaseException):
+        """Python stops while the game runs: nothing is restored."""
+
+    def popen(args, **_):
+        two_folders.calls.append(args)
+        assert json.loads((other / "dlc_load.json").read_text())["enabled_mods"] == ["mod/a.mod"]
+        _write(other / "save games" / "autosave.ck3", "run")
+        raise Killed
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: bool(two_folders.calls))
+    with pytest.raises(Killed):
+        Game.launch("my_save", output=output, mods=("mod/a.mod",), **kwargs)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    assert [arg for arg in two_folders.calls[0] if "userdir" in arg] == [option]
+    monkeypatch.delenv("CK3_USER_DIR", raising=False)
+    snapshot = output / "_guardian_backup" / "snapshot.json"
+    data = json.loads(snapshot.read_text(encoding="utf-8"))
+    assert data["user_dir"] == str(other)
+    data["session"] = None  # that Python is this one, still alive
+    snapshot.write_text(json.dumps(data), encoding="utf-8")
+
+    command = ["restore", str(output), "--apply"]
+    assert main(command) == 1  # not the usual folder: it has to be named
+    assert main([*command, "--user-dir", str(two_folders.usual)]) == 1
+    assert (other / "save games" / "autosave.ck3").read_text() == "run"
+    assert main([*command, "--user-dir", str(other)]) == 0
+    assert (other / "save games" / "autosave.ck3").read_text() == other.name
+    assert (other / "dlc_load.json").read_text() == "{}"
+    assert (two_folders.usual / "save games" / "autosave.ck3").read_text() == "usual"
+    assert (two_folders.usual / "dlc_load.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("variable", [False, True])
+def test_launch_refuses_a_folder_the_game_would_not_use(
+    two_folders, tmp_path, monkeypatch, variable
+):
+    options = () if variable else (f"-userdir={two_folders.other}/",)
+    if variable:
+        monkeypatch.setenv("CK3_USER_DIR", str(two_folders.other))
+    with pytest.raises(PilotError) as caught:
+        Game.launch("my_save", output=tmp_path / "out", options=options)
+    message = str(caught.value)
+    assert str(two_folders.other) in message and str(two_folders.usual) in message
+    assert "user_dir" in message
+    assert two_folders.calls == [] and not (tmp_path / "out").exists()
+
+
+def test_launch_refuses_two_choices_and_a_missing_folder(two_folders, tmp_path):
+    other = two_folders.other
+    with pytest.raises(ValueError, match="cannot be used together"):
+        Game.launch("my_save", output=tmp_path, user_dir=other, options=(f"-userdir={other}/",))
+    with pytest.raises(PilotError, match="not found"):
+        Game.launch("my_save", output=tmp_path, user_dir=other / "missing")
+    assert two_folders.calls == [] and not (other / "missing").exists()

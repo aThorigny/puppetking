@@ -311,6 +311,7 @@ def record(
     options: Sequence[str] = (),
     output: str | Path = DEFAULT_OUTPUT,
     overwrite: bool = False,
+    user_dir: str | Path | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -327,10 +328,14 @@ def record(
         err.write(f"{refusal}\nThe game was not launched.\n")
         return EXIT_REFUSED
 
-    from .game import Game, find_user_dir, save_date
+    from .game import Game, PilotError, launch_user_dir, save_date
 
-    user_dir = find_user_dir()
-    problems = _setup_problems(save, mods, user_dir)
+    try:
+        folder_in_use, _ = launch_user_dir(user_dir, options)
+    except (PilotError, ValueError) as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_REFUSED
+    problems = _setup_problems(save, mods, folder_in_use)
     if problems:
         err.write("\n".join(problems) + "\nThe game was not launched.\n")
         return EXIT_REFUSED
@@ -345,9 +350,10 @@ def record(
         version=__version__,
         day=time.strftime("%Y-%m-%d"),
         finished=False,
+        user_dir=None if user_dir is None else folder_in_use.as_posix(),
     )
     _say(out, "Starting the game. Wait for the message that says you can type.")
-    history = HistoryFollower(user_dir / "console_history.txt")
+    history = HistoryFollower(folder_in_use / "console_history.txt")
     with _ctrl_c() as stop:
         try:
             game = Game.launch(
@@ -357,6 +363,7 @@ def record(
                 mods=header.mods,
                 options=tuple(options),
                 background=False,
+                user_dir=user_dir,
             )
         except Exception as exc:  # noqa: BLE001 - shown to the person, nothing to record
             err.write(f"The game did not start: {exc}\n")
