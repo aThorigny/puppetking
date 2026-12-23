@@ -593,8 +593,9 @@ def test_only_a_save_of_a_subfolder_has_its_copy_elsewhere(tmp_path):
     def copies(name: str) -> set[str]:
         guardian = Guardian(user_dir, tmp_path / f"backups {name.replace('/', ' ')}")
         guardian.protect(loaded_save=saves / f"{name}.ck3")
-        found = guardian.backup_dir.rglob("*")
-        return {p.relative_to(guardian.backup_dir).as_posix() for p in found if p.is_file()}
+        found = [p for p in guardian.backup_dir.rglob("*") if p.is_file()]
+        guardian.discard()
+        return {p.relative_to(guardian.backup_dir).as_posix() for p in found}
 
     usual = {"snapshot.json", "root/pdx_settings.txt", "save games/autosave.ck3"}
     assert copies("campaign") == usual | {"save games/campaign.ck3"}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ import pytest
 from puppetking import __main__ as cli_mod
 from puppetking import extras as extras_mod
 from puppetking import game as game_mod
+from puppetking import leftovers
+from puppetking.guardian import Guardian
 from puppetking.measured_versions import describe_version
 
 
@@ -142,3 +145,30 @@ def test_doctor_reports_a_folder_the_game_would_not_use(tmp_path, monkeypatch, s
     else:
         assert len(lines) == 1 and lines[0].startswith("[NOTICE ]")
         assert str(usual) in lines[0] and str(other) in lines[0] and "--user-dir" in lines[0]
+
+
+def test_doctor_lists_the_files_to_put_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(game_mod, "find_exe", lambda: tmp_path / "binaries" / "ck3.exe")
+    monkeypatch.setattr(game_mod, "find_user_dir", lambda: tmp_path)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    def lines() -> list[str]:
+        buf = io.StringIO()
+        cli_mod.run_doctor(out=buf)
+        return [line for line in buf.getvalue().splitlines() if "files to put back" in line]
+
+    assert lines() == ["[INFO   ] files to put back: none"]
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "out" / "_guardian_backup")
+    guardian.protect()
+    (record,) = leftovers.folder().glob("*.json")
+    (line,) = lines()  # its session is this process
+    assert line.startswith("[INFO   ]") and str(guardian.backup_dir) in line
+
+    text = record.read_text(encoding="utf-8")
+    data = json.loads(text) | {"session": {"pid": 2**22 + 5, "start": 1.0}}
+    record.write_text(json.dumps(data), encoding="utf-8")
+    (leftovers.folder() / "damaged.json").write_text("{", encoding="utf-8")
+    first, second = sorted(lines())
+    assert first.startswith("[NOTICE ]") and second.startswith("[NOTICE ]")
+    assert "puppetking restore" in first + second and "damaged.json" in first + second
+    assert record.exists()  # doctor changes nothing

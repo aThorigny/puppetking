@@ -29,6 +29,12 @@ def _no_discord_webhook(monkeypatch):
     monkeypatch.delenv("PUPPETKING_DISCORD_WEBHOOK", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _own_app_data(monkeypatch, tmp_path_factory):
+    """Keep the timings and the session records of this computer out of the tests."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("appdata")))
+
+
 class FakeWatcher:
     """Stands for the process that restores the files after a sudden stop."""
 

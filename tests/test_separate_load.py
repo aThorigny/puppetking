@@ -105,7 +105,8 @@ def test_load_never_writes_to_the_player_folder(player, tmp_path, monkeypatch):
     before = _tree(player)
     seen = {}
 
-    def _check_load(*, output, mods, timeout, user_dir):
+    def _check_load(*, output, mods, timeout, user_dir, temporary_user_dir):
+        assert temporary_user_dir
         seen.update(mods=mods, timeout=timeout, list=read_playset(user_dir))
         logs = user_dir / "logs"
         logs.mkdir()

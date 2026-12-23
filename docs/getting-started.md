@@ -42,6 +42,7 @@ python -m puppetking doctor
 - **CK3 user directory**: discovered via Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`), or `CK3_USER_DIR` when it is set. A notice says when `CK3_USER_DIR` names another folder than the one the game uses by default.
 - **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
 - **`ck3.exe running`**: whether an instance of CK3 is currently open.
+- **Files to put back**: runs that were stopped before they restored your files, with the command that does it (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)). A new run is refused until then.
 - **Keyboard layout**: active Windows keyboard layout KLID (`GetKeyboardLayoutNameW`).
 - **Optional `[screen]` packages**: installation status and version of `pillow`, `numpy`, `windows-capture`, and `winocr`.
 - **Environment versions**: Puppet King, Python, and Windows versions.

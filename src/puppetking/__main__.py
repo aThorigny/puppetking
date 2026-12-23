@@ -16,7 +16,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
+from . import __version__, cleanup_cli, compare_runs, game, leftovers, mod_cli, restore_cli
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
@@ -105,6 +105,12 @@ def run_doctor(out: TextIO | None = None) -> int:
         emit("INFO", "ck3.exe running", "yes" if game.is_game_running() else "no")
     except game.PilotError as exc:
         emit("NOTICE", "ck3.exe running", f"unknown: {exc}")
+    stopped = leftovers.find().leftovers
+    for item in stopped:
+        status = "NOTICE" if item.process is None else "INFO"
+        emit(status, "files to put back", item.problem)
+    if not stopped:
+        emit("INFO", "files to put back", "none")
     emit("INFO", "keyboard layout", _keyboard_layout_name())
 
     for dist_name, module_name in _OPTIONAL_DEPS:

@@ -345,7 +345,7 @@ def test_launch_refuses_if_previous_run_not_restored(tmp_path, monkeypatch):
         raise AssertionError("Popen must not be called")
 
     monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(PilotError, match="were not put back"):
         Game.launch("my_save", output=output)
     assert popen_calls == []
     assert (backups / "snapshot.json").is_file()
@@ -5589,3 +5589,61 @@ def test_launch_refuses_two_choices_and_a_missing_folder(two_folders, tmp_path):
     with pytest.raises(PilotError, match="not found"):
         Game.launch("my_save", output=tmp_path, user_dir=other / "missing")
     assert two_folders.calls == [] and not (other / "missing").exists()
+
+
+# --- Files left by an earlier run ----------------------------------------------
+
+
+def _earlier_run(tmp_path, output: Path) -> Guardian:
+    """A run into another folder that ended without restoring the files."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "earlier" / "_guardian_backup")
+    guardian.protect()
+    _write(tmp_path / "ck3" / "dlc_load.json", "mods of the earlier run")
+    assert guardian.backup_dir.parent != output
+    return guardian
+
+
+def test_launch_refuses_while_another_folder_has_files_to_put_back(tmp_path, monkeypatch):
+    from puppetking.cleanup import CleanupPolicy
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    _old_run(output, monkeypatch, "a.ck3", "b.ck3")
+    earlier = _earlier_run(tmp_path, output)
+    for save in ("my_save", "lost_with_the_earlier_run"):
+        with pytest.raises(PilotError, match="were not put back") as exc_info:
+            Game.launch(save, output=output, cleanup=CleanupPolicy(max_runs=1))
+        assert str(earlier.backup_dir) in str(exc_info.value)
+    assert (output / "a.ck3").is_file() and not (output / "_guardian_backup").exists()
+
+    assert earlier.restore(earlier.backup_dir.parent).unrestored == []
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output)
+
+
+def test_launch_refuses_a_run_stopped_since_the_first_look(tmp_path, monkeypatch):
+    output = _prepare_launch(tmp_path, monkeypatch)
+    monkeypatch.setattr(game_mod, "refuse_leftovers", lambda user_dir: None)
+    _earlier_run(tmp_path, output)
+    with pytest.raises(PilotError, match="were not put back"):
+        Game.launch("my_save", output=output)
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_goes_on_after_another_save_was_modified(tmp_path, monkeypatch):
+    output = _prepare_launch(tmp_path, monkeypatch)
+    campaign = tmp_path / "ck3" / "save games" / "campaign.ck3"
+    _write(campaign, "campaign")
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), _earlier_run(tmp_path, output),
+        tmp_path / "earlier", "1066.9.15",
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: None)
+    _write(campaign, "modified")
+    report = game.close()
+    assert report.anomalies == ["save modified without backup: campaign.ck3"]
+    log = (tmp_path / "earlier" / "pilot_log.txt").read_text(encoding="utf-8")
+    assert f"the backup is kept in {game.guardian.backup_dir}" in log
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output)
+    with pytest.raises(FileExistsError, match="move or delete that folder"):
+        Game.launch("my_save", output=tmp_path / "earlier")
