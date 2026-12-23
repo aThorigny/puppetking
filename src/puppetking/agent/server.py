@@ -615,38 +615,47 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="mouse loans, needed only to reload the starting save; default: keyboard_only",
     )
     parser.add_argument(
-        "--max-days", type=int, default=365, help="in-game days per call; default: 365"
+        "--max-days", type=int, metavar="N", default=365, help="in-game days per call; default: 365"
     )
     parser.add_argument(
-        "--max-saves", type=int, default=20, help="saves written per session; default: 20"
+        "--max-saves",
+        type=int,
+        metavar="N",
+        default=20,
+        help="saves written per session; default: 20",
     )
     parser.add_argument(
         "--max-minutes",
         type=float,
+        metavar="N",
         default=120,
         help="the game is closed after this time; default: 120",
     )
     parser.add_argument(
         "--idle-minutes",
         type=float,
+        metavar="N",
         default=15,
         help="the game is closed when the agent is silent for this time; default: 15",
     )
     parser.add_argument(
         "--call-seconds",
         type=float,
+        metavar="N",
         default=40,
         help="longest wait of one tool call, below the client's own limit; default: 40",
     )
     parser.add_argument(
-        "--ck3-option",
+        "--option",
         action="append",
         default=[],
         metavar="OPTION",
-        help="extra ck3.exe option, such as --ck3-option=-userdir=C:/ck3-test/user/",
+        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
+        "(repeat for several)",
     )
     parser.add_argument(
         "--console-scancode",
+        metavar="CODE",
         type=lambda value: int(value, 0),
         default=0x29,
         help="hardware code of the console key; default: 0x29",
@@ -660,7 +669,7 @@ def policy_from(args: argparse.Namespace) -> Policy:
         saves=tuple(args.save),
         mods=tuple(args.mod),
         commands=tuple(dict.fromkeys((*DEFAULT_COMMANDS, *args.allow_command))),
-        game_options=tuple(args.ck3_option),
+        game_options=tuple(args.option),
         mouse=args.mouse,
         max_days=args.max_days,
         max_session_minutes=args.max_minutes,

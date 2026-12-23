@@ -187,27 +187,40 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         "run",
         help="Run no-code scenario files (*.ck3test.toml) in the game",
     )
-    run.add_argument("files", nargs="+", help="scenario file, or folder of scenario files")
+    run.add_argument(
+        "files", nargs="+", metavar="FILE", help="scenario file, or folder of scenario files"
+    )
     run.add_argument(
         "--check",
         action="store_true",
         help="only check the files, without launching the game",
     )
-    run.add_argument("--save", default=None, help="starting save, instead of the one in the files")
+    run.add_argument(
+        "--save",
+        default=None,
+        metavar="NAME",
+        help="starting save, without .ck3, instead of the one in the files",
+    )
     run.add_argument(
         "--output",
         default=DEFAULT_OUTPUT,
+        metavar="FOLDER",
         help=f"folder for the reports and saves (default: {DEFAULT_OUTPUT})",
     )
     run.add_argument(
         "--option",
         action="append",
         default=[],
-        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/",
+        metavar="OPTION",
+        help=(
+            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
+            "(repeat for several)"
+        ),
     )
     run.add_argument(
         "--series",
         default=DEFAULT_SERIES,
+        metavar="NAME",
         help=f"series name in the timing journal (default: {DEFAULT_SERIES})",
     )
     run.add_argument(
@@ -243,25 +256,33 @@ def _add_record_parser(subparsers: argparse._SubParsersAction) -> None:
         "record",
         help="Launch the game and write a test from the commands you type in its console",
     )
-    rec.add_argument("file", help="file to write: <name>.ck3test.toml, or <name>.py")
-    rec.add_argument("--save", required=True, help="starting save, without .ck3")
+    rec.add_argument(
+        "file", metavar="FILE", help="file to write: <name>.ck3test.toml, or <name>.py"
+    )
+    rec.add_argument("--save", required=True, metavar="NAME", help="starting save, without .ck3")
     rec.add_argument(
         "--mod",
         action="append",
         default=[],
-        help="mod to enable, e.g. mod/my_mod.mod (repeat for several)",
+        metavar="mod/NAME.mod",
+        help="mod to enable (repeat for several)",
     )
     rec.add_argument("--ai", action="store_true", help="let the AI characters act")
     rec.add_argument(
         "--output",
         default=DEFAULT_OUTPUT,
+        metavar="FOLDER",
         help=f"folder for the saves made while recording (default: {DEFAULT_OUTPUT})",
     )
     rec.add_argument(
         "--option",
         action="append",
         default=[],
-        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/",
+        metavar="OPTION",
+        help=(
+            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
+            "(repeat for several)"
+        ),
     )
     rec.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
 
@@ -299,41 +320,51 @@ def main(argv: list[str] | None = None) -> int:
     args_in = sys.argv[1:] if argv is None else argv
     if args_in[:1] == ["mcp"]:  # its options are declared by the optional module
         return run_mcp(args_in[1:])
-    parser = argparse.ArgumentParser(prog="python -m puppetking")
-    subparsers = parser.add_subparsers(dest="command")
+    parser = argparse.ArgumentParser(
+        prog="python -m puppetking",
+        description="Test mods and run experiments in the real Crusader Kings III.",
+        epilog=(
+            "Start with 'doctor'. 'python -m puppetking COMMAND --help' shows the options of a "
+            "command. Guides: https://github.com/aThorigny/puppetking/blob/main/docs/README.md"
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND", title="commands")
     subparsers.add_parser(
         "doctor",
         help=(
-            "Check CK3 paths, keyboard layout, and optional dependencies "
-            "without launching the game"
+            "Check CK3 paths, keyboard layout, and optional dependencies without launching the game"
         ),
     )
     est = subparsers.add_parser(
         "estimate",
         help="Estimate a series duration from past runs (never launches the game)",
     )
-    est.add_argument("--series", required=True, help="series name")
+    est.add_argument("--series", required=True, metavar="NAME", help="series name")
     est.add_argument(
         "--scenario",
         action="append",
         default=None,
+        metavar="NAME",
         help="scenario name (repeat for several); default: those of the last run",
     )
-    est.add_argument("--journal", default=None, help="timing journal path")
+    est.add_argument("--journal", default=None, metavar="FILE", help="timing journal path")
     tim = subparsers.add_parser(
         "timings",
         help="Export the timing journal (never launches the game)",
     )
     tim.add_argument("--csv", action="store_true", required=True, help="export as CSV")
-    tim.add_argument("--journal", default=None, help="timing journal path")
+    tim.add_argument("--journal", default=None, metavar="FILE", help="timing journal path")
     tim.add_argument(
-        "--output", default=None, help="CSV file to write (UTF-8 with BOM); default: stdout"
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="CSV file to write (UTF-8 with BOM); default: stdout",
     )
     sta = subparsers.add_parser(
         "status",
         help="Show the progress of a running series from its output folder",
     )
-    sta.add_argument("folder", help="series output folder (holds status.json)")
+    sta.add_argument("folder", metavar="FOLDER", help="series output folder (holds status.json)")
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
     cleanup_cli.add_commands(subparsers)

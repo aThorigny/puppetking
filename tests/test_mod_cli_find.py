@@ -193,10 +193,10 @@ def test_kept_mod_and_needed_mod(player, monkeypatch, capsys):
     with open(player / "mod" / "m4.mod", "a", encoding="utf-8") as f:
         f.write('dependencies={ "Mod m2" "Mod gone" }\n')
     loader = _use(monkeypatch, Loader("m4"))
-    code, out, err = _run(capsys, "--keep", "mod/m0.mod")
+    code, out, err = _run(capsys, "--always-load", "mod/m0.mod")
     assert code == 0
     assert "Mod m4 asks for 'Mod gone', which is not in the mod list" in err
-    assert "Mod m0 (mod/m0.mod) [--keep]" in out
+    assert "Mod m0 (mod/m0.mod) [--always-load]" in out
     assert "Mod m2 (mod/m2.mod)" in out
     assert loader.lists[1] == ["mod/m0.mod"]
 
@@ -204,7 +204,7 @@ def test_kept_mod_and_needed_mod(player, monkeypatch, capsys):
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        (("--keep", "mod/none.mod"), "not in the list"),
+        (("--always-load", "mod/none.mod"), "not in the list"),
         (("--without", "mod/none.mod"), "not in the list"),
         (("--error", "[10:00:00] "), "needs a text"),
         (("--output", "player/mod"), "cannot be inside"),

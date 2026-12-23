@@ -145,7 +145,7 @@ You can give several files, or a folder. All files are checked before the first 
 |---|---|
 | `--check` | Only check the files. Does not launch the game. |
 | `--save NAME` | Starting save to use instead of the one in the files. |
-| `--output DIR` | Folder for the reports and saves. Default: `puppetking-results`. |
+| `--output FOLDER` | Folder for the reports and saves. Default: `puppetking-results`. |
 | `--option=OPTION` | Extra option for the game, for example to use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--series NAME` | Name under which the durations are kept, for the [time estimates](timing.md). Default: `scenarios`. |
 | `--no-failure-save` | Do not save the game when a scenario fails. |

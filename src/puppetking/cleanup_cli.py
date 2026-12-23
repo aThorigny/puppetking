@@ -28,7 +28,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
             "unchanged since are concerned; the most recent run is always kept."
         ),
     )
-    clean.add_argument("folder", help="output folder of the runs")
+    clean.add_argument("folder", metavar="FOLDER", help="output folder of the runs")
     clean.add_argument(
         "--max-runs", type=int, default=None, metavar="N", help="keep the last N runs"
     )
@@ -63,9 +63,14 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
     unpack = subparsers.add_parser(
         "unpack", help="Write back the save held in a .ck3.gz archive (the archive is kept)"
     )
-    unpack.add_argument("archive", help="archive made by 'clean --compress'")
     unpack.add_argument(
-        "--output", default=None, help="save to write (default: next to the archive)"
+        "archive", metavar="ARCHIVE", help="archive made by 'clean --compress'"
+    )
+    unpack.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="save to write (default: next to the archive)",
     )
 
 
