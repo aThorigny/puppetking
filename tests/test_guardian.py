@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -644,6 +645,28 @@ def test_protect_waits_for_the_deletion_of_an_earlier_backup(tmp_path, monkeypat
     with file_lock(lock_path(guardian.backup_dir), {}, 0), pytest.raises(RestoreBusy):
         guardian.protect()
     guardian.protect()
+
+
+def test_the_backup_of_a_read_only_file_is_deleted(tmp_path, monkeypatch):
+    settings = tmp_path / "ck3" / "pdx_settings.txt"
+    _write(settings, "settings")
+    settings.chmod(stat.S_IREAD)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect()
+    copy = tmp_path / "backups" / "root" / "pdx_settings.txt"
+    seen = []
+    real_rmtree = guardian_mod.shutil.rmtree
+
+    def _rmtree(path, **kwargs):  # only Windows needs the copy to be writable
+        seen.append(bool(copy.stat().st_mode & stat.S_IWRITE))
+        real_rmtree(path, **kwargs)
+
+    monkeypatch.setattr(guardian_mod.shutil, "rmtree", _rmtree)
+    guardian.restore(tmp_path / "output")
+    assert guardian.discard()
+    assert seen == [True] and not (tmp_path / "backups").exists()
+    assert not settings.stat().st_mode & stat.S_IWRITE  # the player's file stays as it was
+    settings.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_discard_deletes_the_snapshot_first(tmp_path, monkeypatch):

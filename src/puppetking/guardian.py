@@ -225,6 +225,12 @@ def _is_file(path: Path) -> bool:
     return stat.S_ISREG(_mode(path))
 
 
+def _allow_changes(path: Path) -> None:
+    """Remove the read-only mark: Windows neither replaces nor deletes such a file."""
+    with suppress(OSError):
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+
+
 def _plain(path: str | Path) -> str:
     """Return ``path`` in the form used to compare paths, without reading the disk."""
     return os.path.normcase(os.path.abspath(path))
@@ -392,6 +398,7 @@ class Guardian:
             bucket = buckets.get(src.parent, LOADED_DIR)
             dest = self.backup_dir / bucket / src.name
             dest.parent.mkdir(parents=True, exist_ok=True)
+            _allow_changes(dest)  # left by an earlier run, if any
             shutil.copy2(src, dest)
             self._copies[src] = dest
         me = ProcessId.current()
@@ -525,6 +532,8 @@ class Guardian:
                 if not tries:
                     return False
                 time.sleep(0.1)
+        for copy in (*self._copies.values(), *self._shared.values()):
+            _allow_changes(copy)
         shutil.rmtree(self.backup_dir, ignore_errors=True)
         return True
 
