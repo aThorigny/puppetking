@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from .paradox_text import (
+    _STRING,
     _TOK_BAD,
     _TOK_LBRACE,
     _TOK_OP,
@@ -34,8 +35,7 @@ __all__ = [
 # Interesting bytes while skipping a nested block: braces, strings, and comments.
 _SKIP_RE = re.compile(rb'[{}"#]')
 
-# Quoted string without possessive quantifiers (early Python 3.11 compatibility).
-_STRING_RE = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_STRING_RE = re.compile(_STRING, re.DOTALL)
 
 
 @dataclass(frozen=True, slots=True)
