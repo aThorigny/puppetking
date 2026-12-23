@@ -8,6 +8,20 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+A small release with fixes only. Everyone who uses 0.3.0 should upgrade.
+
+### Security
+
+- `Guardian.resume` and the MCP server only restore the files that Puppet King looks after, and refuse any other backup. With an earlier version, do not restore a results folder that comes from someone else, and do not put one in the output folder of the MCP server.
+- A small zip save that unpacks to an unreasonable size is refused, and long runs of blanks in a save no longer use a lot of memory.
+
+### Fixed
+
+- In a scenario file, `equals` no longer accepts a close number: `equals = 50331701` passed when the save held `50331700`. A test that passed by mistake can now fail.
+- `report.md` no longer shows your home folder, and so your Windows user name, in test names and commands. An odd character in an error no longer prevents the report from being written.
+
 ## [0.3.0] - 2026-12-23
 
 Tests without writing code, a report you can replay step by step, saves you can read and check, and tools to find which mods reproduce an error. Your own saves are also better protected: upgrading from 0.2.0 is recommended.
@@ -190,7 +204,8 @@ First public release.
 - Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
 - GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
 
-[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/aThorigny/puppetking/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/aThorigny/puppetking/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aThorigny/puppetking/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aThorigny/puppetking/compare/v0.1.0...v0.1.1
