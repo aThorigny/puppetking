@@ -82,6 +82,7 @@ const TEXT = {
     help: "Fix the cause, then run the tests again. Tests that needed the game could not run.",
     noTest: "No test ran.",
   },
+  logSilence: (when) => `debug.log was ${when}`,
   noTestRecorded: "No test was recorded in this run.",
   sections: {
     disk: "Disk space",

@@ -91,7 +91,7 @@ header dd { font-weight: 600; overflow-wrap: anywhere; }
 main { padding-block: 24px 56px; }
 
 /* List of tests */
-.controls { margin-bottom: 8px; }
+.log-silence, .controls { margin-bottom: 8px; }
 #search {
   flex: 1 1 220px;
   min-height: 40px;
