@@ -650,19 +650,21 @@ class Guardian:
         """
         mod_list = self.user_dir / "dlc_load.json"
         try:
-            if mod_list.name in self._absent:
-                mod_list.unlink(missing_ok=True)
-            else:
-                copy = self.backup_dir / "root" / mod_list.name
-                if not mod_list.exists() or _fingerprint(mod_list) != _fingerprint(copy):
-                    shutil.copy2(copy, mod_list)
+            # The process that watches over the backup may be writing its name in it.
+            with self.locked():
+                if mod_list.name in self._absent:
+                    mod_list.unlink(missing_ok=True)
+                else:
+                    copy = self.backup_dir / "root" / mod_list.name
+                    if not mod_list.exists() or _fingerprint(mod_list) != _fingerprint(copy):
+                        shutil.copy2(copy, mod_list)
+                self._finish()  # in case the backup cannot be deleted
+                self.discard()
         except OSError as exc:
             return (
                 f"your mod list was not put back ({exc}): run "
                 f'python -m puppetking restore "{self.backup_dir.parent}"'
             )
-        self._finish()  # in case the backup cannot be deleted
-        self.discard()
         return None
 
     def why_not_save(self, command: str, typed: Iterable[str] = ()) -> str | None:
