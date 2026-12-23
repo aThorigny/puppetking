@@ -1,7 +1,7 @@
 """Measure how many in-game days pass per second.
 
 The duration is read from the clock written on each line of ``debug.log``, not
-from the time ``Game.advance()`` takes: confirming a command takes 6 to 7 s,
+from the time ``Game.advance()`` takes: confirming a command takes seconds,
 which would hide the speed of the game. The measure starts at the line of the
 ``tick_day`` command and ends at the last date probe answered while the days were
 still passing. The end of the advance itself is not used, because it is only
