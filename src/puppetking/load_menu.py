@@ -9,6 +9,12 @@ OCR can also turn the name of another save into the expected one. So nothing is 
 if another save of the user folder looks the same (``PK_1`` and ``PK_l``), and one reading
 is not enough if the expected name is a part of another one (``PK`` and ``PK 2``).
 
+The panel is in italics, and OCR reads some letters wrong each time it is asked: ``pk_lab``
+gives ``pk_/ab`` and ``pk_/Gb``. Such a sign says that a character is there, not which one.
+It is accepted only where the expected name has the letter measured to give it, if no other
+save fits the reading with anything at that place or is one character away from the expected
+name, and if two readings agree.
+
 The whole window is read first. If that does not settle it, only the line of the panel is
 read again, larger. The name is accepted if the readings that agree with it outnumber the
 readings that do not, and if none of them looks like another save or is a longer name.
@@ -41,7 +47,10 @@ _LOAD = "Load"  # button of the load menu, English UI [T]
 _ZOOMS = (1.5, 2.0)
 _LOOK_ALIKE = ("0o", "1il|")  # accepted for each other in the expected name
 # Never accepted, but enough to refuse when they are all that separates two saves.
-_SHAPES = (("rn", "m"), ("vv", "w"), ("5", "s"), ("8", "b"), ("2", "z"))
+_SHAPES = (("rn", "m"), ("vv", "w"), ("5", "s"), ("8", "b"), ("2", "z"), ("g", "a"))
+# Signs read in place of a letter on the panel, with what they stand for. [T] CK3 1.21.2,
+# 1366x768 window: "pk_/ab" for "pk_lab" at the size on screen, "pk_/Gb" enlarged.
+_UNSURE = {"/": "1il|", "G": "a"}
 
 
 def _is_label(text: str) -> bool:
@@ -113,24 +122,34 @@ def _pattern(name: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
-def _shape(name: str) -> str:
-    """Reduce ``name`` to what OCR tells apart for sure: two saves of one shape may be mixed."""
+def _shape(name: str, *, pairs: bool = True) -> str:
+    """Reduce ``name`` to what OCR tells apart for sure: two saves of one shape may be mixed.
+
+    With ``pairs`` false, two letters that look like one (``rn`` and ``m``) stay as they are.
+    """
+    name = name.casefold()
     for chars in _LOOK_ALIKE:
-        name = re.sub(f"[{re.escape(chars)}]", chars[0], name.casefold())
+        name = re.sub(f"[{re.escape(chars)}]", chars[0], name)
     # No accents, and any punctuation is a space.
     name = "/".join(_screen._normalize(part) for part in name.split("/"))
     for seen, same in _SHAPES:
-        name = name.replace(seen, same)
+        if pairs or len(seen) == 1:
+            name = name.replace(seen, same)
     return name
+
+
+def _shapes(name: str, *, pairs: bool = True) -> set[str]:
+    """Shapes of ``name`` with ``/`` as the end of a folder name, and as an ``l`` misread."""
+    return {_shape(name, pairs=pairs), _shape(name.replace("/", "l"), pairs=pairs)}
 
 
 def look_alikes(expected: str, known: Iterable[str]) -> list[str]:
     """Names of ``known`` that OCR could confuse with ``expected``, without ``expected``."""
-    shape = _shape(expected)
+    shapes = _shapes(expected)
     return sorted(
         name
         for name in known
-        if name.casefold() != expected.casefold() and _shape(name) == shape
+        if name.casefold() != expected.casefold() and shapes & _shapes(name)
     )
 
 
@@ -153,8 +172,88 @@ def is_name(read: str, expected: str, known: Iterable[str]) -> bool:
     )
 
 
+def _loosely(expected: str) -> str:
+    """Pattern of ``expected`` with an unsure sign accepted for each letter it stands for.
+
+    To be matched against a reading in its own case: ``G`` is unsure, ``g`` is not.
+    """
+    parts = []
+    for piece in re.findall(r"_+|[^_]", expected.casefold()):
+        signs = "".join(sign for sign, letters in _UNSURE.items() if piece in letters)
+        exact = f"(?i:{_pattern(piece).pattern})"
+        parts.append(f"(?:{exact}|[{re.escape(signs)}])" if signs else exact)
+    return "".join(parts)
+
+
+def may_be(read: str, expected: str) -> bool:
+    """Return True if ``read`` is ``expected``, or could be with unsure signs in it."""
+    return re.fullmatch(_loosely(expected), read) is not None
+
+
+def fits_another(read: str, expected: str, known: Iterable[str]) -> bool:
+    """Return True if a save of ``known`` other than ``expected`` can give ``read``.
+
+    An unsure sign may be any character of that save, or up to three.
+    """
+    parts = re.split(f"[{re.escape(''.join(_UNSURE))}]", read)
+    others = [name for name in known if name.casefold() != expected.casefold()]
+    return any(
+        re.fullmatch(anything, shape)
+        for pairs in (True, False)
+        for anything in [".{1,3}".join(re.escape(_shape(part, pairs=pairs)) for part in parts)]
+        for name in others
+        for shape in _shapes(name, pairs=pairs)
+    )
+
+
+def _one_apart(name: str, other: str) -> bool:
+    """Return True if at most one character is changed, added or removed between them."""
+    if abs(len(name) - len(other)) > 1:
+        return False
+    same = 0
+    while same < min(len(name), len(other)) and name[same] == other[same]:
+        same += 1
+    return (
+        name[same + 1 :] == other[same + 1 :]
+        or name[same:] == other[same + 1 :]
+        or name[same + 1 :] == other[same:]
+    )
+
+
+def has_neighbour(expected: str, known: Iterable[str]) -> bool:
+    """Return True if a save of ``known`` is one character away from ``expected``.
+
+    One more misread letter would then turn its name into the expected one.
+    """
+    return any(
+        _one_apart(shape, other)
+        for name in known
+        if name.casefold() != expected.casefold()
+        for shape in _shapes(expected, pairs=False)
+        for other in _shapes(name, pairs=False)
+    )
+
+
+def is_unsure_name(read: str, expected: str, known: Iterable[str]) -> bool:
+    """Return True if ``read``, with its unsure signs, can only be ``expected``.
+
+    Weaker than ``is_name``: two such readings are needed. ``save_/`` is refused for
+    ``save_1`` as soon as ``save_2`` exists.
+    """
+    known = list(known)
+    return (
+        may_be(read, expected)
+        and expected.casefold() in {name.casefold() for name in known}
+        and not look_alikes(expected, known)
+        and not has_neighbour(expected, known)
+        and not fits_another(read, expected, known)
+    )
+
+
 def _is_longer(read: str, expected: str) -> bool:
     """Return True if ``read`` is ``expected`` with something before or after it."""
+    if re.fullmatch(f"(?s:.+){_loosely(expected)}|{_loosely(expected)}(?s:.+)", read):
+        return True
     name = _pattern(expected).pattern
     return re.fullmatch(f".+{name}|{name}.+", read.casefold()) is not None
 
@@ -211,7 +310,9 @@ def read_selection(
 ) -> Selection:
     """Read ``image`` and tell whether ``expected`` is the save selected in the load menu."""
     known = list(known)
-    others = {_shape(name) for name in known if name.casefold() != expected.casefold()}
+    others = {
+        shape for name in known if name.casefold() != expected.casefold() for shape in _shapes(name)
+    }
     # OCR may miss the end or the start of a longer name: one reading proves nothing then.
     part_of_another = any(_is_longer(name, expected) for name in known)
     result = Selection()
@@ -231,13 +332,16 @@ def read_selection(
             larger = _zoomed(screen, image, zone, factor)
             result.readings.append((f"{zone} x{factor * 2:g}", [line for line, _ in larger]))
             result.names += panel_names(larger)
-        agree = sum(is_name(name, expected, known) for name in result.names)
-        doubt = any(_shape(name) in others or _is_longer(name, expected) for name in result.names)
-        result.accepted = (
-            agree > len(result.names) - agree
-            and agree >= (2 if part_of_another else 1)
-            and not doubt
-        )
+        total = len(result.names)
+        sure = [name for name in result.names if is_name(name, expected, known)]
+        rest = [name for name in result.names if name not in sure]
+        doubt = any(_shapes(name) & others or _is_longer(name, expected) for name in result.names)
+        accepted = 2 * len(sure) > total and len(sure) >= (2 if part_of_another else 1)
+        if not accepted and not any(fits_another(name, expected, known) for name in rest):
+            agree = len(sure) + sum(is_unsure_name(name, expected, known) for name in rest)
+            clear = 1 if part_of_another else 0
+            accepted = 2 * agree > total and agree >= 2 and len(sure) >= clear
+        result.accepted = accepted and not doubt
     if result.accepted and result.load is None:
         zone = (image.size[0] // 2, 0, *image.size)
         larger = _zoomed(screen, image, zone, _ZOOMS[0])

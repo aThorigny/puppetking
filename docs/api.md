@@ -271,9 +271,11 @@ If `reload()` fails after opening the pause menu and before clicking `Load`, it 
 
 The panel is read again every 0.4 s until it names the starting save, or until `menu_timeout`. The label and the name may be in two OCR boxes on the same row, and the label may lack its colon or have a misread letter. The name itself must be the expected one, ignoring case:
 
-- If another save in `save games` looks the same to OCR (`PK_1` and `PK_l`, `pk_lab` and `pk lab`, `Comté` and `Comte`), `reload()` raises `PilotError` before any key is sent: rename or move one of them.
+- If another save in `save games` looks the same to OCR (`PK_1` and `PK_l`, `pk_lab` and `pk lab`, `Comté` and `Comte`, `test_a` and `test_g`), `reload()` raises `PilotError` before any key is sent: rename or move one of them.
 - If the first reading of the whole window does not give the expected name, or if that name is a part of the name of another save (`PK` and `PK 2`: OCR may miss the end), only that line is read again, at 3 and 4 times its size (the right half of the window if no label was read). The name is accepted if the readings that agree outnumber those that do not, and none of them looks like another save of the user folder, or is a longer name. A name that is a part of another one must be read at least twice.
-- A `_` read as a space, `0` mixed with `O`, and `1`, `l`, `I`, `|` mixed with each other are accepted. These checks only know the saves of the `save games` folder: a save that exists only in the cloud is not seen; the date check after loading still applies.
+- A `_` read as a space, `0` mixed with `O`, and `1`, `l`, `I`, `|` mixed with each other are accepted.
+- In the italics of the panel, OCR reads some letters as another sign each time: `pk_/ab` or `pk_/Gb` for `pk_lab` (`[T]`, 1366×768 window). A `/` in place of `l`, `i`, `1` or `|`, and a `G` in place of `a`, only say that a character is there. Such readings are used only when the clear ones are not enough. Two readings must then agree (one of them clear if the name is a part of another one), none may fit another save with anything at that place, and no other save may be one character away from the expected name. With `save_1` and `save_2` in the folder, `save_/` is therefore refused: give the starting save a name of its own.
+- These checks only know the saves of the `save games` folder: a save that exists only in the cloud is not seen; the date check after loading still applies.
 
 When the starting save is not found in the list, or the panel does not name it, the image is kept in `captures/` in the output folder and the text read in `pilot_log.txt`. Both can show the names of your other saves: look at them before sharing them.
 

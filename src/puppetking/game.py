@@ -1622,7 +1622,7 @@ class Game:
             problem = "'Load' button not found on the load menu"
         elif selection.names:
             read = " / ".join(repr(name) for name in dict.fromkeys(selection.names))
-            unsure = any(load_menu.is_name(n, self.save_name, known) for n in selection.names)
+            unsure = any(load_menu.may_be(name, self.save_name) for name in selection.names)
             problem = (
                 "save name not read clearly on" if unsure else "wrong save selected in"
             ) + f" the load menu: Filename {read}, expected {self.save_name!r}"
