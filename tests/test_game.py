@@ -30,6 +30,7 @@ from puppetking.game import (
 )
 from puppetking.guardian import Guardian, lock_path
 from puppetking.measured_versions import describe_version
+from puppetking.mouse import MouseRefused
 from puppetking.restore_lock import file_lock
 from puppetking.system_tool import system_tool
 
@@ -3424,6 +3425,59 @@ def test_reload_refused_loan_for_load_closes_menus(
     assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * escapes
     assert len(game.mouse.clicks) == 2
     assert game.date == "1067.3.1", "nothing was loaded"
+
+
+@pytest.mark.parametrize("refusal", ["in use", "pause"])
+@pytest.mark.parametrize("refused_at", [1, 2, 3])
+def test_reload_keeps_the_type_of_a_refused_loan(tmp_path, monkeypatch, refused_at, refusal):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, close_reads=[["Load Game"], []])
+    borrow, asked = game.mouse.borrow, []
+
+    def _borrow(reason, *args, **kwargs):
+        asked.append(reason)
+        if len(asked) == refused_at:
+            raise MouseRefused(f"mouse loan refused: {reason}", refusal)
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(MouseRefused) as exc_info:
+        game.reload()
+    assert exc_info.value.refusal == refusal
+    assert len(asked) == refused_at
+    assert game.date == "1067.3.1", "nothing was loaded"
+
+
+def test_reload_refused_with_menus_left_open_is_not_a_mere_refusal(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, close_reads=[["Load Game"]])
+
+    def _refuse(reason, *_args, **_kwargs):
+        raise MouseRefused(f"mouse loan refused: {reason}", "pause")
+
+    monkeypatch.setattr(game.mouse, "borrow", _refuse)
+    with pytest.raises(PilotError, match="menu may still be open") as exc_info:
+        game.reload()
+    assert not isinstance(exc_info.value, MouseRefused)
+    assert exc_info.value.__cause__.refusal == "pause", "an experiment reads it"
+
+
+def test_reload_stops_when_pause_is_pressed_after_the_click_on_load(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch)
+    borrow = game.mouse.borrow
+
+    @contextmanager
+    def _borrow(reason, *args, **kwargs):
+        with borrow(reason, *args, **kwargs) as loan:
+            yield loan
+        if reason == "reload: click Load":
+            raise MouseRefused("mouse loan cut by Pause key", "pause")
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(MouseRefused) as exc_info:
+        game.reload()
+    assert exc_info.value.refusal == "pause"
+    assert len(game.mouse.clicks) == 3
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE], "the save may be loading"
+    assert game.date is None
 
 
 def test_reload_failure_after_load_click_skips_cleanup(tmp_path, monkeypatch):

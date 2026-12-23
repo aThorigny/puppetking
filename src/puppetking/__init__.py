@@ -38,6 +38,7 @@ _EXPORTS = {
     "LoadCheckResult": "load_check",
     "check_load": "load_check",
     "Mouse": "mouse",
+    "MouseRefused": "mouse",
     "Save": "save",
     "Change": "save_diff",
     "SaveDiff": "save_diff",
@@ -82,6 +83,7 @@ __all__ = [
     "LiveQueryError",
     "LoadCheckResult",
     "Mouse",
+    "MouseRefused",
     "PilotError",
     "Report",
     "Save",
@@ -145,7 +147,7 @@ if TYPE_CHECKING:
     from .live_explain import Explanation
     from .live_query import LiveQueryError
     from .load_check import LoadCheckResult, check_load
-    from .mouse import Mouse
+    from .mouse import Mouse, MouseRefused
     from .save import Save
     from .save_diff import Change, SaveDiff
     from .save_errors import SaveError, SaveFormatError, SavePathError

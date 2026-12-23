@@ -15,13 +15,28 @@ import ctypes
 import threading
 import time
 import winsound
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
 
 from .game import PilotError
 
 POLICIES = ("autonomous", "shared", "keyboard_only")
+
+IN_USE, PAUSED, KEYBOARD_ONLY = "in use", "pause", "keyboard_only"
+
+
+class MouseRefused(PilotError):
+    """The mouse was not lent, or the person took it back with the ``Pause`` key.
+
+    ``refusal`` says why: ``"in use"`` (the person was using the mouse), ``"pause"``
+    (``Pause`` was pressed) or ``"keyboard_only"`` (the policy lends nothing).
+    """
+
+    def __init__(self, message: str, refusal: str = IN_USE):
+        super().__init__(message)
+        self.refusal = refusal
+
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -194,10 +209,10 @@ class Loan:
         self._expired = expired
 
     def _ensure_active(self) -> None:
+        if self._hooks.aborted:
+            raise MouseRefused("mouse loan ended (cut by Pause key)", PAUSED)
         if self._expired.is_set():
             raise PilotError("mouse loan ended (cut after max_duration)")
-        if self._hooks.aborted:
-            raise PilotError("mouse loan ended (cut by Pause key)")
         if not self._hooks.active:
             raise PilotError("mouse loan ended")
 
@@ -292,6 +307,33 @@ class Mouse:
             self._hooks = hooks
         return self._hooks
 
+    def _refuse(self, message: str, refusal: str) -> MouseRefused:
+        self.log(message)
+        return MouseRefused(message, refusal)
+
+    def wait_until_free(
+        self, timeout: float, idle: float, *, stop: Callable[[], object] | None = None
+    ) -> bool:
+        """Wait until the physical mouse has not been used for ``idle`` seconds.
+
+        Borrows nothing and never blocks the mouse. Returns ``False`` when it is still
+        in use after ``timeout`` seconds, or as soon as ``stop()`` is true. Raises
+        ``MouseRefused`` if ``Pause`` is pressed, or was since the last loan was asked for.
+        """
+        hooks = self._ensure_hooks()
+        deadline = time.monotonic() + timeout
+        while True:
+            if hooks.aborted:
+                raise self._refuse("Pause pressed while waiting for the mouse", PAUSED)
+            if stop is not None and stop():
+                return False
+            now = time.monotonic()
+            if now - hooks.last_activity >= idle:
+                return True
+            if now >= deadline:
+                return False
+            time.sleep(min(0.05, deadline - now))
+
     @contextmanager
     def borrow(
         self,
@@ -311,25 +353,32 @@ class Mouse:
         (in windowed mode, moving the cursor onto the title bar with
         ``SetCursorPos`` left a map tooltip open for at least 10 s, and posting
         ``WM_MOUSELEAVE`` closed it within 1 s, [T] 16 Dec 2026).
+
+        Raises ``MouseRefused`` if the policy lends nothing, if the mouse stays in use,
+        or if ``Pause`` is pressed at any moment from this call to the end of the loan:
+        when the last gesture was already made, the error comes at the end of the block.
         """
         if self.policy == "keyboard_only":
-            msg = f"mouse loan refused (keyboard_only): {reason}"
-            self.log(msg)
-            raise PilotError(msg)
+            raise self._refuse(f"mouse loan refused (keyboard_only): {reason}", KEYBOARD_ONLY)
 
         hooks = self._ensure_hooks()
+        hooks.aborted = False  # from here on, a press of Pause is never forgotten
+        refused = f"mouse loan refused by user (Pause pressed): {reason}"
 
         if self.policy == "shared":
             deadline = time.monotonic() + self.max_wait
             while time.monotonic() - hooks.last_activity < self.idle:
+                if hooks.aborted:
+                    raise self._refuse(refused, PAUSED)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    msg = f"mouse loan refused (mouse active after {self.max_wait:g} s): {reason}"
-                    self.log(msg)
-                    raise PilotError(msg)
+                    raise self._refuse(
+                        f"mouse loan refused (mouse still in use after {self.max_wait:g} s): "
+                        f"{reason}",
+                        IN_USE,
+                    )
                 time.sleep(min(0.05, remaining))
 
-            hooks.aborted = False
             self.log(
                 f"mouse will be borrowed for {max_duration:g} s: {reason}; press Pause to refuse"
             )
@@ -337,9 +386,7 @@ class Mouse:
             warn_deadline = time.monotonic() + self.warning
             while True:
                 if hooks.aborted:
-                    msg = f"mouse loan refused by user: {reason}"
-                    self.log(msg)
-                    raise PilotError(msg)
+                    raise self._refuse(refused, PAUSED)
                 remaining = warn_deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -347,7 +394,6 @@ class Mouse:
 
         origin = cursor_position()
         hooks.blocked = 0
-        hooks.aborted = False
         expired = threading.Event()
         self.loan_changes += 1
         hooks.active = True
@@ -360,8 +406,15 @@ class Mouse:
         timer.daemon = True
         timer.start()
         started = time.monotonic()
+        cut = f"mouse loan cut by Pause key: {reason}"
         try:
-            yield Loan(self.hwnd, hooks, expired)
+            loan = Loan(self.hwnd, hooks, expired)
+            loan._ensure_active()  # Pause may have been pressed just before the loan
+            yield loan
+        except PilotError as exc:
+            if hooks.aborted and not isinstance(exc, MouseRefused):
+                raise MouseRefused(f"{cut} ({exc})", PAUSED) from exc
+            raise
         finally:
             self.loan_changes += 1
             timer.cancel()
@@ -405,6 +458,8 @@ class Mouse:
             self.log(
                 f"loan: {reason}; {duration:.2f} s; {hooks.blocked} blocked events; {status}"
             )
+        if hooks.aborted:  # pressed after the last gesture
+            raise MouseRefused(cut, PAUSED)
 
     def close(self) -> None:
         """Uninstall low-level hooks if they were installed."""

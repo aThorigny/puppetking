@@ -50,7 +50,7 @@ This example is also in [`examples/compare_gold.py`](../examples/compare_gold.py
 
 Reloading took 36 to 72 s each time it was measured ([Measured Game Facts](measured-facts.md)). Two arms repeated 10 times, for runs that differ, need 20 reloads: **12 to 24 minutes for the reloads alone**. Puppet King prints this before it starts, then the time left after each run.
 
-Each reload borrows the mouse several times and needs the `screen` extra and the English user interface: see [What Reloading Needs](pytest.md#what-reloading-needs). Run long experiments when you do not use the computer.
+Each reload borrows the mouse several times and needs the `screen` extra and the English user interface: see [What Reloading Needs](pytest.md#what-reloading-needs). Run long experiments when you do not use the computer; if you do need the mouse, see [When You Use the Mouse](#when-you-use-the-mouse).
 
 With the AI on, event windows for the played character can block a long advance ([Measured Game Facts](measured-facts.md)). Such a run is recorded as failed.
 
@@ -118,11 +118,22 @@ If the game does replay the same chance:
 - compare the arms from **several starting saves**, one experiment per save;
 - `vary_start=1` prepares each new round one day later. It shows whether the difference holds on other days, but it does **not** create independent runs: an arm that changes nothing follows the same history, read a few days later. One extra run checks whether the game replays the same chance, and the notes give the range of the difference over the start days. If that check run fails, nothing tells copies from measurements, so the result is `replay not checked, no conclusion`.
 
+## When You Use the Mouse
+
+Puppet King only asks for the mouse when it has not moved for 2 s, then beeps and gives you 3 s to press `Pause` before each loan. If you keep using the mouse for more than 30 s when a run needs it, `compare` says so once and waits. When the mouse has not moved for 10 s, it makes the same run again from the start. Nothing is recorded as failed, and the time spent waiting is not counted in the run.
+
+- **Limit**: one run gets 30 minutes, tries included, to find the mouse free (`mouse_wait`, in seconds). After that the experiment stops, and you can continue it later.
+- **Stop now**: press `Pause` while the experiment waits for the mouse, or from the moment it asks for the mouse until it gives it back. The experiment stops at once, nothing is recorded for that run, and you can continue later. At any other moment, such as while days pass, `Pause` does nothing: use Ctrl+C.
+- **Menus left open**: if the pause or load menu could not be closed after a refusal, the run is recorded as failed. After `Pause`, the experiment stops too.
+- **`mouse_policy="keyboard_only"`**: `compare` refuses to start, since every run needs the mouse.
+
+This is about `compare`. `compare_launches` does not reload, so it does not need the mouse; if your own `measure` borrows it and is refused, the run is recorded as failed.
+
 ## Stopping and Continuing
 
 Each run is written to the file as soon as it ends. After Ctrl+C or a crash, run the same script again with the same `path`: finished runs are kept, failed ones included, and only the missing ones are made. With `compare`, a file made with another save, number of days, set of arms, `vary_start`, AI setting, or mod list is refused. With `compare_launches`, a file with other arms or days is refused, and a run that starts on another date or with other mods than the earlier runs of its arm is recorded as failed. Puppet King cannot see that you changed the code of an arm or of `measure`: use a new file when you do.
 
-The experiment stops by itself after 3 failed runs in a row, or when the game has exited. `result.stopped` says why. To read a file later, without the game:
+The experiment stops by itself after 3 failed runs in a row, when the game has exited, or [because of the mouse](#when-you-use-the-mouse). `result.stopped` says why. To read a file later, without the game:
 
 ```python
 from puppetking import read_experiment

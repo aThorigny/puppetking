@@ -261,6 +261,8 @@ Reload the starting save through the pause menu to isolate tests without restart
 
 Sends `Escape` until the pause menu opens (at most 4 times, each one after reading the screen for at least 3 s without finding the menu, because `Escape` also closes a window or a search box left open, and would close the menu itself) and performs three OCR-guided clicks via bounded mouse loans (`Load Game` → starting save entry → `Load`). After clicking `Load Game`, waits for `Show Invalid Savegames` as an anchor and searches the entries above it; if the starting save is not visible (the list may contain other saves, including account cloud saves), scrolls down with the mouse wheel up to 15 times until the entry appears or the list stops moving. Before clicking `Load`, reads the right-hand panel and verifies that `Filename: <save>` matches `self.save_name`: see [Checking the save name](#checking-the-save-name) below. On the third click loan (`Load`), parks the pointer above the client area if it started inside it: in windowed mode this places the cursor on the title bar and posts `WM_MOUSELEAVE` so CK3 closes any open map tooltip (`[T]`); in fullscreen mode Windows clamps the cursor to the top edge of the screen above the game's top bar (`[T]`). Once `Load` is clicked, waits for `Setting idler 'Load Save'` followed by `Setting idler 'In Game'` in `debug.log`, waits briefly for the map to settle, then probes the in-game date (recorded in `self.history`) and verifies it matches `self.save_date`. When `debug.log` is silent, these two lines never come, and it can go silent during the reload itself (`[T]`). So before opening the menu, `reload()` always sets a global variable with a new name (`puppetking_reload_<token>`) in the running game, which the loaded save does not contain. Without the lines, it accepts the reload only once that variable is gone and the date read from `error.log` is `self.save_date`. The date alone would prove nothing if the game was already on that date. The game is asked at least 30 s after the click (the time the save took to load at launch if it was longer, half of `timeout` at most), or only at the end of `timeout` if `Load Save` was written, because the game is then known to be loading. Either way, a reload that fails can take about 30 s more than `timeout`. Lines written before the command that sets the variable do not count: they may belong to an earlier reload. If `Load` was not clicked, the variable is removed. If the variable cannot be set while `debug.log` works, the reload goes on and relies on `debug.log` alone; after two such reloads in a row, `reload()` no longer tries. Setting the variable costs one more console command per reload (about 6 to 13 s `[T]`, or 15 s when the game does not answer). The game returns paused at the starting save's date.
 
+A refused mouse loan raises [`MouseRefused`](#mouserefused), also when `Pause` is pressed right after the click on `Load`.
+
 Measured `[T]` (CK3 1.21.1.1, one run with `-disable_ai`, 1920×1080 fullscreen, English UI): about 7.5 s after clicking `Load` (`Load Save` at 4.0 s, `In Game` at 7.5 s).
 
 Raises `PilotError` if the starting save is unknown (`save_name` or `save_date` is `None`), the game process exited, the game window is not initialized, `mouse.policy == "keyboard_only"` or another save has a look-alike name (both checked before any keystroke), a menu entry or `Load` button is not found within `menu_timeout`, the starting save is not found in the load list (list stops moving or after 15 scrolls), `Filename:` names a different save until `menu_timeout`, or is missing in both tries (`Load` is not clicked), the load is confirmed neither by `Load Save` / `In Game` in `debug.log` nor through `error.log`, or the probed date differs from `self.save_date`. If an error occurs after clicking `Load`, `self.date` is reset to `None` before re-raising.
@@ -447,6 +449,7 @@ def compare(
     repeat: int = 10,
     vary_start: int = 0,
     path: str | Path | None = None,
+    mouse_wait: float = 30 * 60,
     printer: Callable[[str], None] = print_line,
 ) -> Experiment
 ```
@@ -460,9 +463,10 @@ def compare(
 | `repeat` | `10` | Runs per arm. Fewer than 5 give no conclusion. With the AI off, runs of one arm are copies of each other `[T]`: 2 are enough to check it. |
 | `vary_start` | `0` | Days added before the preparation at each new round. Adds one run that checks whether the game replays the same chance. |
 | `path` | `None` | JSON Lines results file, continued when it exists. By default, a new file in `game.output`. |
+| `mouse_wait` | `1800` | Seconds given to one run, from its first refused loan, to get a free mouse. After that the experiment stops and can be continued. `0` stops at the first refusal. |
 | `printer` | standard output | Receives the cost, one line per run, and the warnings. |
 
-A run that raises an exception is recorded as failed and the next one starts. The experiment stops after 3 failed runs in a row or when the game has exited. Raises `ValueError` or `TypeError` before anything is sent to the game for a bad argument, an unknown starting save, or a file that belongs to another experiment.
+A run that raises an exception is recorded as failed and the next one starts. The experiment stops after 3 failed runs in a row or when the game has exited. When a mouse loan is [refused](#mouserefused) because the mouse is in use, nothing is recorded: the experiment waits for the mouse and makes the same run again; when `Pause` was pressed, it stops at once: see [When You Use the Mouse](experiments.md#when-you-use-the-mouse). Raises `ValueError` or `TypeError` before anything is sent to the game for a bad argument, an unknown starting save, a game launched with `mouse_policy="keyboard_only"`, or a file that belongs to another experiment.
 
 ### `compare_launches`
 
@@ -748,9 +752,9 @@ Coordinate bounded mouse loans according to the chosen policy (experimental; use
 
 ### Policies (`mouse_policy`)
 
-- **`"shared"`** *(default)*: waits until the physical mouse has been idle for `idle` seconds (up to `max_wait`), emits a beep and logs a `warning`-second notice (cancelable by pressing `Pause`), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. Low-level hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) are installed lazily on the first `borrow()` call and removed by `Mouse.close()` / `Game.close()`. See [Security Policy](../SECURITY.md) for exact hook behavior.
+- **`"shared"`** *(default)*: waits until the physical mouse has been idle for `idle` seconds (up to `max_wait`), emits a beep and logs a `warning`-second notice (cancelable by pressing `Pause`), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. `Pause` also refuses the loan during the wait. Low-level hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) are installed lazily on the first `borrow()` call and removed by `Mouse.close()` / `Game.close()`. See [Security Policy](../SECURITY.md) for exact hook behavior.
 - **`"autonomous"`**: grants the loan immediately without waiting for inactivity or warning (for dedicated test machines), while keeping the `max_duration` safety timer, `Pause` abort, and cursor restoration.
-- **`"keyboard_only"`**: refuses every `borrow()` call with `PilotError` without installing any hooks.
+- **`"keyboard_only"`**: refuses every `borrow()` call with [`MouseRefused`](#mouserefused) without installing any hooks.
 
 ### `Mouse.__init__`
 
@@ -781,7 +785,17 @@ def borrow(
 ) -> Iterator[Loan]
 ```
 
-Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises `PilotError` if refused by policy, user activity, `Pause` key, or if low-level hooks fail to install.
+Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises [`MouseRefused`](#mouserefused) if refused by the policy, by user activity, or by the `Pause` key, and `PilotError` if low-level hooks fail to install. `Pause` counts from the call to the end of the loan: if it is pressed after the last gesture, the error is raised at the end of the block.
+
+#### `Mouse.wait_until_free`
+
+```python
+def wait_until_free(
+    self, timeout: float, idle: float, *, stop: Callable[[], object] | None = None
+) -> bool
+```
+
+Wait until the physical mouse has not been used for `idle` seconds, without borrowing or blocking it. Returns `False` when it is still in use after `timeout` seconds, or as soon as `stop()` is true. Raises `MouseRefused` if `Pause` is pressed, or was pressed since the last loan was asked for. Installs the low-level hooks if needed.
 
 #### `Mouse.close`
 
@@ -793,7 +807,7 @@ Uninstall low-level hooks if they were installed.
 
 ### `Loan`
 
-Permitted gestures during an active mouse loan (client coordinates). Yielded by `Mouse.borrow(...)`. Every gesture verifies the loan is still active and raises `PilotError` if cut by `max_duration` or the `Pause` key.
+Permitted gestures during an active mouse loan (client coordinates). Yielded by `Mouse.borrow(...)`. Every gesture verifies the loan is still active and raises `PilotError` if cut by `max_duration`, or `MouseRefused` if cut by the `Pause` key.
 
 #### `Loan.move`
 
@@ -948,6 +962,25 @@ class LiveQueryError(PilotError):
 ```
 
 Raised by the [live questions](#live-questions) (`is_true`, `value`, `values`, `explain`).
+
+### `MouseRefused`
+
+```python
+from puppetking import MouseRefused
+
+class MouseRefused(PilotError):
+    """The mouse was not lent, or the person took it back with the ``Pause`` key."""
+```
+
+Raised by `Mouse.borrow`, the gestures of a `Loan`, and `Game.reload`. `refusal` says why:
+
+| `refusal` | Meaning |
+|---|---|
+| `"in use"` | The mouse was still in use after `max_wait` seconds. |
+| `"pause"` | `Pause` was pressed, before or during the loan. |
+| `"keyboard_only"` | The mouse policy lends nothing (`Mouse.borrow` only). |
+
+When `Game.reload` could not close the menus after the refusal, it raises a plain `PilotError` instead, with the refusal as its `__cause__`.
 
 ### `WaitTimeout`
 
