@@ -132,10 +132,9 @@ class FakeGame:
         if self.backend.close_error:
             raise RuntimeError(self.backend.close_error)
         self.backend.marker.unlink(missing_ok=True)
-        report = self.guardian.restore(self.folder)
-        for path in sorted(self.guardian.backup_dir.rglob("*"), reverse=True):
-            path.rmdir() if path.is_dir() else path.unlink()
-        self.guardian.backup_dir.rmdir()
+        with self.guardian.locked():  # as Game.close: the keeper may be writing the snapshot
+            report = self.guardian.restore(self.folder)
+            assert self.guardian.discard()
         return report
 
 

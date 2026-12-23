@@ -62,5 +62,4 @@ If a CK3 patch changes any of those behaviors and breaks Puppet King, please ope
 Your original files remain backed up in `<output>/_guardian_backup/`, and Puppet King will refuse to start a new run targeting the same `output` directory until the backup is restored.
 
 1. Close Crusader Kings III completely.
-2. Restore your files with `Guardian.resume(...)` as shown in [Save Safety and Crash Recovery](safety.md#recovery-after-a-crash-or-interrupted-script).
-3. Check that `report.anomalies` is empty, then delete `<output>/_guardian_backup/`.
+2. Run `python -m puppetking restore "<output>"` to see what would be put back, then the same command with `--apply`. See [Save Safety and Crash Recovery](safety.md#recovery-after-a-crash-or-interrupted-script).

@@ -852,6 +852,8 @@ def protect(self, loaded_save: Path | None = None) -> None
 
 Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`.
 
+`snapshot.json` records the copies, the user folder, and the process number and start time of this Python session (`session`) and of the process that watches over it, if any (`watcher`).
+
 #### `Guardian.resume`
 
 ```python
@@ -860,6 +862,33 @@ def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian
 ```
 
 Reload a guardian from its saved snapshot after an interrupted run. Because you may have played since, `restore` then moves each file it replaces to `<output>/_replaced_by_restore/` instead of overwriting it (listed in `Report.kept`).
+
+Raises `FileNotFoundError` without a backup, or `ValueError` when `snapshot.json` is damaged or names a file that the guardian does not look after in `user_dir`.
+
+#### `Guardian.locked`
+
+```python
+@contextmanager
+def locked(self, wait: float | None = None) -> Iterator[None]
+```
+
+Keep every other process from restoring this backup inside the `with` block. Call `restore`, then `discard`, inside it. Raises `puppetking.guardian.RestoreBusy` (an `OSError`) when another process still holds the lock after `wait` seconds (60 by default), and `puppetking.guardian.AlreadyRestored` (a `FileNotFoundError`) when this backup is no longer there.
+
+#### `Guardian.preview`
+
+```python
+def preview(self) -> Preview
+```
+
+Return what `restore` would do now, without changing anything: `put_back`, `aside` (files whose current version would be kept in the output folder), `moved`, `removed`, `cleaned`, and `anomalies`.
+
+#### `Guardian.discard`
+
+```python
+def discard(self) -> bool
+```
+
+Delete the backup once the files are restored. Returns `False` when it could not be deleted.
 
 #### `Guardian.restore`
 
@@ -881,9 +910,11 @@ class Report:
     anomalies: list[str]
     removed: list[str]
     kept: list[Path]
+    cleaned: list[str]
+    already_restored: bool
 ```
 
-Summary returned by `Guardian.restore`. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
+Summary returned by `Guardian.restore`. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
 
 ---
 
@@ -1555,6 +1586,12 @@ python -m puppetking compare-runs OLD NEW
 ```
 
 Show which tests changed between two pytest runs, from their `results.json` files or their output folders. Never launches the game. Returns `1` when a test is newly failing or missing, `2` when a file cannot be read, `0` otherwise. See [Compare Two Runs](report.md#compare-two-runs). To repeat an experiment and compare its cases, see [`compare`](#compare-and-compare_launches) instead.
+
+```bash
+python -m puppetking restore FOLDER [--apply] [--user-dir FOLDER]
+```
+
+Put back the player files left by a run that was stopped abruptly; `FOLDER` is its output folder. Without `--apply`, only shows what would be done. Never launches the game. Returns `0` when everything was restored or only shown, or `1` when it was refused or when something could not be restored. See [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ```bash
 python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--series NAME] [--no-failure-save]

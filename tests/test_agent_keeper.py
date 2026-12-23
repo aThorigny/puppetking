@@ -11,7 +11,8 @@ import pytest
 from agent_fakes import START, FakeBackend, make_user_dir, player_files
 
 from puppetking.agent import keeper
-from puppetking.guardian import Guardian
+from puppetking.guardian import Guardian, lock_path, read_snapshot, recorded_process
+from puppetking.restore_lock import file_lock
 from puppetking.system_tool import system_tool
 
 
@@ -69,6 +70,31 @@ def test_watch_ends_the_game_and_restores_when_the_server_dies(broken):
     assert "keeper: server stopped, restored" in (folder / "pilot_log.txt").read_text()
 
 
+def test_watch_says_when_another_process_restored_the_files(broken, monkeypatch):
+    user_dir, folder, _ = broken
+    changed = player_files(user_dir)
+    resume = Guardian.resume
+
+    def restored_just_after(*args):
+        guardian = resume(*args)
+        guardian.discard()
+        return guardian
+
+    monkeypatch.setattr(keeper.Guardian, "resume", restored_just_after)
+    result = keeper.watch(
+        io.StringIO(""), folder, is_running=lambda: False, end_game=lambda pid: None, wait=0
+    )
+    assert (result.status, result.detail) == ("restored", "the files were already restored")
+    assert player_files(user_dir) == changed
+
+
+def test_the_keeper_names_itself_in_the_snapshot(broken):
+    _, folder, _ = broken
+    keeper.watch(io.StringIO("pid 12\ndone\n"), folder, is_running=lambda: False)
+    watcher = recorded_process(read_snapshot(folder / keeper.BACKUP_NAME), "watcher")
+    assert watcher.pid == os.getpid() and watcher.is_alive()
+
+
 def test_watch_touches_nothing_while_a_game_runs(broken):
     user_dir, folder, _ = broken
     changed = player_files(user_dir)
@@ -104,13 +130,12 @@ def test_recover_never_undoes_a_game_played_since(broken):
 def test_recover_reports_what_it_cannot_do(broken):
     user_dir, folder, _ = broken
     _age(folder, user_dir, 60)
-    (folder / keeper.LOCK_NAME).touch()
-    assert keeper.recover(folder, is_running=lambda: False).status == "active"
-    old = time.time() - 2 * keeper.LOCK_SECONDS
-    os.utime(folder / keeper.LOCK_NAME, (old, old))
+    lock = lock_path(folder / keeper.BACKUP_NAME)
+    with file_lock(lock, {"pid": 1}, 0):
+        assert keeper.recover(folder, is_running=lambda: False).status == "active"
+    lock.touch()  # left by a process that was killed
     (folder / keeper.BACKUP_NAME / "snapshot.json").write_text("{", encoding="utf-8")
     assert keeper.recover(folder, is_running=lambda: False).status == "failed"
-    assert not (folder / keeper.LOCK_NAME).exists()
     (folder / keeper.RECORD_NAME).unlink()
     assert keeper.recover(folder, is_running=lambda: False).status == "failed"
 

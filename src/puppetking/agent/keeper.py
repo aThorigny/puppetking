@@ -16,7 +16,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -25,18 +24,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from ..guardian import ROOT_FILES, Guardian, Report
+from ..guardian import (
+    LOCK_WAIT,
+    ROOT_FILES,
+    AlreadyRestored,
+    Guardian,
+    Report,
+    RestoreBusy,
+    record_watcher,
+)
 from ..system_tool import system_tool
 
 RECORD_NAME = "agent_session.json"
-LOCK_NAME = "agent_recovery.lock"
 BACKUP_NAME = "_guardian_backup"
 #: A session whose record is younger than this may still be running.
 ALIVE_SECONDS = 30.0
 #: The game can write its last files a little after the last sign of life of the server.
 CHANGE_MARGIN = 120.0
-#: A recovery lock older than this belongs to a process that died.
-LOCK_SECONDS = 600.0
 #: ``-P`` keeps the current folder out of the import path of the new process.
 COMMAND = [sys.executable, "-P", "-m", "puppetking.agent.keeper"]
 
@@ -87,28 +91,16 @@ def _latest_change(user_dir: Path) -> float:
 # --- recovery ----------------------------------------------------------------
 
 
-def _take_lock(folder: Path) -> bool:
-    lock = folder / LOCK_NAME
-    for _ in range(2):
-        try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return True
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime < LOCK_SECONDS:
-                    return False
-                lock.unlink()
-            except OSError:
-                return False
-    return False
+def restore_session(folder: Path, user_dir: Path, *, wait: float = 0.0) -> Report:
+    """Run the guardian's restore for ``folder``; delete the backup if nothing is odd.
 
-
-def restore_session(folder: Path, user_dir: Path) -> Report:
-    """Run the guardian's restore for ``folder``; delete the backup if nothing is odd."""
-    backup = folder / BACKUP_NAME
-    report = Guardian.resume(user_dir, backup).restore(folder)
-    if not report.anomalies:
-        shutil.rmtree(backup, ignore_errors=True)
+    ``wait`` is how long another process may keep the lock of the backup.
+    """
+    guardian = Guardian.resume(user_dir, folder / BACKUP_NAME)
+    with guardian.locked(wait):
+        report = guardian.restore(folder)
+        if not report.anomalies:
+            guardian.discard()
     return report
 
 
@@ -137,15 +129,14 @@ def recover(
         return Leftover(
             folder, "changed", "a save or a settings file was changed after the interruption"
         )
-    if not _take_lock(folder):
-        return Leftover(folder, "active", "the files are being restored")
     try:
-        report = restore_session(folder, user_dir)
+        report = restore_session(folder, user_dir, wait=LOCK_WAIT if just_died else 0.0)
+    except AlreadyRestored:
+        return Leftover(folder, "restored", "the files were already restored")
+    except RestoreBusy:
+        return Leftover(folder, "active", "the files are being restored")
     except (OSError, ValueError, KeyError) as exc:
         return Leftover(folder, "failed", f"{type(exc).__name__}: {exc}")
-    finally:
-        with contextlib.suppress(OSError):
-            (folder / LOCK_NAME).unlink()
     if report.anomalies:
         return Leftover(folder, "failed", "; ".join(report.anomalies))
     return Leftover(folder, "restored", f"{len(report.restored)} file(s) restored")
@@ -202,6 +193,9 @@ def watch(
                 return None
             if word == "pid" and value.isdigit():
                 pid = int(value)
+                # The backup exists since the game started. Only `restore` reads this.
+                with contextlib.suppress(OSError, ValueError):
+                    record_watcher(folder / BACKUP_NAME)
     except (OSError, ValueError):
         pass  # a broken pipe means the same as a closed one
     if not (folder / BACKUP_NAME / "snapshot.json").is_file():
