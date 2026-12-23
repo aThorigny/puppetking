@@ -12,6 +12,9 @@ from __future__ import annotations
 from importlib.metadata import entry_points
 
 import pytest
+import windows_stubs
+
+windows_stubs.install()
 
 PLUGIN = "puppetking.pytest_plugin"
 

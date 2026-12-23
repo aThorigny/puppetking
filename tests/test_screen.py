@@ -67,6 +67,7 @@ def test_wait_for_text(tmp_path):
     assert str(failure_images[0]) in msg
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="starts a Python that needs Windows")
 def test_import_puppetking_without_pillow():
     src_dir = Path(__file__).resolve().parents[1] / "src"
     code = (

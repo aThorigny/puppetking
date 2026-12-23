@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
@@ -237,6 +238,7 @@ def test_write_report_writes_utf8_and_creates_directory(tmp_path: Path):
     assert "café_1066" in content
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="file names have no case on Windows only")
 def test_sanitize_case_insensitive_boundaries_and_other_absolute_paths(tmp_path: Path):
     output_dir = tmp_path / "Results"
     home = Path.home()

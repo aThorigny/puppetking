@@ -33,6 +33,8 @@ def test_module_can_be_imported_first(module):
     done = subprocess.run(  # noqa: S603
         [sys.executable, "-c", _CODE, module], capture_output=True, text=True, check=False
     )
+    if sys.platform != "win32" and "has no attribute 'WinDLL'" in done.stderr:
+        pytest.skip("this module needs Windows")
     assert done.returncode == 0, done.stderr
     if done.stdout.startswith("missing"):  # optional dependency
         pytest.skip(done.stdout.strip())
