@@ -1856,6 +1856,8 @@ class Game:
                 if not menus_closed:
                     message += "; the pause or load menu may still be open"
                     notes.append("the pause or load menu may still be open")
+                if notes and menus_closed and isinstance(exc, mouse.MouseRefused):
+                    raise mouse.MouseRefused(message, exc.refusal) from exc
                 if notes and isinstance(exc, PilotError):
                     raise PilotError(message) from exc
                 for text in notes:

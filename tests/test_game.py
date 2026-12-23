@@ -3247,6 +3247,33 @@ def test_reload_stops_when_the_mouse_is_refused(tmp_path, monkeypatch, refused_a
     assert game.date == "1067.3.1"
 
 
+@pytest.mark.parametrize("refusal", ["in use", "pause"])
+@pytest.mark.parametrize("menus_closed", [True, False])
+def test_reload_second_try_keeps_the_type_of_a_refused_loan(
+    tmp_path, monkeypatch, refusal, menus_closed
+):
+    game, _ = _game_with_panels(
+        tmp_path,
+        monkeypatch,
+        _DARK,
+        ["Filename: pk_lab", "Load"],
+        close_reads=_CLOSED * 2 if menus_closed else [*_CLOSED, ["Load Game"]],
+    )
+    borrow, asked = game.mouse.borrow, []
+
+    def _borrow(reason, *args, **kwargs):
+        asked.append(reason)
+        if len(asked) == 3:
+            raise MouseRefused(f"mouse loan refused: {reason}", refusal)
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(PilotError, match="both tries failed") as exc_info:
+        game.reload()
+    assert isinstance(exc_info.value, MouseRefused) is menus_closed
+    assert (exc_info.value if menus_closed else exc_info.value.__cause__).refusal == refusal
+
+
 def test_reload_second_try_keeps_the_type_of_an_unexpected_error(tmp_path, monkeypatch):
     game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, _DARK)
     find, calls = game._find_save_entry, []
