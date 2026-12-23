@@ -72,7 +72,7 @@ To protect a file for good, rename it, or move or copy it to another folder: a f
 
 `--compress` turns `checkpoint.ck3` into `checkpoint_<run>.ck3.gz`, a plain gzip file with the exact bytes of the save. The save is deleted only after its archive was read back in full and found identical. If the computer stops in the middle, the save, a complete archive, or both are still there, and the next `--compress` finishes the work.
 
-Only text saves and uncompressed binary saves are compressed: saves made from the pause menu are zip files already. The gain on real saves has not been measured yet `[?]`; as an indication, the game's own zip of a 1066 save weighs 12.3 MB instead of 167 MB `[T]` (see [Save Files](measured-facts.md#save-files-t)).
+Only text saves and uncompressed binary saves are compressed: saves made from the pause menu are zip files already. On real CK3 1.21.1.1 saves `[T]`, a 167 MB save took 11.6 MB (2.1 s to compress, 0.6 s to unpack) and a 336 MB save 36.6 MB (5.3 s and 1.0 s). The game loaded an unpacked save normally.
 
 Neither the game nor `Save.open` reads an archive. Unpack it first; the archive is kept:
 

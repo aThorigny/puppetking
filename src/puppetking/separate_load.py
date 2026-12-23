@@ -5,8 +5,8 @@ The game is started with ``-userdir=`` ``[T]`` on a new folder that holds a copy
 player's own user folder is only read, so the player's mod list stays as it is even if the
 computer stops in the middle of a launch.
 
-That the game accepts ``-userdir=`` together with ``-nographics`` is not measured ``[?]``.
-If it ignored the folder, no ``debug.log`` would appear there and
+The game accepts ``-userdir=`` together with ``-nographics`` ``[T]`` (CK3 1.21.1.1).
+If it ever ignored the folder, no ``debug.log`` would appear there and
 ``LoadCheckResult.log_written`` would be False; if it wrote its logs to the player's folder
 instead, :class:`PlayerFilesChanged` is raised so that no further launch is made.
 """

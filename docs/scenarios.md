@@ -161,7 +161,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_m
 ```
 
 - **All tests share one game**, so the save and the mods come from the command line. If a scenario asks for another save, for a mod that is not enabled, or for `ai = true`, it fails with the option to pass, without launching the game for it.
-- Before a scenario, the starting save is reloaded if an earlier test used the game. This needs the screen extra and takes [about 40 s to over a minute](pytest.md#cost-and-rule-of-thumb). Write `fresh_save = false` at the top of the file to continue from the state left by the previous test.
+- Before a scenario, the starting save is reloaded if an earlier test used the game. This needs the screen extra and takes [about 45 s to over a minute](pytest.md#cost-and-rule-of-thumb). Write `fresh_save = false` at the top of the file to continue from the state left by the previous test.
 - Without `--run-game`, scenarios are skipped, but an invalid file is still an error: pytest can check your files on a computer that does not have the game.
 
 ## Help from Your Editor

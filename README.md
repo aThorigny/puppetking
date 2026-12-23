@@ -16,7 +16,7 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/aThorigny/puppetking/blob/main/LICENSE)
-[![CK3 1.21.1.1 tested](https://img.shields.io/badge/CK3-1.21.1.1%20tested-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
+[![CK3 1.21.1.1 and 1.21.2 tested](https://img.shields.io/badge/CK3-1.21.1.1%20%7C%201.21.2%20tested-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
 [Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](https://github.com/aThorigny/puppetking/blob/main/docs/README.md) · [Roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md) · [Contributing](#contributing)
@@ -42,7 +42,7 @@ On the web, this problem was solved long ago. Tools like **Playwright** and **Se
 Like Playwright, it is meant to be two things at once:
 
 - 🧪 **A simple end-to-end testing tool** for mod and content creators, so they can work faster, with more control and more peace of mind.
-- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, from Python scripts or through the optional [MCP server](https://github.com/aThorigny/puppetking/blob/main/docs/mcp.md), with limits you set.
+- 🤖 **A safe entry point for AI agents** that want to drive and observe the game, from Python scripts or through the optional, experimental [MCP server](https://github.com/aThorigny/puppetking/blob/main/docs/mcp.md), with limits you set.
 
 ## Who Is It For?
 
@@ -63,9 +63,12 @@ Like Playwright, it is meant to be two things at once:
 
 - 🔁 **Reproducible experiments**: re-run the same scenario ten times from the exact same save and compare the resulting saves.
 - ⚙️ **No manual clicking**: console commands, time advance, and saves run in the background while you keep using your computer.
-- 🛡️ **No risk to your real campaign**: `Guardian` snapshots `save games` and backs up the loaded save, autosaves, and launcher files before launch, then restores them on exit.
+- 🛡️ **Your real campaign is protected**: `Guardian` snapshots `save games` and backs up the loaded save, autosaves, and launcher files before launch, then restores them on exit. If a run is cut short, the backup stays in `output` for [recovery](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md#recovery-after-a-crash-or-interrupted-script).
 - 📁 **Clean output separation**: saves created during a run are moved to your `output` folder, away from `save games` and Steam Cloud.
-- 📋 **End-of-run report**: `game.report` lists every restored file, every moved save, and any unexpected anomaly.
+- 📝 **Tests without code, or with pytest**: describe a test in a small TOML file, or write it in Python.
+- 🎞️ **A report you can replay**: `report.html` lists the tests of a run and replays a failed one step by step.
+- 🔎 **Answers from your saves and your mods**: check the content of a save, compare two saves, and see only the errors your mod added.
+- 📋 **Proof that your files are back**: `game.report` lists every restored file, every moved save, and any unexpected anomaly.
 - 👁️ **Experimental screen reading**: capture the game window in the background, read text with Windows OCR, and wait for a given text to appear on screen.
 
 ## Installation
@@ -84,6 +87,8 @@ To include the experimental screen capture and Windows OCR layer:
 pip install "puppetking[screen]"
 ```
 
+To write tests with pytest, use `pip install "puppetking[pytest,screen]"`.
+
 To contribute or run the test suite, clone the repository instead and follow [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
 ## Quick Start in 5 Minutes
@@ -98,13 +103,15 @@ To contribute or run the test suite, clone the repository instead and follow [`C
 
 2. **Prepare a non-Ironman save**: make sure CK3 is closed and pick an existing non-Ironman save in your `save games` folder.
 
-3. **Run the starter script** [`examples/advance_and_save.py`](https://github.com/aThorigny/puppetking/blob/main/examples/advance_and_save.py) with your save name (without `.ck3`). It works whatever the in-game date of the save:
+3. **Get the starter script**: `pip` does not install the examples. Save [`advance_and_save.py`](https://raw.githubusercontent.com/aThorigny/puppetking/main/examples/advance_and_save.py) in a folder of your choice (right-click the link, then *Save link as*).
+
+4. **Run it** from that folder with your save name (without `.ck3`). It works whatever the in-game date of the save:
 
    ```bash
-   python examples/advance_and_save.py "MySave_1180_03_02"
+   python advance_and_save.py "MySave_1180_03_02"
    ```
 
-4. **Inspect the output**: your checkpoints (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) and `pilot_log.txt` are written to `results/`, while your `save games` folder and launcher files are restored automatically.
+5. **Inspect the output**: your checkpoints (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) and `pilot_log.txt` are written to `results/`, while your `save games` folder and launcher files are restored automatically.
 
 The core script pattern looks like this:
 
@@ -133,16 +140,24 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | `Guardian` pre-launch backup, restore & crash recovery ([Safety](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#mouse), [Security](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md)) |
 | Layout-independent console text & named shortcuts ([Keyboard](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](https://github.com/aThorigny/puppetking/blob/main/examples/README.md)) |
 | Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
-| Series timing, duration estimates, progress file & optional Discord alerts ([Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md)) | — |
-| HTML and Markdown test reports, with a step-by-step replay of failed tests ([Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md)) | — |
-| Optional cleanup of old runs, with a preview, a size limit & compressed saves ([Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md)) | — |
-| Live questions to the running game: conditions, numbers & why a trigger is false, not yet measured in game ([Live questions](https://github.com/aThorigny/puppetking/blob/main/docs/live-questions.md)) | — |
-| Offline save reading (`Save`, `Character`, `Save.diff`) & soft checks ([Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md)) | — |
-| Values compared with a reference file, or followed over time as CSV or a chart ([Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md)) | — |
-| Tests without code, in a small TOML file: `python -m puppetking run` ([Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md)) | — |
-| Record a test: type commands in the game console and get the scenario file, `python -m puppetking record` ([Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md)) | — |
 
-Only screen capture and OCR require `pip install "puppetking[screen]"`; mouse loans and named shortcuts use only the Python standard library.
+### What do you want to do?
+
+| Goal | Start with | Guide |
+|---|---|---|
+| Write a test **without code**, in a small TOML file | `python -m puppetking run my_test.ck3test.toml` | [Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md) |
+| Write tests in Python, with **pytest** | `pip install "puppetking[pytest]"`, then `python -m pytest --run-game --ck3-save NAME` | [pytest](https://github.com/aThorigny/puppetking/blob/main/docs/pytest.md) |
+| Understand a failed test, step by step | `report.html`, written at the end of a pytest run; `--ck3-trace=on-failure` adds a capture per step | [Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md) |
+| See only the **new errors** of your mods, or find which mods crash the game while it loads (not tried on a real crash yet) | `python -m puppetking errors` (with a baseline), `python -m puppetking find-mod` | [Mods](https://github.com/aThorigny/puppetking/blob/main/docs/mods.md) |
+| Read a save, check its content, compare two saves | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md) |
+| Compare values with a reference file, or follow them over time as CSV or a chart | `ck3_snapshot`, `track_values` | [Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md) |
+| Ask the running game a question, or **why an event does not fire** | `game.is_true`, `game.value`, `game.explain` | [Live questions](https://github.com/aThorigny/puppetking/blob/main/docs/live-questions.md) |
+| Know how long a series takes, follow it, be told on Discord | `python -m puppetking estimate --series NAME`, `python -m puppetking status FOLDER` | [Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md) |
+| Free the disk space of old runs | `python -m puppetking clean FOLDER --max-runs 5` (shows the plan, deletes nothing) | [Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md) |
+| Write a test from the commands you type in the game *(experimental)* | `python -m puppetking record my_test.ck3test.toml --save NAME` | [Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md) |
+| Let an AI agent drive a test session *(experimental)* | `pip install "puppetking[mcp]"`, then add the server to your AI client | [MCP server](https://github.com/aThorigny/puppetking/blob/main/docs/mcp.md) |
+
+Screen capture and OCR need `pip install "puppetking[screen]"`, the pytest plugin `puppetking[pytest]`, and the MCP server `puppetking[mcp]`. Everything else uses only the Python standard library.
 
 ## How It Works
 
@@ -178,7 +193,7 @@ See [`docs/faq.md`](https://github.com/aThorigny/puppetking/blob/main/docs/faq.m
 
 ## Measured Game Facts
 
-All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the tested game version (**CK3 1.21.1.1**) in [`docs/measured-facts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md).
+All assumptions about CK3 behavior (launch flags, `debug.log` lines, background window messages, capture borders, and OCR worker isolation) are documented with the game version they were measured on (**CK3 1.21.1.1** or **1.21.2**) in [`docs/measured-facts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md).
 
 ## Roadmap
 

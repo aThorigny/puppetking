@@ -4,7 +4,7 @@ Puppet King can serve its features to an AI agent through the [Model Context Pro
 
 The server follows the same safety rules as a script, plus limits that **you** set when you configure it. The agent can see these limits but has no tool to change them.
 
-> Experimental. The server was tested with a simulated game and a real MCP client; a full session in the real game is not measured yet `[?]`.
+> Experimental. One full session was made in the real game `[T]` (22 December 2026, CK3 1.21.1.1): launch, commands, saves, comparison, closing, player files restored. Three sudden stops were also tried once each (client disconnected, server killed, everything killed at once): the player files were restored each time, but only at the next start of the server `[T]` (23 December 2026, CK3 1.21.2). After a sudden stop, start the server again before you play. Keep a copy of the saves you care about.
 
 ## Install
 
@@ -100,9 +100,9 @@ A save holds hundreds of megabytes of text and is never sent whole. An answer ho
 An agent can make mistakes. It can also be misled by a text it reads: a mod, an event, or a save can contain sentences written to look like instructions. Puppet King cannot recognize such a text, so the protection does not depend on the agent behaving well:
 
 - **No code, no system command, no file path.** No tool takes one. Saves are designated by a name from `list_saves`, and only those you allowed are visible.
-- **Console commands come from a short list**: `AI.Enabled`, `effect`, `event`, `observe`, `play`, `run`, and `trigger`. `run` only accepts a file name directly inside the `run` folder of your CK3 user directory; no tool writes there.
+- **Console commands come from a short list**: `AI.Enabled`, `effect`, `event`, `observe`, `play`, `run`, and `trigger`. `run` only accepts a file name directly inside the `run` folder of your CK3 user directory; no tool lets the agent write there.
 - **Commands that save, load, or quit stay refused**, even with `--allow-command`: typed by hand, `save <name>` could overwrite one of your saves. Dedicated tools do the same work safely.
-- **Files are written only in the output folder**, apart from what the game itself writes and the guardian restores, and the `dlc_load.json` used to enable mods, restored too.
+- **Files are written only in the output folder**, apart from what the game itself writes and the guardian restores, and the `dlc_load.json` used to enable mods, restored too, and a temporary `run/puppetking_date_<token>.txt`, deleted once answered.
 - **A game you are playing is never touched.** If CK3 is already running, the launch is refused.
 - **Limits on days, saves, and time** are checked by the server, not left to the agent.
 - **No network port.** The server only talks to the client that started it, through standard input and output.
@@ -119,7 +119,7 @@ What remains up to you:
 
 ## If Something Stops Suddenly
 
-Your files are restored in each of these cases:
+This is how your files are restored in each case. The third, fourth and fifth cases were tried once each in the real game, during an advance `[T]` (23 December 2026, CK3 1.21.2): each time, the files were restored by the next start of the server, as in the last row. A restore without a new start was only seen with a simulated game. A crash of the game was only tried with a simulated game, and a computer that stops was not tried `[?]`:
 
 | What happens | What restores your files |
 |---|---|

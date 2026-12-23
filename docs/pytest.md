@@ -90,7 +90,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Capture Every Step](#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
-| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 40 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
+| `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 45 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
 | `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save. A test that then passes is reported as flaky, and the run still fails. Default: `0`. Needs the screen extra. See [Try a Failed Test Again](#try-a-failed-test-again---ck3-retries). |
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
 | `--ck3-keep-open` | After the first failed game test, leave the game open until you press Enter or quit the game (30 minutes at most), then restore your files and end the run. See [Look Around After a Failure](#look-around-after-a-failure---ck3-keep-open). |
@@ -144,7 +144,7 @@ This follows the exact same rules as `@pytest.mark.fresh_save` (including skippi
 
 ### Cost and Rule of Thumb
 
-Reloading is not free: expect **about 40 s to over a minute per reload depending on the machine and on how far down the list the save is** (measured: 36 to 46 s `[T]` in [Measured Game Facts](measured-facts.md), and 72 s when the save had to be scrolled to with 4 scroll loans; what causes the gap is not yet known `[?]`), so **20 isolated tests add roughly 12 to 25 minutes**.
+Reloading is not free: expect **about 45 s to over a minute per reload depending on the machine and on how far down the list the save is** (measured on a laptop with CK3 1.21.2: 46 to 74 s `[T]`, and 1 min 40 s to 1 min 50 s when CK3 stops writing to `debug.log`, see [Measured Game Facts](measured-facts.md)), so **20 isolated tests add roughly 15 to 25 minutes**.
 
 Rule of thumb: keep most tests on the shared game, and isolate only where one test changes something that other tests read. The reload runs **before** the marked test, not after it, so mark the tests that read that state and need it unmodified. Save `--ck3-isolation=reload` for thorough runs (such as nightly runs) where total duration matters less.
 
@@ -312,7 +312,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-trace=on-fail
 Puppet King then captures the game window when a game test starts and after each `reload`, `run`, `advance`, `wait_until` or `expect_text`, into `report-files/captures/<test>/`. The image taken after a step also shows the screen before the next one. A new one is taken before a step when the screen may have changed since: after `game.shortcut(...)` or a mouse loan, and after an advance of 10 days or fewer or a `tick_day` command, because their days can still be passing when they return.
 
 - With `on-failure`, every test is captured, since nobody knows which one will fail; the images of a test that did not fail are deleted at its end. Those of a test stopped by hand (Ctrl+C) are kept, since it is often the one that hung. Only images written by the current run are deleted.
-- The option is `off` by default because the cost of the captures has not been measured in game yet `[?]`.
+- The option is `off` by default because captures take time: about 0.6 s and 100 KB per step in 1920×1080 `[T]` (22 December 2026, CK3 1.21.1.1).
 - Without the screen extra, one warning is printed and the run goes on without captures. After 3 capture errors in a row, captures stop for the run and `report.md` says so.
 - The time spent capturing is left out of the step durations, so the warnings about slow steps do not change. It is part of the duration of each test and of the whole run: after you change the mode, the estimate is off for the first runs.
 - These images are shown in `report.html`, where you can [replay a test](report.md#replay-a-failed-test), not in `report.md`, which only shows the mode on its `Step captures` line.

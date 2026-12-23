@@ -40,7 +40,7 @@ A value that is not in the save raises `SavePathError`, with the closest keys. T
 
 ### Where Dread, County Control, and Development Are
 
-Puppet King has no shortcut for these three: their place in a CK3 1.21.1.1 save has not been measured yet. The paths below come from public save tools, not from a measurement `[?]`; check them in one of your saves with [How to Find a Path in a Save](saves.md#how-to-find-a-path-in-a-save).
+Puppet King has no shortcut for these three. The paths below come from public save tools. Dread and county control were read in one CK3 1.21.1.1 session; development was not tried `[?]`. Check them in one of your saves with [How to Find a Path in a Save](saves.md#how-to-find-a-path-in-a-save).
 
 | Value | Path to try `[?]` |
 |---|---|
@@ -148,7 +148,7 @@ assert max(track["stress"]) < 100
 
 ### What It Costs
 
-**Every point writes a full save of the game**, because that is the only exact source. On CK3 1.21.1.1 `[T]`, a save weighed 167 MB in 1066 and 336 MB in 1118, and reading a first character from it took 3.3 s and about 11 s. Writing the save comes on top (not measured here `[?]`).
+**Every point writes a full save of the game**, because that is the only exact source. On CK3 1.21.1.1 `[T]`, a save weighed 167 MB in 1066 and 336 MB in 1118, and reading a first character from it took 3.3 s and about 11 s. Writing the save comes on top: following values took 84 s for 4 points over 90 days, and 100 s for 6 points over 5 days, advances included (1066 save, 22 December 2026).
 
 | Following one year | Points | Written to disk in total (1066 save) |
 |---|---|---|

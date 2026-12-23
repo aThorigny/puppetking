@@ -74,7 +74,7 @@ The line under the test name says whether the test started from a fresh save. If
 | `on-failure` | The captures of failed tests. The others are deleted when the test ends. |
 | `on` | The captures of every test. |
 
-`on-failure` saves disk space, not time: nobody knows in advance which test will fail, so the screen is captured during every test. The time and size of one capture have not been measured in the game yet (`[?]`, see [Measured Game Facts](measured-facts.md)), which is why the default is `off`. See [Capture Every Step](pytest.md#capture-every-step---ck3-trace) for the details.
+`on-failure` saves disk space, not time: nobody knows in advance which test will fail, so the screen is captured during every test. Expect about 0.6 s and 100 KB per step in 1920×1080 (`[T]` CK3 1.21.1.1, see [Measured Game Facts](measured-facts.md)), which is why the default is `off`. See [Capture Every Step](pytest.md#capture-every-step---ck3-trace) for the details.
 
 There is one capture per step, not two. The game stays paused between two commands, so the screen after a step is also the screen before the next one. A second capture is taken only when the screen may have changed in between: after a short advance, whose last days can still be passing, and after a keyboard shortcut or a mouse click.
 

@@ -25,6 +25,8 @@ If you also want the experimental screen capture and Windows OCR layer (`Screen`
 pip install "puppetking[screen]"
 ```
 
+Two more extras exist: `[pytest]` for tests in Python (see [Testing a Mod with pytest](pytest.md)) and `[mcp]` for the experimental [MCP server](mcp.md). They can be combined: `pip install "puppetking[pytest,screen]"`.
+
 ## 2. Check Your Environment with `doctor`
 
 Run the built-in diagnostic command without launching CK3:
@@ -84,6 +86,8 @@ An Ironman save does not work with either `Game.launch()` or `Save.open()`, and 
 
 ## 3. Run Your First Script
 
+`pip` does not install the example files. [Download the repository as a ZIP](https://github.com/aThorigny/puppetking/archive/refs/heads/main.zip), extract it, and open a terminal in the extracted folder (the one that holds `examples`): the commands below start from there.
+
 1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
 2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](#which-saves-work)). Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
 3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
@@ -137,13 +141,19 @@ Testing an effect is the main reason to drive the game from a script. The reposi
 
 CK3 expects `run/` files to be saved in UTF-8 with BOM, so save your own effect files in that encoding as well.
 
-> Where CK3 reads `run` files and what the console prints when a file is missing are still to be measured in game (see [Measured Game Facts](measured-facts.md#not-yet-measured-)).
+> What the console prints when a file is missing is still to be measured in game (see [Measured Game Facts](measured-facts.md#not-yet-measured-)).
 
 ## Next Steps
 
+Pick what you want to do next:
+
 - Browse all runnable examples in [`examples/README.md`](../examples/README.md).
 - Write a test without code: [Testing a Mod Without Writing Code](scenarios.md).
-- Get a first test from the commands you type in the game: [Recording a Test](recording.md).
+- Write tests in Python, with a report: [Testing a Mod with pytest](pytest.md).
+- See the errors your mod adds, or find which mod crashes the game: [Testing a Mod](mods.md).
+- Check what is in a save: [Reading and Checking Saves](saves.md).
+- Find out why an event does not fire: [Asking the Running Game](live-questions.md).
+- Get a first test from the commands you type in the game (experimental): [Recording a Test](recording.md).
 - Read the full [API Reference](api.md).
 - Review [Save Safety and Crash Recovery](safety.md) and [Keyboard Handling](keyboard.md).
 - Check [Frequently Asked Questions](faq.md) for Ironman, mods, Steam Cloud, and game updates.
