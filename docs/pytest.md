@@ -153,7 +153,7 @@ Rule of thumb: keep most tests on the shared game, and isolate only where one te
 
 - **The `[screen]` extra** (`pip install "puppetking[screen]"`): `game.reload()` uses screen capture and OCR. With `--run-game`, if any collected game test needs a fresh save (via `fresh_save` or `--ck3-isolation=reload`) and the screen packages are missing, pytest stops with a usage error before launching CK3.
 - **The English UI**: OCR matches the English pause and load menu labels (`Load Game`, `Show Invalid Savegames`, `Filename:`, `Load`).
-- **The mouse borrowed three times per reload**: once each to click `Load Game`, the starting save entry, and `Load` (plus brief scroll loans if the starting save is further down the list). Under the default `shared` mouse policy (see [Mouse policies](api.md#policies-mouse_policy)), each loan waits for the mouse to be idle, emits a beep with a short warning, and can be refused or cut short with the `Pause` key.
+- **The mouse borrowed three times per reload**: once each to click `Load Game`, the starting save entry, and `Load` (plus brief scroll loans if the starting save is further down the list, and two or three more loans if the load menu was [too dark to be read](api.md#when-the-load-menu-is-too-dark)). Under the default `shared` mouse policy (see [Mouse policies](api.md#policies-mouse_policy)), each loan waits for the mouse to be idle, emits a beep with a short warning, and can be refused or cut short with the `Pause` key.
 - **A throwaway save that is not an Ironman save**: `Game.launch()` rejects Ironman saves upfront, and `reload()` checks `Filename: <save>` before clicking `Load`.
 
 ### When a Reload Fails

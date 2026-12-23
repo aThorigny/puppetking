@@ -115,6 +115,10 @@ class WaitTimeout(PilotError, AssertionError):
     """
 
 
+class _NameNotShown(PilotError):
+    """No ``Filename:`` line was read on the load menu: ``Game.reload`` may try once more."""
+
+
 class HistoryEntry(tuple):
     """A confirmed console command with its timestamp, optional test step, and probe flag.
 
@@ -1598,15 +1602,19 @@ class Game:
         """Return the position of ``Load`` once the panel names the starting save.
 
         Reads the menu again until ``menu_timeout``, since the panel may still be
-        changing. On failure, the last image goes to the ``captures`` folder and
-        everything read on it to ``pilot_log.txt``.
+        appearing. It never gives up after a single image, even if reading that one took
+        longer than ``menu_timeout`` (14 s once in a while [T]). On failure, the last image
+        goes to the ``captures`` folder and everything read on it to ``pilot_log.txt``.
+        Raises ``_NameNotShown`` if no image had a ``Filename:`` line, even one that is
+        unclear.
         """
         assert (  # noqa: S101  type narrowing, checked in reload()
             self.screen is not None and self.save_name is not None
         )
         known = load_menu.save_names(self.guardian.saves_dir)
+        label_read = False
         deadline = time.monotonic() + menu_timeout
-        for i in range(int(menu_timeout / _RELOAD_POLL) + 1):
+        for i in range(max(1, int(menu_timeout / _RELOAD_POLL)) + 1):
             if i:
                 time.sleep(_RELOAD_POLL)
             image = self.screen.capture()
@@ -1615,7 +1623,8 @@ class Game:
                 if len(selection.readings) > 1:
                     self._log(f"reload: save name read as {selection.names!r}")
                 return selection.load
-            if time.monotonic() >= deadline:
+            label_read = label_read or selection.label_read
+            if i and time.monotonic() >= deadline:
                 break
 
         for zone, lines in selection.readings:
@@ -1632,7 +1641,8 @@ class Game:
             ) + f" the load menu: Filename {read}, expected {self.save_name!r}"
         else:
             problem = "no 'Filename:' line on the load menu"
-        raise PilotError(f"{problem}; Load not clicked{image_detail}")
+        error = PilotError if label_read else _NameNotShown
+        raise error(f"{problem}; Load not clicked{image_detail}")
 
     def _close_reload_menus(self) -> bool:
         """Close any pause or load menu left open by a failed ``reload()``.
@@ -1667,7 +1677,9 @@ class Game:
         ``Load``, checks that the right-hand panel displays ``Filename: <save>``
         matching ``self.save_name`` (English UI only), reading that line again
         larger if needed. If it does not, the image and the text read are kept
-        in the output folder.
+        in the output folder. If no ``Filename:`` line at all was read before
+        ``menu_timeout``, on two images or more (the panel can still be too dark),
+        closes the menus and does all of this a second time, once, with the same checks.
 
         On success, the game returns paused at the starting save's date, the
         pointer is parked just above the client area if it started inside it
@@ -1726,38 +1738,52 @@ class Game:
         self.debug_log.read()
         start = len(self.debug_log.lines)
         load_mark = self._set_load_mark(needed=silent)
-        if load_mark is None:  # its command may have brought lines held back until then
-            self.debug_log.read()
-            start = len(self.debug_log.lines)
+        first_error: PilotError | None = None  # set once the second try has started
 
-        try:
-            pos = self._open_pause_menu(menu_timeout)
-            with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
-                loan.click(*pos)
+        while True:
+            if load_mark is None:  # lines held back until now belong to an earlier reload
+                self.debug_log.read()
+                start = len(self.debug_log.lines)
+            try:
+                pos = self._open_pause_menu(menu_timeout)
+                with self.mouse.borrow("reload: click Load Game", max_duration=3) as loan:
+                    loan.click(*pos)
 
-            pos = self._find_save_entry(menu_timeout)
-            with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
-                loan.click(*pos)
+                pos = self._find_save_entry(menu_timeout)
+                with self.mouse.borrow("reload: click save entry", max_duration=3) as loan:
+                    loan.click(*pos)
 
-            pos = self._check_selected_save(menu_timeout)
-            w, _h = mouse.client_size(self.hwnd or 0)
-            with self.mouse.borrow(
-                "reload: click Load", max_duration=3, park=(w // 2, -16)
-            ) as loan:
-                loan.click(*pos)
-                load_clicked = True
-        except Exception as exc:
-            if load_clicked:  # the save may be loading: no Escape, and the date is unknown
-                self.date = None
+                pos = self._check_selected_save(menu_timeout)
+                w, _h = mouse.client_size(self.hwnd or 0)
+                with self.mouse.borrow(
+                    "reload: click Load", max_duration=3, park=(w // 2, -16)
+                ) as loan:
+                    loan.click(*pos)
+                    load_clicked = True
+                break
+            except Exception as exc:
+                if load_clicked:  # the save may be loading: no Escape, and the date is unknown
+                    self.date = None
+                    raise
+                menus_closed = self._close_reload_menus()
+                if menus_closed and first_error is None and isinstance(exc, _NameNotShown):
+                    first_error = exc
+                    self._log("reload: second try, no 'Filename:' line was read on the load menu")
+                    continue
+                if load_mark is not None:
+                    self._clear_load_mark(load_mark)
+                message, notes = str(exc), []
+                if first_error is not None:
+                    message = f"both tries failed; first: {first_error}; second: {exc}"
+                    notes.append(f"second try of the reload; the first one failed: {first_error}")
+                if not menus_closed:
+                    message += "; the pause or load menu may still be open"
+                    notes.append("the pause or load menu may still be open")
+                if notes and isinstance(exc, PilotError):
+                    raise PilotError(message) from exc
+                for text in notes:
+                    exc.add_note(text)
                 raise
-            menus_closed = self._close_reload_menus()
-            if load_mark is not None:
-                self._clear_load_mark(load_mark)
-            if not menus_closed:
-                if isinstance(exc, PilotError):
-                    raise PilotError(f"{exc}; the pause or load menu may still be open") from exc
-                exc.add_note("the pause or load menu may still be open")
-            raise
 
         try:
             if silent and load_mark is not None:

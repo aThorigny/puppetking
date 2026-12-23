@@ -277,6 +277,11 @@ class Selection:
     names: list[str] = field(default_factory=list)
     readings: list[tuple[str, list[str]]] = field(default_factory=list)  # zoom, lines
 
+    @property
+    def label_read(self) -> bool:
+        """True if a ``Filename:`` label was read, with or without a name after it."""
+        return any(split_label(line) is not None for _, lines in self.readings for line in lines)
+
 
 def _zoomed(screen: Screen, image: Image.Image, zone: Box, factor: float) -> list[Item]:
     """Read ``zone`` (left, top, right, bottom) enlarged, with positions in ``image``."""
