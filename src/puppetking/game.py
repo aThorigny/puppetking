@@ -349,8 +349,8 @@ def detect_ocr_language(user_dir: Path) -> str:
     return OCR_LANGUAGE_MAP.get(match.group(1), "en")
 
 
-def is_game_running() -> bool:
-    """Return True if a ``ck3.exe`` process is currently running.
+def _listed_games() -> str:
+    """Return the lines of ``tasklist`` about ``ck3.exe``, in lower case.
 
     Raises :class:`PilotError` when Windows cannot tell: a game that may be running is never
     taken for a closed one.
@@ -369,19 +369,48 @@ def is_game_running() -> bool:
             "cannot tell whether Crusader Kings III is running: "
             f"tasklist failed with code {result.returncode} ({reason})"
         )
-    return "ck3.exe" in result.stdout.lower()
+    return result.stdout.lower()
 
 
-def game_may_be_running() -> bool:
-    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer.
+def is_game_running() -> bool:
+    """Return True if a ``ck3.exe`` process is currently running.
+
+    Raises :class:`PilotError` when Windows cannot tell.
+    """
+    return "ck3.exe" in _listed_games()
+
+
+def is_another_game_running(pid: int) -> bool:
+    """Return True if a ``ck3.exe`` other than process ``pid`` is running.
+
+    Windows can still list a game for several seconds after its end: its number tells it from
+    a game that the player has just started. Raises :class:`PilotError` when Windows cannot tell.
+    """
+    listed = _listed_games()
+    numbers = re.findall(r"^\s*ck3\.exe\s+(\d+)", listed, re.MULTILINE)
+    return any(int(number) != pid for number in numbers) or listed.count("ck3.exe") > len(numbers)
+
+
+def _unless_sure(ask: Callable[[], bool]) -> bool:
+    """Return the answer of ``ask``, or ``True`` when Windows gives none.
 
     For the processes that restore the player files with nobody in front of the screen.
     """
     for _ in range(3):
         with suppress(OSError, PilotError):
-            return is_game_running()
+            return ask()
         time.sleep(1)
     return True
+
+
+def game_may_be_running() -> bool:
+    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(is_game_running)
+
+
+def another_game_may_be_running(pid: int) -> bool:
+    """Like :func:`is_another_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(lambda: is_another_game_running(pid))
 
 
 def save_date(path: Path) -> str | None:

@@ -59,7 +59,13 @@ def _age(folder, user_dir, seconds):
 def _watch(folder, *, server=GONE, game=None, attempt="t", tied=False, state="watch", **kwargs):
     """Run the keeper here, with the orders of a server that is dead unless told otherwise."""
     keeper.Orders(attempt, server, game, state, tied).write(folder)
-    options = {"is_running": lambda: False, "end_game": lambda pid: None, "wait": 0, **kwargs}
+    options = {
+        "is_running": lambda: False,
+        "is_another_running": lambda pid: False,
+        "end_game": lambda pid: None,
+        "wait": 0,
+        **kwargs,
+    }
     return keeper.watch(folder, "t", **options)
 
 
@@ -181,13 +187,47 @@ def test_watch_touches_nothing_while_a_game_runs(broken):
     assert result.status == "game_running" and player_files(user_dir) == changed
 
 
-def test_the_player_s_game_is_not_waited_for_and_its_saves_stay(broken, monkeypatch):
+class Clock:
+    """Time that passes only in ``sleep``."""
+
+    def __init__(self, monkeypatch):
+        self.now = 0.0
+        monkeypatch.setattr(keeper.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(keeper.time, "sleep", self.sleep)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_a_game_that_windows_is_slow_to_free_is_waited_for(broken, monkeypatch):
+    user_dir, folder, before = broken
+    clock = Clock(monkeypatch)
+    result = _watch(folder, game=GONE, is_running=lambda: clock.now < 20, wait=60)
+    assert result.status == "restored" and player_files(user_dir) == before
+
+
+def test_a_game_that_windows_never_frees_is_left_to_the_person(broken, monkeypatch):
     user_dir, folder, _ = broken
-    monkeypatch.setattr(keeper, "OTHER_GAME_SECONDS", 0.1)
-    monkeypatch.setattr(keeper.time, "sleep", lambda seconds: None)
-    started = time.monotonic()
+    files = player_files(user_dir)
+    clock = Clock(monkeypatch)
     result = _watch(folder, game=GONE, is_running=lambda: True, wait=60)
-    assert result.status == "game_running" and time.monotonic() - started < 10
+    assert result.status == "game_running" and clock.now == keeper.CLOSING_SECONDS + 2
+    assert keeper.recover(folder, is_running=lambda: False).status == "left"
+    assert player_files(user_dir) == files
+
+
+def test_the_player_s_game_is_not_waited_for_and_its_saves_stay(broken, monkeypatch):
+    """They start it 5 seconds after the end of the other one, and quit it soon after."""
+    user_dir, folder, _ = broken
+    clock = Clock(monkeypatch)
+    result = _watch(
+        folder,
+        game=GONE,
+        is_running=lambda: clock.now < 10,
+        is_another_running=lambda pid: pid == GONE.pid and 5 <= clock.now < 10,
+        wait=60,
+    )
+    assert result.status == "game_running" and clock.now == 5
     assert "python -m puppetking restore" in "\n".join(_log(folder))
     # The player quits: what they saved is theirs, whatever the dates say.
     files = player_files(user_dir)
