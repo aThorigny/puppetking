@@ -264,6 +264,13 @@ def test_recover_all_without_a_folder(tmp_path):
     assert keeper.recover_all(tmp_path / "none", is_running=lambda: False) == []
 
 
+def _has_watcher(folder):
+    try:
+        return "watcher" in read_snapshot(folder / keeper.BACKUP_NAME)
+    except PermissionError:  # the other process is replacing the file
+        return False
+
+
 def _wait_until(check, seconds=20):
     deadline = time.monotonic() + seconds
     while not check():
@@ -278,7 +285,7 @@ def test_real_keeper_process_survives_and_restores(broken):
     process = keeper.Keeper(folder, backend.keeper_command)
     helper = process._process
     assert helper.is_alive() and helper.pid != os.getpid()
-    _wait_until(lambda: "watcher" in read_snapshot(folder / keeper.BACKUP_NAME))
+    _wait_until(lambda: _has_watcher(folder))
     process.abandon()
     time.sleep(0.5)
     assert player_files(user_dir) != before  # a game is running
