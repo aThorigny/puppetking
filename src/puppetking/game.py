@@ -78,6 +78,11 @@ _RELOAD_LIST_OFFSET = 300
 _RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (1920x1080, 15 Dec 2026)
 _RELOAD_CLOSE_PRESSES = 3  # [T] 2 presses were needed (load screen, then pause menu), 16 Dec 2026
 _RELOAD_CLOSE_WAIT = 0.7  # seconds after each cleanup Escape [T] menus closed within 0.25 s
+_NORMAL_LOG_LINE = "][D]["  # what CK3 stops writing when debug.log goes silent [T]
+# Least seconds left to a reload before asking the game anything, when debug.log is silent. With a
+# working debug.log, 'In Game' came 7.5 s after the click [T]; not measured on a slower PC [?].
+_SILENT_RELOAD_WAIT = 30.0
+_SILENT_RELOAD_RETRY = 3.0
 
 # Verified against a real CK3 pdx_settings.txt [V]:
 # inside "System"={ ... }:
@@ -170,6 +175,8 @@ from . import (  # noqa: E402  live_query, mouse and screen import PilotError
     screen,
     shortcuts,
 )
+
+from . import error_log_probe  # noqa: E402  it imports PilotError too
 
 
 class _GUID(ctypes.Structure):
@@ -409,6 +416,9 @@ class Game:
         self._previous_window: int = 0
         self._foreground_failure_logged: bool = False
         self._dlc_load_created: Path | None = None
+        # Index in debug_log.lines from which debug.log is known to be silent
+        self._silent_from: int | None = None
+        self._error_probe = error_log_probe.ErrorLogProbe(self)
         self.report: Report | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
@@ -652,7 +662,7 @@ class Game:
             args.append("-disable_ai")
         args += list(options)
         debug_log = DebugLog(user_dir / "logs" / "debug.log")
-        error_log = DebugLog(user_dir / "logs" / "error.log")
+        error_log = error_log_probe.ErrorLog(user_dir / "logs" / "error.log")
         error_log.skip_existing()
         previous_window = keys.user32.GetForegroundWindow() if background else 0
         started = time.time()
@@ -1175,22 +1185,59 @@ class Game:
         ]
         return max(seen, key=dates.to_days)
 
-    def _wait_for_date(self, target: str, timeout: float, start: str | None = None) -> str:
-        """Poll ``debug.log`` with date probes until ``target`` is reached or exceeded.
+    def _debug_log_is_silent(self) -> bool:
+        """Return whether ``debug.log`` went silent and has not caught up with the game since.
 
-        Fails fast after ``_STALL_AFTER`` seconds if confirmed probes stop producing
-        ``DATE:`` lines or if the date stays unchanged; ``timeout`` still caps the
-        total wait.
+        It has caught up once it shows the last command sent to ``error.log``. Any other
+        line may have been held back, with a date read before a reload.
+        """
+        if self._silent_from is None:
+            return False
+        self.debug_log.read()
+        sent = f"Running console command: run {self._error_probe.last_file}"
+        if any(sent in line for line in self.debug_log.lines[self._silent_from :]):
+            self._silent_from = None
+            self._log("debug.log is written again: reading the date from it")
+            return False
+        return True
+
+    def _note_silence(self) -> bool:
+        """Remember that ``debug.log`` is silent; return whether ``error.log`` can replace it."""
+        if self.error_log is None:
+            return False
+        if self._silent_from is None:
+            self._silent_from = len(self.debug_log.lines)
+            self._log("debug.log is silent: reading the date from error.log")
+        return True
+
+    def _read_date(self, timeout: float = 30, expected: str | None = None) -> str:
+        """Return the date of the paused game, from ``error.log`` if ``debug.log`` is silent."""
+        if not self._debug_log_is_silent():
+            try:
+                return self._probe_date(timeout)
+            except PilotError as exc:
+                if not isinstance(exc.__cause__, LogTimeout) or not self._note_silence():
+                    raise
+        day = dates.to_days(expected) if expected is not None else None
+        return str(self._error_probe.exact(timeout, expected=day))
+
+    def _wait_for_date(self, target: str, timeout: float, start: str | None = None) -> str:
+        """Send date probes until ``target`` is reached or exceeded, and return the date read.
+
+        The date is read from ``debug.log``, or from ``error.log`` once ``debug.log`` has
+        gone silent. Fails fast after ``_STALL_AFTER`` seconds if confirmed probes get no
+        answer or if the date stays unchanged; ``timeout`` still caps the total wait.
         """
         now = time.monotonic()
         deadline = now + timeout
         last_date_at = now
-        last: str | None = None
-        target_days = dates.to_days(target)
-        stuck_date: str | None = start
-        stuck_days: int | None = dates.to_days(start) if start is not None else None
-        stuck_since: float | None = now if start is not None else None
-        silent = False
+        last: error_log_probe.DateRange | None = None
+        target_day = dates.to_days(target)
+        stuck: error_log_probe.DateRange | None = None
+        if start is not None:
+            stuck = error_log_probe.DateRange(dates.to_days(start), dates.to_days(start))
+        stuck_since = now
+        unanswered = False
         while True:
             now = time.monotonic()
             silence_elapsed = now - last_date_at
@@ -1201,20 +1248,22 @@ class Game:
                     if last is not None
                     else "no date read yet"
                 )
+                if self._silent_from is not None:
+                    detail += "; error.log gave no answer either"
                 raise PilotError(
                     f"debug.log stopped receiving console lines for {silence_elapsed:.0f} s "
                     f"while waiting for {target} ({detail}); the game may be waiting on event "
                     "windows; close open player event windows in the foreground and retry"
                 )
             stuck_remaining: float | None = None
-            if not silent and stuck_since is not None:
+            if not unanswered and stuck is not None:
                 stuck_elapsed = last_date_at - stuck_since
                 stuck_remaining = _STALL_AFTER - stuck_elapsed
                 if stuck_remaining < _MIN_PROBE_WAIT:
                     raise PilotError(
-                        f"the date stayed at {stuck_date} for {stuck_elapsed:.0f} s after "
+                        f"the date stayed at {stuck} for {stuck_elapsed:.0f} s after "
                         f"tick_day was confirmed (waiting for {target}); "
-                        "check that the console is closed"
+                        "check that the console is closed and that no event window is open"
                     )
             remaining = deadline - now
             if remaining <= 0:
@@ -1225,24 +1274,36 @@ class Game:
             probe_timeout = min(30.0, remaining, silence_remaining)
             if stuck_remaining is not None:
                 probe_timeout = min(probe_timeout, stuck_remaining)
+            silent = self._debug_log_is_silent()
             try:
-                current = self._probe_date(probe_timeout)
+                if silent:
+                    known = last or stuck
+                    if known is None:
+                        current = self._error_probe.exact(probe_timeout)
+                    else:
+                        current = self._error_probe.toward(known.low, target_day, probe_timeout)
+                else:
+                    day = dates.to_days(self._probe_date(probe_timeout))
+                    current = error_log_probe.DateRange(day, day)
             except PilotError as exc:
                 if isinstance(exc.__cause__, LogTimeout):
-                    silent = True
+                    if not silent:
+                        self._note_silence()
+                    unanswered = True
                     continue
                 raise
-            current_days = dates.to_days(current)
-            if current_days >= target_days:
-                return current
+            if current.low >= target_day:
+                return dates.from_days(current.low)
             now = time.monotonic()
             last = current
             last_date_at = now
-            silent = False
-            if stuck_days is None or current_days != stuck_days:
-                stuck_date = current
-                stuck_days = current_days
+            unanswered = False
+            # Two ranges that overlap do not prove that the date moved.
+            if stuck is None or current.low > stuck.high or current.high < stuck.low:
+                stuck = current
                 stuck_since = now
+            elif current.high < stuck.high:
+                stuck = error_log_probe.DateRange(current.low, current.high)
 
     def advance(self, days: int, timeout: float | None = None) -> None:
         """Advance ``days`` in-game days while paused via ``tick_day``.
@@ -1253,11 +1314,13 @@ class Game:
         ``tick_day`` is confirmed, Puppet King polls ``debug.log`` with
         ``effect debug_log_date = yes`` until the target date is reached (or
         exceeded), waiting up to ``120 + days`` seconds by default before
-        raising ``PilotError``. It fails early after 90 s (``_STALL_AFTER``)
-        with ``PilotError`` in two cases: if confirmed probes stop producing
-        ``DATE:`` lines in ``debug.log`` (likely pending player event windows),
-        or if the date read stays unchanged for 90 s (check that the console is
-        closed). On failure during the wait, ``self.date`` is reset to ``None``.
+        raising ``PilotError``. CK3 can stop writing to ``debug.log`` during a long
+        advance with the AI on: the date is then asked through a temporary ``run``
+        file and read from ``error.log``. It fails early after 90 s
+        (``_STALL_AFTER``) with ``PilotError`` in two cases: if confirmed probes
+        get no answer in either file (likely pending player event windows), or if
+        the date read stays unchanged for 90 s (check that the console is closed).
+        On failure during the wait, ``self.date`` is reset to ``None``.
         Those probes are recorded in ``self.history`` (and therefore in
         ``report.md``).
         """
@@ -1271,7 +1334,7 @@ class Game:
                     self.date = dates.add_days(self.date, days)
                 return
             wait = timeout if timeout is not None else 120 + days
-            start = self.date if self.date is not None else self._probe_date(min(30, wait))
+            start = self.date if self.date is not None else self._read_date(min(30, wait))
             target = dates.add_days(start, days)
             self.run(f"tick_day {days}")
             try:
@@ -1330,7 +1393,7 @@ class Game:
                 self.advance(step)
                 if step <= _SHORT_ADVANCE_DAYS:
                     try:
-                        self.date = self._probe_date()
+                        self.date = self._read_date(expected=self.date)
                     except BaseException:
                         self.date = None
                         raise
@@ -1565,7 +1628,14 @@ class Game:
         screen in fullscreen), and ``self.date`` is updated from a date probe (which is recorded
         in ``self.history``). If the parked pointer ends outside the client
         area, ``WM_MOUSELEAVE`` is posted to the game window so the game closes
-        any map tooltip. If an error occurs after opening the pause menu
+        any map tooltip.
+
+        If ``debug.log`` is known to be silent, a global variable with a new name is
+        set just before opening the menu. Loading the save drops it: once it is gone
+        and the date read from ``error.log`` is the one of the save, the reload is
+        confirmed. If ``Load`` was not clicked, the variable is removed.
+
+        If an error occurs after opening the pause menu
         and before clicking ``Load``, closes any pause or load menu still read
         by OCR with up to 3 ``Escape`` presses while leaving ``self.date``
         unchanged, then re-raises the error. If an error occurs after clicking
@@ -1598,6 +1668,8 @@ class Game:
         self.debug_log.read()
         start = len(self.debug_log.lines)
         load_clicked = False
+        # With a silent debug.log, nothing would tell a finished load from a missed click.
+        load_mark = self._error_probe.set_mark(30) if self._debug_log_is_silent() else None
 
         try:
             pos = self._open_pause_menu(menu_timeout)
@@ -1638,45 +1710,20 @@ class Game:
             if load_clicked:  # the save may be loading: no Escape, and the date is unknown
                 self.date = None
                 raise
-            if not self._close_reload_menus():
+            menus_closed = self._close_reload_menus()
+            if load_mark is not None:
+                self._clear_load_mark(load_mark)
+            if not menus_closed:
                 if isinstance(exc, PilotError):
                     raise PilotError(f"{exc}; the pause or load menu may still be open") from exc
                 exc.add_note("the pause or load menu may still be open")
             raise
 
         try:
-            try:
-                self.debug_log.wait_for(
-                    r"Setting idler 'Load Save'",
-                    timeout,
-                    start=start,
-                    check_alive=self._monitor_loading,
-                )
-            except LogTimeout as exc:
-                raise PilotError(
-                    "reload: no \"Setting idler 'Load Save'\" line in debug.log "
-                    f"after {timeout:.0f} s"
-                ) from exc
-
-            load_save_rx = re.compile(r"Setting idler 'Load Save'")
-            load_save_idx = start
-            for idx in range(start, len(self.debug_log.lines)):
-                if load_save_rx.search(self.debug_log.lines[idx]):
-                    load_save_idx = idx
-                    break
-
-            try:
-                self.debug_log.wait_for(
-                    r"Setting idler 'In Game'",
-                    timeout,
-                    start=load_save_idx + 1,
-                    check_alive=self._monitor_loading,
-                )
-            except LogTimeout as exc:
-                raise PilotError(
-                    "reload: no \"Setting idler 'In Game'\" line in debug.log "
-                    f"after {timeout:.0f} s"
-                ) from exc
+            if load_mark is None:
+                self._wait_logged_load(timeout, start)
+            else:
+                self._wait_silent_load(load_mark, timeout)
 
             remaining = _RELOAD_SETTLE
             while remaining > 0:
@@ -1685,7 +1732,7 @@ class Game:
                 time.sleep(step)
                 remaining -= step
 
-            seen = self._probe_date(30)
+            seen = self._read_date(30, expected=self.save_date)
             if dates.to_days(seen) != dates.to_days(self.save_date):
                 raise PilotError(f"reload: in-game date {seen} != save date {self.save_date}")
             self.date = seen
@@ -1693,6 +1740,86 @@ class Game:
             self.date = None
             raise
         self._log("reload: done")
+
+    def _wait_logged_load(self, timeout: float, start: int) -> None:
+        """Wait for the two lines that ``debug.log`` gets when a save is loaded."""
+        try:
+            self.debug_log.wait_for(
+                r"Setting idler 'Load Save'",
+                timeout,
+                start=start,
+                check_alive=self._monitor_loading,
+            )
+        except LogTimeout as exc:
+            hint = ""
+            written = any(_NORMAL_LOG_LINE in line for line in self.debug_log.lines[start:])
+            if not written and self._note_silence():
+                hint = (
+                    "; debug.log got no normal line, so it may have gone silent although the "
+                    "save was loaded: the next reload() will check through error.log"
+                )
+            raise PilotError(
+                "reload: no \"Setting idler 'Load Save'\" line in debug.log "
+                f"after {timeout:.0f} s{hint}"
+            ) from exc
+
+        load_save_rx = re.compile(r"Setting idler 'Load Save'")
+        load_save_idx = start
+        for idx in range(start, len(self.debug_log.lines)):
+            if load_save_rx.search(self.debug_log.lines[idx]):
+                load_save_idx = idx
+                break
+
+        try:
+            self.debug_log.wait_for(
+                r"Setting idler 'In Game'",
+                timeout,
+                start=load_save_idx + 1,
+                check_alive=self._monitor_loading,
+            )
+        except LogTimeout as exc:
+            raise PilotError(
+                "reload: no \"Setting idler 'In Game'\" line in debug.log "
+                f"after {timeout:.0f} s"
+            ) from exc
+
+    def _wait_silent_load(self, mark: str, timeout: float) -> None:
+        """Wait until the running game no longer holds ``mark``, set just before the click.
+
+        ``debug.log`` is not trusted here, even if it shows a load: the lines may have been
+        held back since an earlier one. Nothing is typed until the load should be over,
+        because keys sent to a game that is loading could be lost, or leave the console open.
+        That is after ``_SILENT_RELOAD_WAIT`` seconds, or after the time the save took to load
+        at launch on this computer if it was longer, and after half of ``timeout`` at most.
+        """
+        deadline = time.monotonic() + timeout
+        loads = [record.seconds for record in self._timings if record.kind == "load"]
+        quiet_until = time.monotonic() + min(max([_SILENT_RELOAD_WAIT, *loads]), timeout / 2)
+        problem = "the game still holds what was set before the click on Load"
+        while time.monotonic() < deadline:
+            self._monitor_loading()
+            if time.monotonic() >= quiet_until:
+                try:
+                    if not self._error_probe.has_mark(mark, 15):
+                        self._log("reload: loaded, checked through error.log")
+                        return
+                    problem = "the game still holds what was set before the click on Load"
+                except PilotError as exc:  # still loading
+                    problem = str(exc)
+                time.sleep(_SILENT_RELOAD_RETRY)
+            else:
+                time.sleep(0.5)
+        raise PilotError(
+            f"reload: debug.log is silent and the load is not confirmed after {timeout:.0f} s "
+            f"({problem})"
+        )
+
+    def _clear_load_mark(self, mark: str) -> None:
+        """Remove ``mark`` from a game that was not reloaded (never raises ``Exception``)."""
+        try:
+            self._error_probe.clear_mark(mark, 15)
+        except Exception as exc:  # noqa: BLE001 - never hide the original reload error
+            self._log(f"reload: global variable {mark} may still be in the game: {exc}")
 
     # --- shutdown ------------------------------------------------------------
     def close(self) -> Report:
