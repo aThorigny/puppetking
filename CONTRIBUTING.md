@@ -114,7 +114,7 @@ Any feature with a graphical part (a report, a viewer, a chart, a window...) get
 | `needs-game` | Needs a measurement in the real game; cannot be finished with unit tests alone |
 | `good first issue`, `help wanted` | Good entry points for new contributors |
 
-Milestones (`v0.2`, `v0.3`) follow [`ROADMAP.md`](ROADMAP.md): one milestone per version, set on epics and tasks.
+Milestones (`v0.3`, `v0.4`) follow [`ROADMAP.md`](ROADMAP.md): one milestone per version, set on epics and tasks.
 
 ## Game Facts Rule
 
