@@ -1164,7 +1164,7 @@ Open `path`, validate the 24-byte `SAV` header line (`SAV` + 2-character version
 
 `Save` keeps no file handle open and never memory-maps the file. The full game state is loaded into memory (decompressed for a zip) only when needed, and released when exiting a `with Save.open(...) as save:` block.
 
-Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#saveerror-saveformaterror-and-savepatherror) if the `SAV` header is missing or malformed, the `meta_data` length is invalid, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected. For binary header kinds (`01`, `03`, `05`), `Save.open` rejects the file right after reading the header with a `SaveFormatError` (`offset=None`) whose message names the kind and links to [Which Saves Work](getting-started.md#which-saves-work).
+Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#saveerror-saveformaterror-and-savepatherror) if the `SAV` header is missing or malformed, the `meta_data` length is invalid, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected. For binary header kinds (`01`, `03`, `05`), `Save.open` rejects the file right after reading the header with a `SaveFormatError` (`offset=None`) whose message names the kind and links to [Which Saves Work](saves.md#which-saves-work).
 
 ### `Save` Attributes
 
@@ -1399,7 +1399,7 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 ```
 
 - **`SaveError`**: base exception for Paradox save reading, parsing, and lookup errors.
-- **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (for binary header kinds `01`, `03`, and `05`, the message names the kind and links to [Which Saves Work](getting-started.md#which-saves-work); other format errors note that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
+- **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (for binary header kinds `01`, `03`, and `05`, the message names the kind and links to [Which Saves Work](saves.md#which-saves-work); other format errors note that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
 - **`SavePathError(SaveError, LookupError)`**: raised by `Save.raw`, `Save.raw_all`, `Save.get`, or `Block` lookups when a key or path segment is missing (with the full path, last part found, and up to 10 closest keys at that level), a list index is out of range, a non-block value is descended into, or a repeated key makes a single-value lookup ambiguous (reporting the occurrence count and suggesting `raw_all()` / `get_all()`).
 
 ---
@@ -1627,7 +1627,7 @@ Print environment diagnostics without launching CK3. Returns `0` when `ck3.exe` 
 python -m puppetking saves [--all] [--user-dir FOLDER]
 ```
 
-List the saves of the `save games` folder, newest first, and say for each one if `Game.launch()` accepts it, with the same check, and if `Save.open()` can read its header. Reads at most the first 4 KB of each file, writes nothing, and works while the game is running. Shows the 20 newest saves, or all of them with `--all`. Exit code: `0`, or `1` when there is no save or when the folder cannot be read. See [List your saves](getting-started.md#list-your-saves).
+List the saves of the `save games` folder, newest first, and say for each one if `Game.launch()` accepts it, with the same check, and if `Save.open()` can read its header. Reads at most the first 4 KB of each file, writes nothing, and works while the game is running. Shows the 20 newest saves, or all of them with `--all`. Exit code: `0`, or `1` when there is no save or when the folder cannot be read. See [List your saves](saves.md#list-your-saves).
 
 ```bash
 python -m puppetking init --mod MOD [--mod MOD ...] --save NAME [--output FOLDER] [--user-dir FOLDER]
@@ -1639,7 +1639,7 @@ Write a first test for the last `--mod`, as `<mod>.ck3test.toml`, and print the 
 python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--no-mouse]
 ```
 
-Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game).
+Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
 
 ```bash
 python -m puppetking estimate --series NAME [--scenario NAME ...] [--journal FILE]

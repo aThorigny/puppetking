@@ -19,7 +19,7 @@
 [![CK3 1.21.1.1 et 1.21.2 testés](https://img.shields.io/badge/CK3-1.21.1.1%20%7C%201.21.2%20tested-7A1424)](docs/measured-facts.md)
 ![Statut : alpha](https://img.shields.io/badge/status-alpha-orange)
 
-[Pourquoi](#pourquoi-puppet-king-) · [Installation](#installation) · [Démarrage rapide](#démarrage-rapide-en-5-minutes) · [Documentation](docs/README.md) · [Feuille de route](ROADMAP.md) · [Contribuer](#contribuer)
+[Pourquoi](#pourquoi-puppet-king-) · [Installation](#installation) · [Démarrage rapide](#démarrage-rapide) · [Documentation](docs/README.md) · [Feuille de route](ROADMAP.md) · [Contribuer](#contribuer)
 
 *[English version](README.md)*
 
@@ -91,29 +91,39 @@ Pour écrire des tests avec pytest, utilisez `pip install "puppetking[pytest,scr
 
 Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
-## Démarrage rapide en 5 minutes
+## Démarrage rapide
 
-1. **Vérifiez votre environnement** sans lancer CK3 :
+Testez votre propre mod sans écrire de code. Python n'est pas encore installé, ou quelque chose ne marche pas ? Le [guide pas à pas](docs/getting-started.md) (en anglais) part de zéro.
+
+1. **Installez** Puppet King (voir [Installation](#installation)), puis ouvrez un terminal dans le dossier où vous voulez ranger vos tests.
+
+2. **Vérifiez votre ordinateur**, sans lancer le jeu. `ck3.exe` et `user directory` doivent afficher `[OK]` :
 
    ```bash
    python -m puppetking doctor
    ```
 
-   Assurez-vous que `ck3.exe` et le dossier utilisateur CK3 affichent `[OK]` (définissez `CK3_EXE` si besoin ; pour un autre dossier utilisateur, voir [Running Tests on a Separate Copy of the Game](docs/safety.md#running-tests-on-a-separate-copy-of-the-game)).
-
-2. **Préparez une sauvegarde non Ironman** : vérifiez que CK3 est fermé et choisissez une sauvegarde non Ironman dans votre dossier `save games`.
-
-3. **Récupérez le script d'exemple** : `pip` n'installe pas les exemples. Enregistrez [`advance_and_save.py`](https://raw.githubusercontent.com/aThorigny/puppetking/main/examples/advance_and_save.py) dans un dossier de votre choix (clic droit sur le lien, puis *Enregistrer le lien sous*).
-
-4. **Lancez-le** depuis ce dossier avec le nom de votre sauvegarde (sans `.ck3`). Il fonctionne quelle que soit la date de la sauvegarde :
+3. **Choisissez une sauvegarde** : cette commande liste les vôtres et dit lesquelles peuvent servir de départ à un test. Les sauvegardes Ironman ne le peuvent pas.
 
    ```bash
-   python advance_and_save.py "MySave_1180_03_02"
+   python -m puppetking saves
    ```
 
-5. **Consultez le résultat** : les sauvegardes produites (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) et `pilot_log.txt` se trouvent dans `results/`, tandis que votre dossier `save games` et vos fichiers du lanceur sont remis en place automatiquement.
+4. **Écrivez le test**. `python -m puppetking init` tout seul liste vos mods :
 
-Voici le schéma type d'un script :
+   ```bash
+   python -m puppetking init --mod mod/my_mod.mod --save "MySave_1180_03_02"
+   ```
+
+5. **Lancez-le**, jeu fermé. Puppet King démarre le jeu ; prévoyez plusieurs minutes en tout. Vous pouvez utiliser la souris et le clavier dans d'autres fenêtres pendant ce temps :
+
+   ```bash
+   python -m puppetking run my_mod.ck3test.toml
+   ```
+
+Le test vérifie que votre mod se charge, puis que 30 jours passent, sans erreur dans ses fichiers. `PASSED` (réussi) ou `FAILED` (raté) s'affiche à la fin, avec le fichier et la ligne de chaque erreur, et vos propres fichiers sont remis en place.
+
+Pour piloter plutôt le jeu depuis Python, un script ressemble à ceci :
 
 ```python
 from puppetking import Game
@@ -128,7 +138,7 @@ with Game.launch("MySave_1180_03_02", output="results") as game:
 print(game.report)                        # fichiers du joueur remis en place
 ```
 
-Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à pas et [`examples/README.md`](examples/README.md) pour d'autres scripts prêts à l'emploi.
+Voir [`docs/scripts.md`](docs/scripts.md) pour lancer votre premier script, et [`examples/README.md`](examples/README.md) pour d'autres scripts prêts à l'emploi.
 
 ## Fonctionnalités
 
@@ -139,7 +149,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Collecte des sauvegardes, contrôle de `meta_date` et isolation des sorties ([API](docs/api.md#game)) | Comparaison floue et `wait_for_text` avec capture en cas d'échec ([API](docs/api.md#screen)) |
 | Sauvegarde, restauration et reprise après plantage via `Guardian` ([Sécurité](docs/safety.md)) | Prêts de souris bornés avec arrêt par `Pause` et retour du curseur ([API](docs/api.md#mouse), [Sécurité](SECURITY.md)) |
 | Commandes console indépendantes du clavier et raccourcis nommés ([Clavier](docs/keyboard.md)) | Exemple complet de lecture d'interface et d'infobulle ([Exemples](examples/README.md)) |
-| Diagnostic d'environnement via `python -m puppetking doctor` ([Démarrage](docs/getting-started.md)) | — |
+| Diagnostic d'environnement via `python -m puppetking doctor` ([Vérifications](docs/setup-checks.md)) | — |
 
 ### Que voulez-vous faire ?
 
@@ -186,7 +196,7 @@ Avant de lancer CK3, `Guardian` relève l'état du dossier `save games` et copie
 
 - **Windows uniquement** : s'appuie sur les messages de fenêtre Win32, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR et des crochets bas niveau.
 - **`-debug_mode` obligatoire** : les succès Steam sont désactivés pendant les sessions automatisées.
-- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman sont refusées avant le lancement, car la console y est désactivée (les autosaves binaires se lancent, mais `Save.open()` ne les lit pas — voir [quelles sauvegardes fonctionnent](docs/getting-started.md#which-saves-work)) ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
+- **Jamais en Ironman ni en multijoueur** : les sauvegardes Ironman sont refusées avant le lancement, car la console y est désactivée (les autosaves binaires se lancent, mais `Save.open()` ne les lit pas — voir [quelles sauvegardes fonctionnent](docs/saves.md#which-saves-work)) ; le multijoueur n'est pas détecté, c'est donc à vous de l'éviter.
 - **Couche UI expérimentale** : la capture et l'OCR demandent une fenêtre non réduite et les dépendances `[screen]`.
 - **Espace disque** : les sauvegardes collectées s'accumulent dans `output` ; videz-le régulièrement, ou activez le [ménage des anciens essais](docs/disk-space.md) (en anglais), désactivé par défaut.
 

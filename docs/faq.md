@@ -4,7 +4,7 @@ See also the [Documentation Index](README.md).
 
 ## Can I test my mod without writing Python?
 
-Yes. `python -m puppetking init` writes a first test for your mod. You can also describe the test yourself in a small text file. Run it with `python -m puppetking run my_test.ck3test.toml`: see [Testing a Mod Without Writing Code](scenarios.md). To only look for errors while your mod loads, `python -m puppetking errors --mod mod/my_mod.mod` is enough: see [Showing Only the New Errors](mods.md#showing-only-the-new-errors). You still need Python installed.
+Yes. `python -m puppetking init` writes a first test for your mod. You can also describe the test yourself in a small text file. Run it with `python -m puppetking run my_test.ck3test.toml`: see [Testing a Mod Without Writing Code](scenarios.md). To only look for errors while your mod loads, `python -m puppetking errors --mod mod/my_mod.mod` is enough: see [Showing Only the New Errors](mods.md#showing-only-the-new-errors). You still need Python installed: [Getting Started](getting-started.md) shows how, step by step.
 
 ## Does Puppet King work with Ironman saves?
 
@@ -17,7 +17,7 @@ Yes. `python -m puppetking init` writes a first test for your mod. You can also 
 - **Refused by `Game.launch()` (`PilotError`):** the save is an Ironman save (kind `03`), or has an unmeasured header kind. Use a non-Ironman save instead.
 - **Refused by `Save.open()` (`SaveFormatError`):** the save is in Paradox binary format, which includes the yearly autosave of a normal game run without `-debug_mode` (kind `01`, `[T]` CK3 1.21.1.1, one case measured). `Game.launch()` accepts kind `01` saves, even though `Save.open()` cannot read them.
 
-See [Which Saves Work](getting-started.md#which-saves-work) for the full table and how to get a readable save.
+See [Which Saves Work](saves.md#which-saves-work) for the full table and how to get a readable save.
 
 ## Can I use Puppet King in multiplayer?
 
@@ -55,7 +55,7 @@ Mod loading via `dlc_load.json` was measured in game (`[T]` CK3 1.21.1.1): pass 
 
 Puppet King relies on concrete CK3 behaviors (launch flags, `logs/debug.log` markers, console key handling, `game/gui/shortcuts.shortcuts`, capture margins), all documented with the version they were measured on (**CK3 1.21.1.1** or **1.21.2**) in [Measured Game Facts](measured-facts.md). The in-game test suite was last run on CK3 1.21.2.
 
-On any other version, Puppet King still launches the game. `python -m puppetking doctor`, the first lines of a pytest run with `--run-game`, and `pilot_log.txt` then say that this version was never measured, and give the command that checks it, `python -m puppetking selfcheck --save NAME`: see [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game).
+On any other version, Puppet King still launches the game. `python -m puppetking doctor`, the first lines of a pytest run with `--run-game`, and `pilot_log.txt` then say that this version was never measured, and give the command that checks it, `python -m puppetking selfcheck --save NAME`: see [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
 
 To tell a broken Puppet King from a broken mod after an update, follow [When Crusader Kings III Updates](game-updates.md): it also says what to keep **before** the update.
 

@@ -2,19 +2,71 @@
 
 Puppet King can open Crusader Kings III save files directly in Python, without launching the game: read the header, look up any raw path, inspect a character, run soft checks that report every failure together, and compare a block across two saves.
 
+This page also says [which saves can start a test](#which-saves-work), and how to list yours.
+
 All save-reading classes (`Save`, `Character`, `Save.diff`, and `soft_checks`) use only the Python standard library and import no Windows-only module, so they work offline on any platform.
 
 To compare many values with a reference file or follow them over time, see [Checking and Following Values](values.md).
 
 See also the [API Reference](api.md#save), [Measured Game Facts](measured-facts.md#save-files-t), and the [Documentation Index](README.md).
 
+## Which Saves Work
+
+Crusader Kings III writes saves in several formats, marked by a two-character **kind** in the file header (`[T]` CK3 1.21.1.1; see [Measured Game Facts](measured-facts.md#save-files-t)). `Game.launch()` accepts normal non-Ironman saves, including binary autosaves, while `Save.open()` only reads plain-text saves. Any kind not listed here is refused at launch:
+
+| Save | Kind | `Game.launch` | `Save.open` |
+|---|---|---|---|
+| Written by `game.save()` or the console `save <name>` with `-debug_mode` (`[T]` CK3 1.21.1.1) | `00` (plain text) | Yes | Yes |
+| Pause menu **Save Game**, with or without `-debug_mode` (`[T]` CK3 1.21.1.1) | `02` (text in a zip) | Yes | Yes |
+| Yearly autosave from a game run without `-debug_mode` (`[T]` CK3 1.21.1.1, one case measured) | `01` (binary) | Yes | No |
+| Ironman (`[T]` CK3 1.21.1.1, one case measured) | `03` (binary in a zip) | No | No |
+
+Saves written by `game.save()` are always readable (`[T]` CK3 1.21.1.1).
+
+### List Your Saves
+
+You do not have to know the kind of your saves. This command lists them, newest first, and says which ones can start a test:
+
+```bash
+python -m puppetking saves
+```
+
+```text
+Saves in C:\Users\you\Documents\Paradox Interactive\Crusader Kings III\save games, newest first:
+
+  2026-12-23 18:40  usable                             MySave_1180_03_02
+  2026-12-23 18:12  usable, not readable by Save.open  autosave
+  2026-12-20 21:05  refused                            my_ironman_game
+      Ironman save (kind 03, compressed binary): the game does not allow console commands in Ironman; make a save from a non-Ironman game
+
+2 usable out of 3.
+```
+
+It uses the same check as `Game.launch()`, reads only the start of each file, changes nothing, and also works while the game is open. It shows the 20 newest saves: `--all` shows the rest. `--user-dir FOLDER` looks in another CK3 user folder. Saves in subfolders of `save games`, and saves kept only in Steam Cloud, are not listed. A save kept only in OneDrive is listed as `not downloaded`: looking at it would download it. The exit code is `1` when there is no save at all.
+
+### How to Get a Readable Save
+
+If you only have a binary autosave (kind `01`), you can turn it into a readable save in two ways (`[T]` CK3 1.21.1.1, one case measured, with the autosave loaded in `-debug_mode`):
+
+1. **In the game:** load the save, open the pause menu, and click **Save Game**. This writes a readable kind `02` save.
+2. **With Puppet King:** launch the save with `Game.launch()` and call `game.save("name")`. This writes a readable kind `00` save in your `output` folder:
+
+   ```python
+   from puppetking import Game
+
+   with Game.launch("autosave", output="results") as game:
+       game.save("readable_save")
+   ```
+
+An Ironman save does not work with either `Game.launch()` or `Save.open()`, and Puppet King cannot convert it because the debug console is disabled in Ironman: start from a non-Ironman game instead.
+
 ## Which Saves Can Be Read
 
 Puppet King only reads **non-Ironman plain-text saves** (plain Paradox text on disk, kind `00` `[T]` CK3 1.21.1.1, or plain Paradox text inside a zip container, kind `02`, which is what the pause menu's **Save Game** writes with or without `-debug_mode`, `[T]` CK3 1.21.1.1, 20 December 2026).
 
 - **Ironman saves are not supported.** Ironman disables the debug console and uses Paradox's binary save format, so Ironman saves can neither be driven by `Game.launch()` nor opened with `Save.open()`.
-- **Binary saves (kind `01`) are refused by `Save.open()`.** `Game.launch` accepts them (see [`Game.launch`](api.md#gamelaunch)). When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError`, whose message names the kind and links to [Which Saves Work](getting-started.md#which-saves-work). Saves made from the pause menu are kind `02` and readable; an Ironman save was kind `03` (binary in a zip) and is refused (`[T]`, 20 December 2026).
-- **How to get a readable save:** saves written through Puppet King (`game.save(...)`) or via the console `save <name>` in `-debug_mode` are plain Paradox text (kind `00`, `[T]` CK3 1.21.1.1). See [Which Saves Work](getting-started.md#which-saves-work) for how to get a readable save and how Puppet King launches CK3 in `-debug_mode`.
+- **Binary saves (kind `01`) are refused by `Save.open()`.** `Game.launch` accepts them (see [`Game.launch`](api.md#gamelaunch)). When CK3 runs without `-debug_mode`, its yearly autosave was measured as Paradox binary format (kind `01`, 98 MB, `[T]` CK3 1.21.1.1), not plain text. `Save.open()` rejects any binary or Ironman save with `SaveFormatError`, whose message names the kind and links to [Which Saves Work](#which-saves-work). Saves made from the pause menu are kind `02` and readable; an Ironman save was kind `03` (binary in a zip) and is refused (`[T]`, 20 December 2026).
+- **How to get a readable save:** saves written through Puppet King (`game.save(...)`) or via the console `save <name>` in `-debug_mode` are plain Paradox text (kind `00`, `[T]` CK3 1.21.1.1). See [Which Saves Work](#which-saves-work) for how to get a readable save and how Puppet King launches CK3 in `-debug_mode`.
 
 ## Opening a Save and Reading Metadata (`Save.open` and `meta`)
 
@@ -207,7 +259,7 @@ Because a `Save` keeps the uncompressed game state bytes in memory once you quer
 
 ## Complete pytest Example
 
-Copy `examples/run/puppetking_sample.txt` into the `run` folder of the CK3 user directory first (see [Getting Started](getting-started.md)). This test uses the [pytest plugin](pytest.md) (`game` fixture) to run an effect in the live game, save before and after, check the played character with `save.check()`, and inspect the diff:
+Copy `examples/run/puppetking_sample.txt` into the `run` folder of the CK3 user directory first (see [Test an Effect File](scripts.md#test-an-effect-file)). This test uses the [pytest plugin](pytest.md) (`game` fixture) to run an effect in the live game, save before and after, check the played character with `save.check()`, and inspect the diff:
 
 ```python
 from puppetking import Save

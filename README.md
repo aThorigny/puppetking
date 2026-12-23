@@ -19,7 +19,7 @@
 [![CK3 1.21.1.1 and 1.21.2 tested](https://img.shields.io/badge/CK3-1.21.1.1%20%7C%201.21.2%20tested-7A1424)](https://github.com/aThorigny/puppetking/blob/main/docs/measured-facts.md)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
-[Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start-in-5-minutes) · [Docs](https://github.com/aThorigny/puppetking/blob/main/docs/README.md) · [Roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md) · [Contributing](#contributing)
+[Why](#why-puppet-king) · [Installation](#installation) · [Quick start](#quick-start) · [Docs](https://github.com/aThorigny/puppetking/blob/main/docs/README.md) · [Roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md) · [Contributing](#contributing)
 
 *[Version française](https://github.com/aThorigny/puppetking/blob/main/README.fr.md)*
 
@@ -91,29 +91,39 @@ To write tests with pytest, use `pip install "puppetking[pytest,screen]"`.
 
 To contribute or run the test suite, clone the repository instead and follow [`CONTRIBUTING.md`](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md).
 
-## Quick Start in 5 Minutes
+## Quick Start
 
-1. **Check your environment** without launching CK3:
+Test your own mod without writing code. No Python on your computer yet, or something does not work? The [step-by-step guide](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md) starts from zero.
+
+1. **Install** Puppet King (see [Installation](#installation)), then open a terminal in the folder where you want your tests.
+
+2. **Check your computer**, without launching the game. `ck3.exe` and `user directory` must be `[OK]`:
 
    ```bash
    python -m puppetking doctor
    ```
 
-   Verify that `ck3.exe` and your CK3 user directory report `[OK]` (set `CK3_EXE` if needed; for another user folder, see [Running Tests on a Separate Copy of the Game](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md#running-tests-on-a-separate-copy-of-the-game)).
-
-2. **Prepare a non-Ironman save**: make sure CK3 is closed and pick an existing non-Ironman save in your `save games` folder.
-
-3. **Get the starter script**: `pip` does not install the examples. Save [`advance_and_save.py`](https://raw.githubusercontent.com/aThorigny/puppetking/main/examples/advance_and_save.py) in a folder of your choice (right-click the link, then *Save link as*).
-
-4. **Run it** from that folder with your save name (without `.ck3`). It works whatever the in-game date of the save:
+3. **Choose a save**: this lists yours, and says which ones can start a test. Ironman saves cannot.
 
    ```bash
-   python advance_and_save.py "MySave_1180_03_02"
+   python -m puppetking saves
    ```
 
-5. **Inspect the output**: your checkpoints (`checkpoint_t0.ck3`, `checkpoint_t1.ck3`) and `pilot_log.txt` are written to `results/`, while your `save games` folder and launcher files are restored automatically.
+4. **Write the test**. `python -m puppetking init` alone lists your mods:
 
-The core script pattern looks like this:
+   ```bash
+   python -m puppetking init --mod mod/my_mod.mod --save "MySave_1180_03_02"
+   ```
+
+5. **Run it**, with the game closed. Puppet King starts the game; plan several minutes in all. You can use your mouse and keyboard in other windows meanwhile:
+
+   ```bash
+   python -m puppetking run my_mod.ck3test.toml
+   ```
+
+The test checks that your mod loads, then that 30 days pass, without an error in its files. `PASSED` or `FAILED` is printed at the end, with the file and the line of each error, and your own files are put back.
+
+To drive the game from Python instead, a script looks like this:
 
 ```python
 from puppetking import Game
@@ -128,7 +138,7 @@ with Game.launch("MySave_1180_03_02", output="results") as game:
 print(game.report)                        # player files restored
 ```
 
-See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md) for a step-by-step walkthrough and [`examples/README.md`](https://github.com/aThorigny/puppetking/blob/main/examples/README.md) for more runnable scripts.
+See [`docs/scripts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/scripts.md) to run your first script, and [`examples/README.md`](https://github.com/aThorigny/puppetking/blob/main/examples/README.md) for more runnable scripts.
 
 ## Features
 
@@ -139,7 +149,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Save collection, `meta_date` verification & output isolation ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#game)) | Fuzzy text matching & `wait_for_text` with failure screenshots ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#screen)) |
 | `Guardian` pre-launch backup, restore & crash recovery ([Safety](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md)) | Bounded mouse loans with `Pause` abort & cursor restore ([API](https://github.com/aThorigny/puppetking/blob/main/docs/api.md#mouse), [Security](https://github.com/aThorigny/puppetking/blob/main/SECURITY.md)) |
 | Layout-independent console text & named shortcuts ([Keyboard](https://github.com/aThorigny/puppetking/blob/main/docs/keyboard.md)) | Runnable UI & tooltip OCR example ([Examples](https://github.com/aThorigny/puppetking/blob/main/examples/README.md)) |
-| Environment diagnostics via `python -m puppetking doctor` ([Getting started](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md)) | — |
+| Environment diagnostics via `python -m puppetking doctor` ([Setup checks](https://github.com/aThorigny/puppetking/blob/main/docs/setup-checks.md)) | — |
 
 ### What do you want to do?
 
@@ -186,7 +196,7 @@ When the `with` block exits, newly created saves are moved to `output` and every
 
 - **Windows only**: relies on Win32 window messages, `SHGetKnownFolderPath`, Windows Graphics Capture, Windows OCR, and low-level hooks.
 - **`-debug_mode` required**: Steam achievements are disabled during automated runs.
-- **Never use on Ironman or multiplayer**: Ironman saves are rejected before launch because console commands are disabled in Ironman (binary autosaves can be launched, though `Save.open()` cannot read them — see [Which Saves Work](https://github.com/aThorigny/puppetking/blob/main/docs/getting-started.md#which-saves-work)); multiplayer is not detected, so staying out of it is up to you.
+- **Never use on Ironman or multiplayer**: Ironman saves are rejected before launch because console commands are disabled in Ironman (binary autosaves can be launched, though `Save.open()` cannot read them — see [Which Saves Work](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md#which-saves-work)); multiplayer is not detected, so staying out of it is up to you.
 - **Experimental UI layer**: screen capture and OCR require a non-minimized game window and the `[screen]` extra.
 - **Disk usage**: collected saves pile up in `output`; clean it regularly, or turn on the [cleanup of old runs](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md), which is off by default.
 
