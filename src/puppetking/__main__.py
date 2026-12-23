@@ -24,6 +24,7 @@ from . import (
     init_cli,
     leftovers,
     mod_cli,
+    mod_events,
     restore_cli,
     saves_cli,
     selfcheck,
@@ -449,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
     )
     mod_cli.add_commands(subparsers)
+    mod_events.add_command(subparsers)
     args = parser.parse_args(args_in)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -481,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
         return support_file.run_command(args, run_doctor)
     if args.command in ("errors", "find-mod"):
         return mod_cli.run_command(args)
+    if args.command == "events":
+        return mod_events.run_command(args)
     parser.print_help()
     return 0
 
