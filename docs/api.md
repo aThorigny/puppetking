@@ -121,6 +121,10 @@ If `command` was sent N times through `run`, wait for the N-th `Running console 
 
 A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds (noting whether a probe was sent), or `PilotError` if the probe command is not confirmed.
 
+**Silent `debug.log`.** CK3 can stop writing its normal lines to `debug.log`, usually for the rest of the session, while the game goes on and still confirms its commands (`[T]`, see [measured facts](measured-facts.md)). `response()` then raises `LogSilent`, a subclass of `LogTimeout` (both in `puppetking.debug_log`). It does so only when `console_history.txt` shows both the command and the probe sent after it, and `debug.log` does not show the probe at least 20 s later. A paused game writes that line within 2 s `[T]`, so neither a pause nor a slow computer is taken for a silence; with a `timeout` too short to tell (under about 25 s), you get a plain `LogTimeout`; a game that is closed, or that does not receive its commands, raises `PilotError`. The first time, the whole `timeout` is waited. Once the silence is known, `response()` sends its probe at once and fails within 5 s of its confirmation, or gives the reply if `debug.log` is written again. If the lines it had missed came in the meantime, the log was only late: it waits for the whole `timeout` again.
+
+The reply is lost: **launch the game again for tests that read console replies.** A reload does not bring the log back `[T]`. Dates, saves, and `error.log` still work. The silence has also been seen with open event windows (`[?]` whether they cause it).
+
 #### `Game.errors`
 
 ```python
@@ -157,7 +161,7 @@ Read the running game without writing a save. See the guide [Asking the Running 
 | `values` | Several numbers from one file. Each entry of `wanted` is a value, or a `(scope, value)` pair. |
 | `explain` | An `Explanation`: one answer per condition of a pasted trigger, or of a list of conditions. |
 
-`timeout` is the longest wait for the answer, in seconds. All raise `ValueError` before sending anything when the text is not a condition, a value, or a scope, and `LiveQueryError` when the game gives no clear answer; `explain` only does so when the game answers nothing at all. Each call is one timing record of kind `run`; its commands are recorded in `history` with `probe=True`.
+`timeout` is the longest wait for the answer, in seconds. All raise `ValueError` before sending anything when the text is not a condition, a value, or a scope, and `LiveQueryError` when the game gives no clear answer, or when `debug.log` is [silent](#gameresponse); `explain` only does so when the game answers nothing at all. Each call is one timing record of kind `run`; its commands are recorded in `history` with `probe=True`.
 
 `Explanation` is a sequence of answers, each with `condition`, `result` (`True`, `False`, or `None` without a clear answer) and `error`. It has `ok` (the game's answer to the whole trigger, or `None`), `error` (why `ok` is `None`), `scope`, `blocking` (the false conditions) and `unknown`. `str()` gives one line per condition. `bool()` gives `ok`, and raises `ValueError` when it is `None`.
 
@@ -515,7 +519,7 @@ Read a results file, finished or not. Never needs the game. Raises `ValueError` 
 def measure_speed(game: Game, days: int = 1825, *, timeout: float | None = None) -> Speed
 ```
 
-Advance `days` days (more than 10) and return a `Speed` with `days`, `seconds`, `days_per_second`, and `low` and `high`, the range allowed by the one-second clock of `debug.log`. The days measured stop at the last date read during the advance, so `days` in the result is lower than the days asked for. Raises `SpeedError` (a `RuntimeError`) when less than 20 s could be measured.
+Advance `days` days (more than 10) and return a `Speed` with `days`, `seconds`, `days_per_second`, and `low` and `high`, the range allowed by the one-second clock of `debug.log`. The days measured stop at the last date read during the advance, so `days` in the result is lower than the days asked for. Raises `SpeedError` (a `RuntimeError`) when less than 20 s could be measured, or when `debug.log` is [silent](#gameresponse). If the silence was already known, it is raised before advancing. Launch the game again to measure the speed.
 
 ---
 

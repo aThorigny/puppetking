@@ -235,10 +235,16 @@ def _pairs(history: Sequence[str | None], log: Sequence[Entry | Loaded]) -> dict
     return found
 
 
+_SILENT = " because it was silent"
 _NOT_IN_LOG = (
-    "debug.log has no trace of the next command: its reply is unknown, and it was maybe "
+    "debug.log has no trace of the next command{why}: its reply is unknown, and it was maybe "
     "typed several times in a row"
 )
+_NONE_IN_LOG = (
+    "debug.log shows none of the commands{why}: replies are unknown, and a command "
+    "typed several times in a row is here only once"
+)
+_NO_REPLY = "debug.log went silent before the reply to the next command: it is unknown"
 
 
 def merge(
@@ -247,8 +253,14 @@ def merge(
     *,
     last_before: str | None = None,
     saved_dates: Mapping[int, str] | None = None,
+    end_logged: bool | None = None,
 ) -> list[Item]:
     """Commands in the order they were typed, with a :class:`Note` at each doubtful place.
+
+    A command makes the game write every line it was holding back. So a command missing
+    from ``debug.log`` was typed during a silence if a later one is there, or if the game
+    confirmed the date probe sent at the end. ``end_logged`` says whether ``debug.log``
+    shows that probe, or is ``None`` if it was not confirmed: the cause is then unknown.
 
     ``last_before`` is the last command of ``console_history.txt`` before the recording:
     typing it again first is normal, and only ``debug.log`` shows it. ``saved_dates``
@@ -260,18 +272,14 @@ def merge(
     pairs = _pairs(history, log)
     items: list[Item] = []
     if typed and not logged:
-        items.append(
-            Note(
-                "debug.log shows none of the commands: replies are unknown, and a command "
-                "typed several times in a row is here only once"
-            )
-        )
+        items.append(Note(_NONE_IN_LOG.format(why="" if end_logged is None else _SILENT)))
     position = 0
+    no_reply: int | None = None  # place in items of the last command logged without a reply
     previous = last_before
     missed_by_history = False
 
-    def only_in_history(end: int) -> None:
-        nonlocal position, previous
+    def only_in_history(end: int, silent: bool) -> None:
+        nonlocal position, previous, no_reply
         for index in range(position, end):
             command = history[index]
             if command is None:
@@ -279,8 +287,11 @@ def merge(
                     Note("console_history.txt was cut or replaced: commands may be missing here")
                 )
                 continue
+            if silent and no_reply is not None:
+                items.insert(no_reply, Note(_NO_REPLY))
+                no_reply = None
             if logged:
-                items.append(Note(_NOT_IN_LOG))
+                items.append(Note(_NOT_IN_LOG.format(why=_SILENT if silent else "")))
             items.append(Entry(command, saved_date=saved_dates.get(index)))
             previous = command
         position = end
@@ -288,10 +299,11 @@ def merge(
     for index, event in enumerate(log):
         if isinstance(event, Loaded):
             items.append(event)
+            no_reply = None
             continue
         saved_date = None
         if index in pairs:
-            only_in_history(pairs[index])
+            only_in_history(pairs[index], silent=True)
             saved_date = saved_dates.get(pairs[index])
             position = pairs[index] + 1
         else:
@@ -300,9 +312,12 @@ def merge(
                 isinstance(following, Entry) and _same(following.command, event.command)
             )
             missed_by_history = missed_by_history or not repeated
+        no_reply = len(items) if event.reply is None else None
         items.append(replace(event, saved_date=saved_date))
         previous = event.command
-    only_in_history(len(history))
+    only_in_history(len(history), silent=end_logged is not None)
+    if end_logged is False and no_reply is not None:
+        items.insert(no_reply, Note(_NO_REPLY))
     if missed_by_history:
         items.insert(
             0,

@@ -133,6 +133,8 @@ And, if needed:
 | `{ no_new_errors = true }` | The game wrote nothing in `error.log` since the scenario started. The base game writes errors of its own, so this can fail without your mod. |
 | `{ no_mod_errors = true }` | `error.log` has no line about a file of your `mods` since the game was launched, loading included. |
 
+A reply check that fails with `could not be checked: debug.log is silent` says nothing about your mod: the game [stopped writing console replies](api.md#gameresponse), usually until it is launched again. Run the scenario again. Each scenario file has its own launch, so checks that read replies are safer in a short file, before any long advance. To check a result after a long advance, prefer a value read from a save.
+
 ## Running Scenarios
 
 ```bash

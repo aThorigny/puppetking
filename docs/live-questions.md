@@ -67,7 +67,7 @@ The game writes numbers as text meant for players, where digits can be missing a
 | No played character (observe mode) | There, `root` is a character led by the AI `[T]`: the file checks that `root` is not. Questions that name their own target, such as `scope="title:e_hre"`, still work `[T]`, as long as they use neither `root` nor `prev` |
 | Unknown or misplaced trigger | The game writes an error about our file in `error.log`; each trigger is also asked after `always = yes` and inside `OR = { always = no ... }`: the two answers differ if the game ignored it `[T]` |
 | `error.log` is late | Each file ends with a mark in `error.log`; without it, the answer is refused |
-| The game wrote nothing | The last line of the file never comes: event windows may be open |
+| The game wrote nothing | The last line of the file never comes: event windows may be open. When the message says that `debug.log` is silent, [launch the game again](api.md#gameresponse) |
 
 If an error about an earlier question still arrives later, the next question raises it.
 

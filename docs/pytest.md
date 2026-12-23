@@ -33,6 +33,8 @@ def test_one_day_passes(game):
     assert game.response("tick_day 1") == "Game ticked 1 days."
 ```
 
+If `game.response` raises `LogSilent`, the game has [stopped writing console replies](api.md#gameresponse): this is not a failure of your mod, but every later test of the same run that reads a reply fails too. A reload does not help: run these tests again in a new launch. The silence has been seen during long advances, so read replies before them when you can, and check their result in a save.
+
 A complete example with three tests (including one marked `fresh_save`) is in [`examples/pytest/test_my_mod.py`](../examples/pytest/test_my_mod.py).
 
 ## Wait for an Event
