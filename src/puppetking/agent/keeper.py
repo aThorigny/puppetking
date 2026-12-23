@@ -435,7 +435,7 @@ def _popen(command: list[str], **kwargs: object) -> subprocess.Popen:
 def _ways_to_start() -> list[Callable[[list[str], list[str]], bool | None]]:
     """Return functions that start the keeper, given its command and arguments; best first.
 
-    Each returns whether the keeper is tied to the client's job, or None if it did not
+    Each returns whether the keeper may be tied to the client's job, or None if it did not
     start, or not where it was wanted.
     """
     if sys.platform != "win32":
@@ -448,8 +448,8 @@ def _ways_to_start() -> list[Callable[[list[str], list[str]], bool | None]]:
         return False if _launch(command, args, creationflags=flag) is False else None
 
     def through_windows(command: list[str], args: list[str]) -> bool | None:
-        pid = start_outside_jobs([*command, *args])
-        return None if pid is None else in_job(pid)
+        started = start_outside_jobs([*command, *args])
+        return None if started is None else not started.outside
 
     return [
         leave_the_job,
