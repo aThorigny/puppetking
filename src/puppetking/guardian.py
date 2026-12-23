@@ -22,9 +22,10 @@ from __future__ import annotations
 import filecmp
 import fnmatch
 import json
+import os
 import shutil
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +53,35 @@ REPLACED_DIR = "_replaced_by_restore"
 
 # Save patterns that the game rotates or overwrites automatically.
 AUTOSAVE_PATTERNS = ("autosave*.ck3",)
+
+
+def _plain(path: str | Path) -> str:
+    """Return ``path`` in the form used to compare paths, without reading the disk."""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def is_network_path(path: str | Path) -> bool:
+    """True for ``\\\\server\\share``: reading it can take long, and needs the network."""
+    return os.path.splitdrive(os.path.abspath(path))[0].startswith("\\\\")
+
+
+def _spellings(recorded: str) -> Iterator[str]:
+    """Yield a recorded path as it is written, then as it is on the drive, links followed.
+
+    A path of the network is only compared as text.
+    """
+    yield recorded
+    if not is_network_path(recorded):
+        path = Path(recorded)
+        yield str(path.parent.resolve() / path.name)
+
+
+def _inside(path: str | Path, folder: str | Path) -> str | None:
+    """Return ``path`` relative to ``folder``, or ``None`` when it is not in it."""
+    absolute = os.path.abspath(path)
+    root = _plain(folder).rstrip(os.sep) + os.sep
+    # normcase keeps the length, so the position found in one form is right in the other.
+    return absolute[len(root) :] if os.path.normcase(absolute).startswith(root) else None
 
 
 def _console_save_name(command: str) -> str | None:
@@ -166,14 +196,72 @@ class Guardian:
 
         You may have played since: ``restore`` then moves each file it replaces to
         ``<output>/_replaced_by_restore`` instead of overwriting it.
+
+        Raises ``ValueError`` when the snapshot is damaged, or names a file that the
+        guardian does not look after in ``user_dir``.
         """
         guardian = cls(user_dir, backup_dir)
         guardian.keep_replaced = True
-        snapshot = json.loads((guardian.backup_dir / "snapshot.json").read_text(encoding="utf-8"))
-        guardian._snapshot = {k: tuple(v) for k, v in snapshot["saves"].items()}
-        guardian._copies = {Path(k): Path(v) for k, v in snapshot["copies"].items()}
-        guardian._absent = list(snapshot.get("absent", []))
+        try:
+            text = (guardian.backup_dir / "snapshot.json").read_text(encoding="utf-8")
+            snapshot = json.loads(text)
+            saves = {
+                name: (int(size), int(mtime)) for name, (size, mtime) in snapshot["saves"].items()
+            }
+            copies = dict(snapshot["copies"].items())
+            absent = list(snapshot.get("absent", []))
+        except (
+            KeyError,
+            TypeError,
+            AttributeError,
+            ValueError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            raise ValueError(f"snapshot.json is damaged: {type(exc).__name__}: {exc}") from exc
+        for name in saves:
+            if name in ("", ".", "..") or any(char in name for char in "/\\:"):
+                raise ValueError(f"snapshot.json names a save that is not a file name: {name!r}")
+        for name in absent:
+            if name not in CREATED_IF_ABSENT:
+                raise ValueError(f"snapshot.json names an unexpected created file: {name!r}")
+        guardian._snapshot = saves
+        guardian._copies = {
+            guardian._checked_original(orig): guardian._checked_copy(copy)
+            for orig, copy in copies.items()
+        }
+        guardian._absent = absent
         return guardian
+
+    def _checked_original(self, recorded: str) -> Path:
+        """Return the file to put back, or raise ``ValueError`` if it is not a backed-up one."""
+        if ".." not in recorded.replace("\\", "/").split("/"):
+            for path in _spellings(recorded):
+                for folder in (self.user_dir, self.user_dir.resolve()):
+                    name = _inside(path, folder)
+                    if name in ROOT_FILES:
+                        return self.user_dir / name
+                for folder in (self.saves_dir, self.saves_dir.resolve()):
+                    name = _inside(path, folder)
+                    # A colon would name a stream of another file on Windows.
+                    if name and name.casefold().endswith(".ck3") and ":" not in name:
+                        return self.saves_dir / name
+        raise ValueError(
+            f"snapshot.json names a file that is not a settings file or a save of "
+            f"{self.user_dir}: {recorded!r}"
+        )
+
+    def _checked_copy(self, recorded: object) -> Path:
+        """Return the path of a copy, or raise ``ValueError`` if it is not in the backup."""
+        if isinstance(recorded, str):
+            root = self.backup_dir.resolve()
+            for path in _spellings(recorded):
+                for folder in (self.backup_dir, root):
+                    name = _inside(path, folder)
+                    # Compared once more with the links followed.
+                    if name and _inside((folder / name).resolve(), root):
+                        return self.backup_dir / name
+        raise ValueError(f"snapshot.json names a copy outside of {self.backup_dir}: {recorded!r}")
 
     def why_not_save(self, command: str, typed: Iterable[str] = ()) -> str | None:
         """Return why ``command`` could destroy a player save, or ``None`` if it cannot.

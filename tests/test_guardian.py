@@ -377,6 +377,34 @@ def test_resume_keeps_what_the_player_did_since_the_crash(tmp_path):
     assert report.anomalies == []
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"copies": {"{user}/../notes.txt": "{backup}/root/pdx_settings.txt"}},
+        {"copies": {"{user}/launcher.txt": "{backup}/root/pdx_settings.txt"}},
+        {"copies": {"{user}/pdx_settings.txt": "{user}/../notes.txt"}},
+        {"absent": ["../notes.txt"]},
+        {"absent": ["continue_game.json"]},
+        {"saves": {"../notes.txt": [1, 1]}},
+        {"saves": {"a.ck3": [1]}},
+        {"copies": []},
+    ],
+)
+def test_resume_refuses_a_snapshot_with_files_it_does_not_look_after(tmp_path, change):
+    user_dir, backup = tmp_path / "ck3", tmp_path / "backups"
+    _write(user_dir / "pdx_settings.txt", "mine")
+    notes = tmp_path / "notes.txt"
+    _write(notes, "mine")
+    Guardian(user_dir, backup).protect()
+    text = json.dumps(change).replace("{user}", user_dir.as_posix())
+    data = json.loads((backup / "snapshot.json").read_text(encoding="utf-8"))
+    data.update(json.loads(text.replace("{backup}", backup.as_posix())))
+    (backup / "snapshot.json").write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="snapshot.json"):
+        Guardian.resume(user_dir, backup)
+    assert notes.read_text(encoding="utf-8") == "mine"
+
+
 def test_resume_twice_keeps_both_versions(tmp_path):
     user_dir = tmp_path / "ck3"
     output = tmp_path / "output"
