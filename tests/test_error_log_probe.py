@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from puppetking import dates
+from puppetking import dates, trace
 from puppetking import game as game_mod
 from puppetking.debug_log import DebugLog
 from puppetking.error_log_probe import (
@@ -453,6 +453,7 @@ def test_reload_not_done_is_never_announced(ck3, silent_game):
     with pytest.raises(PilotError, match="load is not confirmed.*still holds"):
         silent_game.reload()
     assert silent_game.date is None
+    assert ck3.variables == set()
 
 
 def test_same_date_does_not_prove_a_reload(ck3, silent_game):
@@ -544,14 +545,281 @@ def test_date_after_a_reload_is_read_from_debug_log_once_it_is_back(ck3, silent_
     assert ck3.typed[-1] in game_mod._DATE_PROBES
 
 
-def test_silence_found_by_a_reload_is_told_and_the_next_one_works(ck3, silent_game):
-    silent_game._silent_from = None  # silent, but nothing has noticed it yet
+# --- silence that starts during the reload ---
+
+
+def _load_lines(ck3) -> None:
+    ck3.log_normal("[D][x.cpp:1]: Setting idler 'Load Save'")
+    ck3.log_normal("[D][x.cpp:1]: Setting idler 'In Game'")
+
+
+@pytest.fixture
+def talking_game(ck3, silent_game):
+    """The same game, with a debug.log that works again and is known to."""
+    ck3.silent = False
+    silent_game._silent_from = None
+    ck3.files.clear()
+    return silent_game
+
+
+def test_working_debug_log_confirms_a_reload(ck3, talking_game, clock):
+    started = clock[0]
+
+    def on_load() -> None:
+        _load(ck3)
+        _load_lines(ck3)
+
+    talking_game.mouse.on_load = on_load
+    talking_game.reload()
+    assert talking_game.date == "1066.9.15"
+    assert clock[0] - started < 15
+    assert len(ck3.files) == 1  # the mark, and no question after the load
+    assert talking_game._silent_from is None
+
+
+def test_silence_during_a_reload_does_not_fail_it(ck3, talking_game, clock):
+    clicked = []
+
+    def on_load() -> None:
+        ck3.silent = True
+        _load(ck3)
+        clicked.append(clock[0])
+        ck3.before_command = lambda command: clicked.append(clock[0])
+
+    talking_game.mouse.on_load = on_load
+    talking_game.reload()
+    assert talking_game.date == "1066.9.15"
+    assert 30 <= clicked[1] - clicked[0] < 33  # nothing is typed before
+    assert clock[0] - clicked[0] < 60
+    talking_game.reload()  # and the silence is known from now on
+    assert talking_game.date == "1066.9.15"
+
+
+def test_silence_that_nothing_noticed_does_not_fail_a_reload(ck3, silent_game):
+    silent_game._silent_from = None
     silent_game.mouse.on_load = lambda: _load(ck3)
+    silent_game.reload()
+    assert silent_game.date == "1066.9.15"
+
+
+def test_silence_after_the_first_loading_line(ck3, talking_game, clock):
+    clicked = []
+
+    def on_load() -> None:
+        ck3.log_normal("[D][x.cpp:1]: Setting idler 'Load Save'")
+        ck3.silent = True
+        _load(ck3)
+        clicked.append(clock[0])
+        ck3.before_command = lambda command: clicked.append(clock[0])
+
+    talking_game.mouse.on_load = on_load
+    talking_game.reload(timeout=120)
+    assert talking_game.date == "1066.9.15"
+    assert clicked[1] - clicked[0] >= 120  # the game said that it was loading: nothing is typed
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_missed_click_is_never_announced(ck3, talking_game, silent):
+    ck3.date = "1066.9.15"  # already the date of the save
+    talking_game.mouse.on_load = lambda: setattr(ck3, "silent", silent)
+    with pytest.raises(PilotError, match="load is not confirmed.*still holds"):
+        talking_game.reload()
+    assert talking_game.date is None
+
+
+@pytest.mark.parametrize("silent_after", [True, False])
+def test_load_lines_of_an_earlier_reload_do_not_count(ck3, talking_game, silent_after):
+    ck3.date = "1066.9.15"
+
+    def before(command: str) -> None:  # lines held back until the next command
+        ck3.before_command = lambda command: None
+        _load_lines(ck3)
+        ck3.silent = silent_after
+
+    ck3.before_command = before
+    with pytest.raises(PilotError, match="load is not confirmed.*still holds"):
+        talking_game.reload()
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+def test_reload_without_a_mark_relies_on_debug_log(ck3, talking_game, loaded):
+    ck3.mute = True
+
+    def on_load() -> None:
+        ck3.mute = False
+        if loaded:
+            _load(ck3)
+            _load_lines(ck3)
+
+    talking_game.mouse.on_load = on_load
+    if loaded:
+        talking_game.reload()
+        assert talking_game.date == "1066.9.15"
+    else:
+        with pytest.raises(PilotError, match="no \"Setting idler 'Load Save'\" line"):
+            talking_game.reload()
+    assert "no check through error.log" in _pilot_log(talking_game)
+
+
+def test_reports_know_the_mark_of_the_probe():
+    assert f"{MARK}|" == trace._PROBE_MARK
+
+
+def test_mark_is_no_longer_tried_after_two_failures(ck3, talking_game):
+    ck3.mute = True
+
+    def on_load() -> None:
+        ck3.mute = False
+        _load(ck3)
+        _load_lines(ck3)
+
+    talking_game.mouse.on_load = on_load
+    for _ in range(2):
+        ck3.mute = True
+        talking_game.reload()
+    ck3.files.clear()
+    talking_game.reload()
+    assert not ck3.files
+    assert _pilot_log(talking_game).count("no check through error.log") == 2
+
+
+@pytest.fixture
+def later(clock, monkeypatch):
+    """Call ``later(seconds, function)`` to have it run while the test sleeps."""
+    events: list[tuple[float, object]] = []
+
+    def sleep(seconds: float) -> None:
+        end = clock[0] + max(seconds, 0)
+        while due := [event for event in events if event[0] <= end]:
+            event = min(due, key=lambda item: item[0])
+            events.remove(event)
+            clock[0] = max(clock[0], event[0])
+            event[1]()
+        clock[0] = end
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    return lambda seconds, function: events.append((clock[0] + seconds, function))
+
+
+@pytest.mark.parametrize(
+    ("timeout", "first_s", "second_s"), [(120, 4, 110), (120, 40, 130), (20, 12, 30)]
+)
+def test_slow_load_is_waited_for_with_a_working_log(
+    ck3, talking_game, clock, later, timeout, first_s, second_s
+):
+    clicked = []
+
+    def on_load() -> None:
+        clicked.append(clock[0])
+        later(first_s, lambda: ck3.log_normal("[D][x.cpp:1]: Setting idler 'Load Save'"))
+        later(second_s - 3, lambda: _load(ck3))
+        later(second_s, lambda: ck3.log_normal("[D][x.cpp:1]: Setting idler 'In Game'"))
+
+    talking_game.mouse.on_load = on_load
+    talking_game.reload(timeout=timeout)
+    assert talking_game.date == "1066.9.15"
+    assert second_s <= clock[0] - clicked[0] < second_s + 15
+    assert "checked through error.log" not in _pilot_log(talking_game)
+    assert talking_game._silent_from is None
+
+
+def test_mark_gone_is_not_enough_while_debug_log_is_written(ck3, talking_game):
+    talking_game.mouse.on_load = lambda: _load(ck3)  # no loading line, although the log works
+    with pytest.raises(PilotError, match="debug.log is written, but does not show it"):
+        talking_game.reload()
+    assert talking_game.date is None
+
+
+def test_silence_after_the_first_line_of_a_load_that_never_ends(ck3, talking_game):
+    ck3.date = "1066.9.15"
+
+    def on_load() -> None:
+        ck3.log_normal("[D][x.cpp:1]: Setting idler 'Load Save'")
+        ck3.silent = True
+
+    talking_game.mouse.on_load = on_load
+    with pytest.raises(PilotError, match="'In Game'.*not confirmed.*still holds"):
+        talking_game.reload()
+    assert talking_game.date is None
+
+
+@pytest.mark.parametrize("timeout", [10, 20, 120])
+def test_missed_click_does_not_wait_forever_and_removes_the_mark(
+    ck3, talking_game, clock, timeout
+):
+    started = clock[0]
+    talking_game.mouse.on_load = lambda: setattr(ck3, "silent", True)
+    with pytest.raises(PilotError, match="still holds"):
+        talking_game.reload(timeout=timeout)
+    assert clock[0] - started < timeout + 60
+    assert ck3.variables == set()
+
+
+def test_locked_error_log_does_not_fail_a_reload(ck3, talking_game, monkeypatch):
+    def locked(timeout: float) -> str:
+        raise PermissionError("error.log is locked")
+
+    def on_load() -> None:
+        _load(ck3)
+        _load_lines(ck3)
+
+    monkeypatch.setattr(talking_game._error_probe, "set_mark", locked)
+    talking_game.mouse.on_load = on_load
+    talking_game.reload()
+    assert talking_game.date == "1066.9.15"
+
+
+def test_failed_mark_does_not_let_older_lines_count(ck3, talking_game):
+    ck3.date = "1066.9.15"
+    ck3.mute = True
+
+    def before(command: str) -> None:  # lines held back until this command
+        ck3.before_command = lambda command: None
+        _load_lines(ck3)
+
+    ck3.before_command = before
+    talking_game.mouse.on_load = lambda: setattr(ck3, "mute", False)
+    with pytest.raises(PilotError, match="Load Save"):
+        talking_game.reload()
+    assert talking_game.date is None
+
+
+def test_silence_that_starts_after_the_first_question(ck3, talking_game):
+    asked = []
+
+    def before(command: str) -> None:
+        asked.append(command)
+        if len(asked) == 2:  # the first question was answered, and shown in debug.log
+            ck3.silent = True
+            _load(ck3)
+
+    talking_game.mouse.on_load = lambda: setattr(ck3, "before_command", before)
+    talking_game.reload()
+    assert talking_game.date == "1066.9.15"
+
+
+def test_silence_without_a_mark_is_told_and_the_next_reload_works(ck3, silent_game):
+    silent_game._silent_from = None
+    ck3.mute = True
+
+    def on_load() -> None:
+        ck3.mute = False
+        _load(ck3)
+
+    silent_game.mouse.on_load = on_load
     with pytest.raises(PilotError, match=r"Load Save.*next reload\(\)"):
         silent_game.reload()
     assert silent_game.date is None
     silent_game.reload()
     assert silent_game.date == "1066.9.15"
+
+
+def test_reload_refused_before_load_removes_the_mark_with_a_working_log(ck3, talking_game):
+    talking_game.mouse.refused = True
+    with pytest.raises(PilotError, match="refused"):
+        talking_game.reload()
+    assert ck3.variables == set()
+    assert talking_game.date == "1067.9.10"
 
 
 # --- lines that debug.log held back ---

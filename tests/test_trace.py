@@ -249,6 +249,18 @@ def test_lines_of_a_reload_belong_to_the_reload(game, collector):
     assert _replies(reload) == [("found", "2")]
 
 
+def test_lines_of_the_error_log_probe_are_left_out(game, collector):
+    probe = "run puppetking_date_1a2b3c4d.txt"
+    step = _step(game, collector, probe, kind="reload")
+    game.debug_log.lines = [
+        _cmd(probe),
+        _line("PUPPETKING_DATE|1a2b3c4d|after=yes"),
+        _line("a line of the game"),
+    ]
+    collector.attach_log()
+    assert step.log == [_line("a line of the game")]
+
+
 def test_long_excerpts_are_cut_and_cleaned(game, collector):
     step = _step(game, collector, "x")
     home = Path.home() / "x.txt"
