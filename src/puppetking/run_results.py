@@ -134,7 +134,7 @@ def write_results(
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=target.name, suffix=".tmp", dir=target.parent)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
+        with os.fdopen(handle, "w", encoding="utf-8", errors="replace", newline="\n") as f:
             f.write(text)
         kept = _keep(target) if os.path.lexists(target) else None
         os.replace(temporary, target)

@@ -205,7 +205,10 @@ def _relative(path: Path, output_dir: Path) -> str:
 
 
 def _prefix_patterns(path: Path) -> list[str]:
-    """Return regex patterns for absolute forms of ``path`` (accepting ``\\`` and ``/``)."""
+    """Return regex patterns for absolute forms of ``path`` (accepting ``\\`` and ``/``).
+
+    Backslashes can be doubled twice, as in the ``repr`` of a text that holds JSON.
+    """
     patterns: list[str] = []
     seen: set[str] = set()
     for candidate in (path.resolve(), path):
@@ -219,7 +222,7 @@ def _prefix_patterns(path: Path) -> list[str]:
             continue
         seen.add(key)
         parts = posix.split("/")
-        patterns.append(r"(?:\\{1,2}|/)".join(re.escape(part) for part in parts))
+        patterns.append(r"(?:\\{1,4}|/)".join(re.escape(part) for part in parts))
     return patterns
 
 
@@ -392,7 +395,7 @@ def _format_retries(retries: int, tests: list[TestRecord]) -> str:
 
 def _test_lines(test: TestRecord, output_dir: Path) -> list[str]:
     """Section of one test, with a part for each attempt when it was tried again."""
-    title = ["", f"### {_inline_code(test.nodeid)}", ""]
+    title = ["", f"### {_inline_code(_sanitize(test.nodeid, output_dir))}", ""]
     if not test.earlier_attempts:
         return [
             *title,
@@ -455,7 +458,7 @@ def _detail_lines(test: TestRecord, output_dir: Path, heading: str = "####") -> 
             probe_mark = " (probe)" if is_probe else ""
             steps = test.command_steps[i] if i < len(test.command_steps) else ()
             suffix = _step_suffix(steps, output_dir)
-            lines.append(f"- {_inline_code(cmd)}{probe_mark}{suffix}")
+            lines.append(f"- {_inline_code(_sanitize(cmd, output_dir))}{probe_mark}{suffix}")
     if test.captures:
         lines.extend(["", f"{heading} Captures", ""])
         for i, capture in enumerate(test.captures):
@@ -542,8 +545,9 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         )
     if run.kept_open is not None:
         kept = run.kept_open
+        kept_test = _inline_code(_sanitize(kept.test, output_dir))
         lines.append(
-            f"- Left open: {format_duration(kept.seconds)} after {_inline_code(kept.test)} "
+            f"- Left open: {format_duration(kept.seconds)} after {kept_test} "
             f"failed, until {kept.ended_by}; the run stopped there"
         )
     if run.isolation is not None:
@@ -652,5 +656,6 @@ def write_report(path: Path, run: RunInfo, tests: list[TestRecord]) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     content = render(run, tests, output_dir=target.parent)
-    target.write_text(content, encoding="utf-8")
+    # "replace": half of a UTF-16 pair in an error must not cost the whole report.
+    target.write_text(content, encoding="utf-8", errors="replace")
     return target
