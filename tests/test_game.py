@@ -2175,6 +2175,7 @@ class _FakeReloadScreen:
         self.saved_failures: list[object] = []
         self._panel_img = _FakePanelImage()
         self.mouse: _FakeReloadMouse | None = None
+        self.panels: list[list[str]] | None = None  # one per click on the save entry
 
     def _menu_result(self) -> tuple[int, int] | None:
         # load_game_results[k] is what the screen shows after the (k+1)-th Escape.
@@ -2189,14 +2190,18 @@ class _FakeReloadScreen:
             self.page_index += 1
 
     def capture(self):
-        if self.mouse is not None and len(self.mouse.clicks) >= 2:
-            return self._panel_img
+        if self.mouse is not None and self.mouse.loans:
+            if self.mouse.loans[-1][0] in ("reload: click save entry", "reload: click Load"):
+                return self._panel_img
         return f"page-{self.page_index}"
 
     def positions(self, zone=None, image=None) -> list[tuple[str, tuple[int, int, int, int]]]:
         if image is not self._panel_img:
             return list(self.list_pages[self.page_index])
         items = []
+        if self.panels is not None:
+            opened = sum(reason == "reload: click save entry" for reason, _ in self.mouse.loans)
+            self.panel_lines = self.panels[opened - 1]
         for row, line in enumerate(self.panel_lines):
             if line != "Load":
                 items.append((line, (1200, 300 + 40 * row, 300, 20)))
@@ -2811,29 +2816,272 @@ def test_reload_keeps_the_image_and_the_text_of_an_unreadable_menu(tmp_path, mon
         panel_lines=["F1l3n4m3 pk_lab", "Load"],
         failure_path=failure_img,
     )
+    game.screen._find_load_game_result = (960, 540)
     with pytest.raises(PilotError, match="no 'Filename:' line") as exc_info:
         game.reload()
     assert str(exc_info.value).endswith(f"Load not clicked; screenshot: {failure_img}")
-    assert game.screen.saved_failures == [game.screen._panel_img]
+    assert game.screen.saved_failures == [game.screen._panel_img] * 2
     log_text = (game.output / "pilot_log.txt").read_text(encoding="utf-8")
     for zone in ("whole window", "(960, 0, 1920, 1080) x3", "(960, 0, 1920, 1080) x4"):
         assert f"reload: read on the load menu ({zone}): ['F1l3n4m3 pk_lab', 'Load']" in log_text
 
 
-def test_reload_missing_filename_line_closes_menus(tmp_path, monkeypatch):
+# What was read on 23 December 2026 when the panel stayed dark (CK3 1.21.2, 1366x768).
+_DARK = ["King Boleslaw II", "Kingdom of Poland", "Oate: 15 September, 1066", "Delete Game", "Load"]
+_CLOSED = [["Show Invalid Savegames"], ["Load Game"], []]  # read by the cleanup of one try
+_SECOND_TRY = "reload: second try, no 'Filename:' line was read on the load menu"
+
+
+def _game_with_panels(tmp_path, monkeypatch, *panels, close_reads=None):
+    """A reload where the panel shows ``panels[n]`` in the try number ``n + 1``."""
     game, _ = _game_for_reload(
         tmp_path,
         monkeypatch,
-        panel_lines=["Old Filename: pk_lab", "Load"],
-        close_reads=[["Show Invalid Savegames"], ["Load Game"], []],
+        find_load_game_result=(960, 540),
+        close_reads=_CLOSED * 2 if close_reads is None else close_reads,
     )
-    with pytest.raises(PilotError, match="no 'Filename:' line") as exc_info:
+    game.screen.panels = [list(panel) for panel in panels]
+    shots = []
+
+    def _save_failure(image):
+        game.screen.saved_failures.append(image)
+        shots.append(tmp_path / f"failure_{len(shots) + 1}.png")
+        return shots[-1]
+
+    monkeypatch.setattr(game.screen, "_save_failure", _save_failure)
+    marks = []
+    monkeypatch.setattr(game, "_set_load_mark", lambda needed: marks.append("set") or "mark_1")
+    monkeypatch.setattr(game, "_clear_load_mark", lambda mark: marks.append(f"clear {mark}"))
+    monkeypatch.setattr(
+        game, "_wait_logged_load", lambda _timeout, _start, mark: marks.append(f"wait {mark}")
+    )
+    return game, marks
+
+
+def _log_text(game):
+    return (game.output / "pilot_log.txt").read_text(encoding="utf-8")
+
+
+def test_reload_tries_again_when_the_panel_was_too_dark(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, ["Filename: pk_lab", "Load"])
+    game.reload()
+    first = ["reload: click Load Game", "reload: click save entry"]
+    assert [reason for reason, _ in game.mouse.loans] == [*first, *first, "reload: click Load"]
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4  # open, close twice, open
+    assert marks == ["set", "wait mark_1"]
+    assert len(game.screen.saved_failures) == 1
+    assert _log_text(game).count(_SECOND_TRY) == 1
+    assert game.date == "1066.9.15"
+
+
+def test_reload_second_try_ignores_lines_logged_before_it(tmp_path, monkeypatch):
+    game, debug_log_path = _game_for_reload(
+        tmp_path, monkeypatch, find_load_game_result=(960, 540)
+    )
+    game.screen.panels = [_DARK, ["Filename: pk_lab", "Load"]]
+
+    def _close():  # lines held back since an earlier reload come out between the two tries
+        with debug_log_path.open("a", encoding="utf-8") as f:
+            f.write("Setting idler 'Load Save'\nSetting idler 'In Game'\n")
+        return True
+
+    monkeypatch.setattr(game, "_close_reload_menus", _close)
+    with pytest.raises(PilotError, match="Load Save"):
+        game.reload(timeout=0.05)
+    assert len(game.mouse.clicks) == 5
+
+
+def _slow_reading(game, monkeypatch, first_panel=None):
+    """Reading an image of the panel takes 14 s; return the number of images of each try.
+
+    ``first_panel`` is what the panel shows on the very first image only.
+    """
+    now, images, usual = [1000.0], [], game.screen.panels[0]
+    check, read_selection = game._check_selected_save, game_mod.load_menu.read_selection
+
+    def _check(menu_timeout):
+        images.append(0)
+        return check(menu_timeout)
+
+    def _read_selection(*args):
+        images[-1] += 1
+        if first_panel is not None:
+            game.screen.panels[0] = first_panel if images == [1] else usual
+        now[0] += 14
+        return read_selection(*args)
+
+    monkeypatch.setattr(game_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(game, "_check_selected_save", _check)
+    monkeypatch.setattr(game_mod.load_menu, "read_selection", _read_selection)
+    return images
+
+
+@pytest.mark.parametrize("menu_timeout", [10, 0])
+def test_reload_reads_a_second_image_when_the_first_took_too_long(
+    tmp_path, monkeypatch, menu_timeout
+):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, ["Filename: pk_lab", "Load"])
+    images = _slow_reading(game, monkeypatch, _DARK)
+    game.reload(menu_timeout=menu_timeout)
+    assert images == [2]
+    assert len(game.mouse.clicks) == 3
+    assert marks == ["set", "wait mark_1"]
+    assert game.screen.saved_failures == []
+    assert _SECOND_TRY not in _log_text(game)
+
+
+def test_reload_slow_and_dark_stops_after_two_images_in_each_try(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, _DARK)
+    images = _slow_reading(game, monkeypatch)
+    with pytest.raises(PilotError, match="both tries failed"):
         game.reload()
-    assert "menu may still be open" not in str(exc_info.value)
-    assert exc_info.value.__cause__ is None
-    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 3
-    assert len(game.mouse.clicks) == 2
+    assert images == [2, 2]
+    assert len(game.mouse.clicks) == 4, "Load must not be clicked"
+    assert marks == ["set", "clear mark_1"]
+
+
+def test_reload_second_image_with_another_name_is_refused(tmp_path, monkeypatch):
+    game, _ = _game_with_panels(tmp_path, monkeypatch, ["Filename: other_save", "Load"])
+    images = _slow_reading(game, monkeypatch, _DARK)
+    with pytest.raises(PilotError, match="^wrong save selected"):
+        game.reload()
+    assert images == [2]
+    assert len(game.mouse.clicks) == 2, "Load must not be clicked"
+
+
+def test_reload_dark_twice_says_that_both_tries_failed(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, _DARK)
+    with pytest.raises(PilotError) as exc_info:
+        game.reload()
+    problem = "no 'Filename:' line on the load menu; Load not clicked; screenshot: "
+    assert str(exc_info.value) == (
+        f"both tries failed; first: {problem}{tmp_path / 'failure_1.png'}; "
+        f"second: {problem}{tmp_path / 'failure_2.png'}"
+    )
+    assert type(exc_info.value) is PilotError
+    assert len(game.mouse.clicks) == 4, "Load never clicked, and no third try"
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 6
+    assert marks == ["set", "clear mark_1"]
+    assert _log_text(game).count(_SECOND_TRY) == 1
     assert game.date == "1067.3.1"
+
+
+@pytest.mark.parametrize(
+    ("panel", "problem"),
+    [
+        (["Filename: other_save", "Load"], "wrong save selected"),
+        (["Filename: pk_lab", "Filename: pk_tab", "Load"], "save name not read clearly"),
+        (["Filename:", "Load"], "no 'Filename:' line"),
+        (["Filename: pk_lab"], "'Load' button not found"),
+    ],
+)
+def test_reload_does_not_try_again_when_a_label_was_read(tmp_path, monkeypatch, panel, problem):
+    game, marks = _game_with_panels(
+        tmp_path, monkeypatch, panel, ["Filename: pk_lab", "Load"]
+    )
+    with pytest.raises(PilotError, match=problem) as exc_info:
+        game.reload()
+    assert "both tries" not in str(exc_info.value)
+    assert len(game.mouse.clicks) == 2
+    assert marks == ["set", "clear mark_1"]
+    assert _SECOND_TRY not in _log_text(game)
+
+
+def test_reload_does_not_try_again_when_a_name_was_read_then_lost(tmp_path, monkeypatch):
+    game, _ = _game_with_panels(tmp_path, monkeypatch, _DARK, ["Filename: pk_lab", "Load"])
+    capture, images = game.screen.capture, 0
+
+    def _capture():
+        nonlocal images
+        image = capture()
+        if image is game.screen._panel_img:
+            images += 1
+            game.screen.panels[0] = ["Filename: other_save", "Load"] if images == 1 else _DARK
+        return image
+
+    monkeypatch.setattr(game.screen, "capture", _capture)
+    with pytest.raises(PilotError, match="no 'Filename:' line"):
+        game.reload()
+    assert len(game.mouse.clicks) == 2
+    assert _SECOND_TRY not in _log_text(game)
+
+
+def test_reload_second_try_checks_the_name_again(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(
+        tmp_path, monkeypatch, _DARK, ["Filename: other_save", "Load"]
+    )
+    with pytest.raises(PilotError, match="both tries failed; first: no .*; second: wrong save"):
+        game.reload()
+    assert len(game.mouse.clicks) == 4, "Load must not be clicked"
+    assert marks == ["set", "clear mark_1"]
+
+
+def test_reload_does_not_try_again_when_the_menus_stay_open(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(
+        tmp_path,
+        monkeypatch,
+        _DARK,
+        ["Filename: pk_lab", "Load"],
+        close_reads=[["Show Invalid Savegames"]],
+    )
+    with pytest.raises(PilotError, match="no 'Filename:' line.*menu may still be open") as exc_info:
+        game.reload()
+    assert "both tries" not in str(exc_info.value)
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
+    assert len(game.mouse.clicks) == 2
+    assert marks == ["set", "clear mark_1"]
+    assert _SECOND_TRY not in _log_text(game)
+
+
+@pytest.mark.parametrize("refused_at", [1, 2, 3, 4, 5])
+def test_reload_stops_when_the_mouse_is_refused(tmp_path, monkeypatch, refused_at):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, ["Filename: pk_lab", "Load"])
+    borrow, asked = game.mouse.borrow, []
+
+    def _borrow(reason, *args, **kwargs):
+        asked.append(reason)
+        if len(asked) == refused_at:
+            raise PilotError(f"mouse loan refused (Pause key): {reason}")
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(PilotError, match="mouse loan refused") as exc_info:
+        game.reload()
+    assert len(asked) == refused_at, "not asked again after a refusal"
+    assert ("both tries failed" in str(exc_info.value)) is (refused_at > 2)
+    assert marks == ["set", "clear mark_1"]
+    assert game.date == "1067.3.1"
+
+
+def test_reload_second_try_keeps_the_type_of_an_unexpected_error(tmp_path, monkeypatch):
+    game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, _DARK)
+    find, calls = game._find_save_entry, []
+
+    def _find(timeout):
+        calls.append(timeout)
+        if len(calls) == 2:
+            raise RuntimeError("unexpected failure")
+        return find(timeout)
+
+    monkeypatch.setattr(game, "_find_save_entry", _find)
+    with pytest.raises(RuntimeError, match="unexpected failure") as exc_info:
+        game.reload()
+    assert len(exc_info.value.__notes__) == 1
+    assert "the first one failed: no 'Filename:' line" in exc_info.value.__notes__[0]
+    assert marks == ["set", "clear mark_1"]
+
+
+def test_reload_second_try_does_not_press_escape_after_the_click_on_load(tmp_path, monkeypatch):
+    game, _ = _game_with_panels(tmp_path, monkeypatch, _DARK, ["Filename: pk_lab", "Load"])
+
+    def _not_loaded(*_args):
+        raise PilotError("not loaded")
+
+    monkeypatch.setattr(game, "_wait_logged_load", _not_loaded)
+    with pytest.raises(PilotError, match="^not loaded$"):
+        game.reload()
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * 4
+    assert game.date is None
 
 
 def test_reload_wrong_filename_closes_menus_without_clicking_load(tmp_path, monkeypatch):
