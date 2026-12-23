@@ -14,6 +14,7 @@ import pytest
 
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
+from puppetking import guardian as guardian_mod
 from puppetking import safe_move
 from puppetking.debug_log import DebugLog, LogTimeout
 from puppetking.game import (
@@ -24,7 +25,8 @@ from puppetking.game import (
     find_exe,
     find_user_dir,
 )
-from puppetking.guardian import Guardian
+from puppetking.guardian import Guardian, lock_path
+from puppetking.restore_lock import file_lock
 from puppetking.system_tool import system_tool
 
 
@@ -115,6 +117,49 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
     assert report.anomalies == []
     assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "player"
     assert not backups.exists()
+
+
+def test_close_changes_nothing_after_another_process_restored(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    late = Guardian.resume(guardian.user_dir, guardian.backup_dir)
+    with late.locked(0):
+        late.restore(tmp_path / "out")
+        late.discard()
+    _write(autosave, "played since")
+    _write(guardian.user_dir / "dlc_load.json", "chosen since")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._dlc_load_created = guardian.user_dir / "dlc_load.json"
+    report = game.close()
+    assert report.already_restored and report.anomalies == [] and game.close() is report
+    assert autosave.read_text(encoding="utf-8") == "played since"
+    assert (guardian.user_dir / "dlc_load.json").is_file()
+    assert "already restored" in (tmp_path / "out" / "pilot_log.txt").read_text(encoding="utf-8")
+
+
+def test_close_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    _write(autosave, "run")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    with file_lock(lock_path(guardian.backup_dir), {"pid": 99}, 0):
+        with pytest.raises(PilotError, match="process 99 is using the backup"):
+            game.close()
+    assert (guardian.backup_dir / "snapshot.json").is_file()
+    assert game.close().restored == ["autosave.ck3"]
 
 
 def test_close_removes_created_dlc_load(tmp_path, monkeypatch):

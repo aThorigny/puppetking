@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from puppetking import guardian as guardian_mod
 from puppetking import restore_watch
 from puppetking.guardian import Guardian
 from puppetking.restore_watch import Watch
@@ -35,7 +36,7 @@ class World:
         self.script: list = []
         self.other_game = False
         self.watch = Watch(GAME, 2.0, str(self.user), str(self.backup), str(self.output))
-        monkeypatch.setattr(restore_watch, "_process_start", self.alive.get)
+        monkeypatch.setattr(guardian_mod, "_process_start", self.alive.get)
 
     def protect(self) -> None:
         Guardian(self.user, self.backup).protect()
@@ -131,6 +132,18 @@ def test_keeps_the_backup_when_something_is_wrong(world):
     assert world.backup.exists()
 
 
+def test_says_so_when_the_files_were_restored_during_the_wait(world):
+    def restored_by_hand():
+        guardian = Guardian.resume(world.user, world.backup)
+        guardian.restore(world.output)
+        guardian.discard()
+        world.settings.write_text("changed since", encoding="utf-8")
+        world.alive.clear()
+
+    assert world.run(restored_by_hand) == "nothing changed: the player files were already restored"
+    assert world.settings.read_text(encoding="utf-8") == "changed since"
+
+
 def test_start_says_no_when_the_process_cannot_start(world, monkeypatch):
     def refuse(*_args, **_kwargs):
         raise OSError("no")
@@ -165,7 +178,8 @@ def test_real_processes(tmp_path, released):
         "sys.path.insert(0, sys.argv[1])\n"
         "from puppetking import restore_watch as w\n"
         "game = int(sys.argv[2])\n"
-        "process = w.start(w.Watch(game, w._process_start(game), *sys.argv[3:6]))\n"
+        "from puppetking.status import _process_start\n"
+        "process = w.start(w.Watch(game, _process_start(game), *sys.argv[3:6]))\n"
         "print(process is not None, flush=True)\n"
         "if sys.argv[6] == 'True':\n"
         "    w.release(process)\n"

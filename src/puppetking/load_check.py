@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .debug_log import DebugLog
 from .game import PilotError, _missing_mods, find_exe, find_user_dir, is_game_running
-from .guardian import Guardian, Report
+from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .system_tool import system_tool
 
 _HISTORY_DONE_MARKER = "Completed running through post-history."
@@ -108,6 +108,36 @@ def _terminate(proc: subprocess.Popen, guardian: Guardian) -> None:
         ) from None
 
 
+def _restore(guardian: Guardian, output: Path, dlc_created: Path | None) -> Report:
+    """Restore the player files, unless another process already did.
+
+    ``dlc_created`` is the ``dlc_load.json`` written for this launch when there was none.
+    """
+    try:
+        with guardian.locked():
+            if is_game_running():
+                raise PilotError(
+                    "another CK3 instance is running, player files not restored: "
+                    "close CK3, then follow the recovery guide in docs/safety.md "
+                    f"(backups in {guardian.backup_dir})."
+                )
+            report = guardian.restore(output)
+            if dlc_created is not None and dlc_created.exists():
+                try:
+                    dlc_created.unlink(missing_ok=True)
+                except OSError as exc:
+                    report.anomalies.append(f"could not remove created {dlc_created.name}: {exc}")
+            if not report.anomalies:
+                guardian.discard()
+            return report
+    except AlreadyRestored:
+        return Report(already_restored=True)
+    except RestoreBusy as exc:
+        raise PilotError(
+            f"player files not restored: {exc}, or follow the recovery guide in docs/safety.md"
+        ) from exc
+
+
 def check_load(
     *,
     output: str | Path,
@@ -189,7 +219,7 @@ def check_load(
                 shutil.copy2(dlc_copy, dlc_load)
             elif dlc_load.exists():
                 dlc_load.unlink()
-        shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+        guardian.discard()
         raise
 
     timed_out = False
@@ -225,20 +255,9 @@ def check_load(
             if proc.poll() is None:
                 _terminate(proc, guardian)
             time.sleep(2)
-            if is_game_running():
-                raise PilotError(
-                    "another CK3 instance is running, player files not restored: "
-                    "close CK3, then follow the recovery guide in docs/safety.md "
-                    f"(backups in {guardian.backup_dir})."
-                )
-            report = guardian.restore(output_path)
-            if dlc_modified and dlc_created and dlc_load.exists():
-                try:
-                    dlc_load.unlink(missing_ok=True)
-                except OSError as exc:
-                    report.anomalies.append(f"could not remove created {dlc_load.name}: {exc}")
-            if not report.anomalies:
-                shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+            report = _restore(
+                guardian, output_path, dlc_load if dlc_modified and dlc_created else None
+            )
 
     assert report is not None  # noqa: S101  type narrowing, set in finally block
     if timed_out:

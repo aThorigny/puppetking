@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 import pytest
 
 import puppetking.guardian as guardian_mod
-from puppetking.guardian import Guardian
+from puppetking import live_script
+from puppetking.guardian import AlreadyRestored, Guardian, RestoreBusy, lock_path
+from puppetking.restore_lock import file_lock
 
 
 def _write(path: Path, text: str) -> None:
@@ -440,3 +443,108 @@ def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monke
     assert report.restored == ["autosave_2.ck3"]
     assert (saves / "autosave_2.ck3").read_text(encoding="utf-8") == "player"
     assert "could not restore autosave_1.ck3" in report.anomalies[0]
+
+
+# --- One restoration at a time -------------------------------------------------
+
+
+def test_locked_refuses_a_backup_already_restored_or_replaced(tmp_path):
+    first = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    first.protect()
+    late = Guardian.resume(tmp_path / "ck3", tmp_path / "backups")
+    with first.locked(0):
+        assert first.discard()
+    with pytest.raises(AlreadyRestored), late.locked(0):
+        pass
+    Guardian(tmp_path / "ck3", tmp_path / "backups").protect()  # a later run
+    with pytest.raises(AlreadyRestored), late.locked(0):
+        pass
+    assert (tmp_path / "backups" / "snapshot.json").is_file()
+
+
+def test_locked_without_a_backup(tmp_path):
+    with pytest.raises(AlreadyRestored), Guardian(tmp_path, tmp_path / "none").locked(0):
+        pass
+    with pytest.raises(FileNotFoundError):
+        Guardian.resume(tmp_path, tmp_path / "none")
+
+
+def test_protect_waits_for_the_deletion_of_an_earlier_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "out" / "backups")
+    guardian.backup_dir.mkdir(parents=True)
+    with file_lock(lock_path(guardian.backup_dir), {}, 0), pytest.raises(RestoreBusy):
+        guardian.protect()
+    guardian.protect()
+
+
+def test_discard_deletes_the_snapshot_first(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(tmp_path / "ck3" / "pdx_settings.txt", "mine")
+    guardian.protect()
+    monkeypatch.setattr(guardian_mod.shutil, "rmtree", lambda *args, **kwargs: None)
+    assert guardian.discard()
+    assert guardian_mod.backup_id(guardian.backup_dir) is None
+
+
+def test_discard_keeps_everything_when_the_snapshot_cannot_be_deleted(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(tmp_path / "ck3" / "pdx_settings.txt", "mine")
+    guardian.protect()
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("open in another program")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", refuse)
+        assert not guardian.discard()
+    assert (guardian.backup_dir / "root" / "pdx_settings.txt").is_file()
+
+
+def test_discard_tries_again_while_the_snapshot_is_being_read(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect()
+    unlink, refusals = Path.unlink, [1, 2]
+
+    def busy(self, *args, **kwargs):
+        if refusals:
+            refusals.pop()
+            raise PermissionError("open in another program")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    assert guardian.discard()
+    assert not guardian.backup_dir.exists()
+
+
+def test_a_replaced_file_never_leaves_the_output_folder(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "out" / "backups")
+    settings = tmp_path / "ck3" / "pdx_settings.txt"
+    _write(settings, "before")
+    guardian.protect()
+    _write(settings, "played since")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    try:
+        (tmp_path / "out" / guardian_mod.REPLACED_DIR).symlink_to(
+            elsewhere, target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symbolic links are not allowed here")
+    report = Guardian.resume(tmp_path / "ck3", guardian.backup_dir).restore(tmp_path / "out")
+    assert "is a link to another folder" in report.anomalies[0]
+    assert settings.read_text(encoding="utf-8") == "played since"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_the_temporary_files_of_run_are_those_the_modules_write():
+    assert guardian_mod.RUN_FILE_PATTERNS == (
+        f"{live_script.FILE_PREFIX}*.txt",
+        f"{_date_prefix()}*.txt",
+    )
+
+
+def _date_prefix() -> str:
+    """Read in the source: the module needs Windows."""
+    source = Path(guardian_mod.__file__).with_name("error_log_probe.py")
+    return re.search(r'^FILE_PREFIX = "(.+)"$', source.read_text(encoding="utf-8"), re.M).group(1)

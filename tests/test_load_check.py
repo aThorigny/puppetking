@@ -11,10 +11,12 @@ from pathlib import Path
 import pytest
 
 import puppetking
+from puppetking import guardian as guardian_mod
 from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
-from puppetking.guardian import Report
+from puppetking.guardian import Report, lock_path
 from puppetking.load_check import LoadCheckResult, check_load
+from puppetking.restore_lock import file_lock
 from puppetking.system_tool import system_tool
 
 _HISTORY_OK_LOG = (
@@ -278,6 +280,34 @@ def test_check_load_another_instance_after_launch_skips_restore(tmp_path, monkey
 
     assert settings.read_text(encoding="utf-8") == "modified-during-run"
     assert (output / "_guardian_backup").exists()
+
+
+def test_check_load_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
+    held = file_lock(lock_path(output / "_guardian_backup"), {"pid": 99}, 0)
+    _patch_popen(
+        monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG, on_wait=held.__enter__
+    )
+    with pytest.raises(PilotError, match="process 99 is using the backup"):
+        check_load(output=output)
+    held.__exit__(None, None, None)
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
+
+
+def test_check_load_changes_nothing_after_another_process_restored(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+
+    def restored_by_another():
+        guardian_mod.Guardian.resume(user_dir, output / "_guardian_backup").discard()
+        _write(user_dir / "dlc_load.json", "chosen since")
+
+    _patch_popen(
+        monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG, on_wait=restored_by_another
+    )
+    result = check_load(output=output, mods=("mod/my_mod.mod",))
+    assert result.report == Report(already_restored=True)
+    assert (user_dir / "dlc_load.json").read_text(encoding="utf-8") == "chosen since"
 
 
 def test_check_load_timeout_with_restore_anomaly_reports_anomaly_and_backup_dir(

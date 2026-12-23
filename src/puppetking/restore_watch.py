@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -25,12 +24,13 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .guardian import Guardian
-from .status import _append_log, _process_start
+from .guardian import AlreadyRestored, Guardian, ProcessId, backup_id, record_watcher
+from .status import _append_log
 
 READY = b"ready"
 RELEASED = b"released"
 POLL_SECONDS = 1.0
+_RESTORED_BY_ANOTHER = "nothing changed: the player files were already restored"
 _SETTLE_SECONDS = 2  # as Game.close: files the game is still writing
 _CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 _CREATE_NO_WINDOW = 0x08000000  # a hidden console of its own, not the one of the terminal
@@ -52,18 +52,6 @@ class Watch:
     output: str
 
 
-def _alive(pid: int, start: float | None) -> bool:
-    current = _process_start(pid)
-    return current is not None and (start is None or abs(current - start) < 0.01)
-
-
-def _snapshot(watch: Watch) -> bytes | None:
-    try:
-        return (Path(watch.backup_dir) / "snapshot.json").read_bytes()
-    except OSError:
-        return None
-
-
 def run(
     watch: Watch,
     released: Callable[[], bool],
@@ -74,30 +62,38 @@ def run(
 
     ``released`` blocks until the first process restored the files (``True``) or died.
     """
-    backup = _snapshot(watch)
+    backup_dir = Path(watch.backup_dir)
+    backup = backup_id(backup_dir)
     if backup is None:
         return None
-    if released() or _snapshot(watch) != backup:
+    if released() or backup_id(backup_dir) != backup:
         return None  # already restored; another run may even have its own backup there
     _append_log(
         Path(watch.output),
         "the test run was stopped before it restored the player files: "
         "they will be restored when the game closes",
     )
-    while _alive(watch.game_pid, watch.game_start):
+    game = ProcessId(watch.game_pid, watch.game_start)
+    while game.is_alive():
         sleep(POLL_SECONDS)
     sleep(_SETTLE_SECONDS)
     recover = f"follow the recovery guide in docs/safety.md (backups in {watch.backup_dir})"
     if is_game_running():
         return f"another CK3 is running, player files not restored: close it, then {recover}"
-    if _snapshot(watch) != backup:
-        return None  # restored by hand meanwhile
-    report = Guardian.resume(Path(watch.user_dir), Path(watch.backup_dir)).restore(
-        Path(watch.output)
-    )
+    try:
+        guardian = Guardian.resume(Path(watch.user_dir), backup_dir)
+        if backup_id(backup_dir) != backup:
+            return _RESTORED_BY_ANOTHER
+        with guardian.locked():
+            if is_game_running():  # started while waiting for the lock
+                return f"a CK3 is running, player files not restored: close it, then {recover}"
+            report = guardian.restore(Path(watch.output))
+            if not report.anomalies:
+                guardian.discard()
+    except AlreadyRestored:
+        return _RESTORED_BY_ANOTHER
     if report.anomalies:
         return f"player files restored with anomalies, {recover}: {'; '.join(report.anomalies)}"
-    shutil.rmtree(watch.backup_dir, ignore_errors=True)
     return (
         f"player files restored after the run was stopped: {len(report.restored)} restored, "
         f"{len(report.moved)} new save(s) moved to the output folder"
@@ -149,6 +145,8 @@ def main() -> int:
     from .game import is_game_running  # before it says it is ready: this can fail
 
     watch = Watch(**json.loads(sys.stdin.buffer.readline().decode("utf-8")))
+    with suppress(OSError, ValueError):  # it only tells `restore` that this process exists
+        record_watcher(Path(watch.backup_dir))
 
     def released() -> bool:
         sys.stdout.buffer.write(READY + b"\n")

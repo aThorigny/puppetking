@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from . import dates, keys, output_files, timing
 from .debug_log import DebugLog, LogTimeout
-from .guardian import Guardian, Report
+from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
 from .system_tool import system_tool
@@ -678,7 +678,7 @@ class Game:
                     shutil.copy2(dlc_copy, dlc_load)
                 elif dlc_load.exists():
                     dlc_load.unlink()
-            shutil.rmtree(guardian.backup_dir, ignore_errors=True)
+            guardian.discard()
             raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
         game = cls(
             proc,
@@ -1988,6 +1988,22 @@ class Game:
         time.sleep(2)
         with suppress(Exception):
             self._live.close()
+        try:
+            with self.guardian.locked():
+                return self._restore()
+        except AlreadyRestored as exc:
+            with suppress(OSError):
+                self._log(f"nothing changed by close: {exc}")
+            self.report = Report(already_restored=True)
+            return self.report
+        except RestoreBusy as exc:
+            raise PilotError(
+                f"player files not restored: {exc}, or follow the recovery guide in "
+                "docs/safety.md"
+            ) from exc
+
+    def _restore(self) -> Report:
+        """Restore the player files; the caller holds the lock of the backup."""
         if is_game_running():
             self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
@@ -2012,8 +2028,9 @@ class Game:
                 self.report.anomalies.append(
                     f"could not remove created {self._dlc_load_created.name}: {exc}"
                 )
-        if not self.report.anomalies:
-            shutil.rmtree(self.guardian.backup_dir, ignore_errors=True)
+        if not self.report.anomalies and not self.guardian.discard():
+            with suppress(OSError):
+                self._log(f"files restored, but the backup stays in {self.guardian.backup_dir}")
         return self.report
 
     def __enter__(self) -> Self:
