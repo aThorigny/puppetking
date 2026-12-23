@@ -149,3 +149,9 @@ def test_combo_shift_rejected(monkeypatch):
     with pytest.raises(ValueError, match="Shift"):
         km.combo("ctrl+shift+P")
     assert calls == []
+
+
+def test_the_default_console_key_is_the_one_of_the_options():
+    from puppetking.console_key import DEFAULT_CONSOLE_SCANCODE
+
+    assert keys_mod.SC_CONSOLE == DEFAULT_CONSOLE_SCANCODE == 0x29

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from .. import __version__
+from ..console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from ..guardian import same_folder
 from ..save_errors import SaveError
 from ..user_folder import UserFolderError, choose_user_folder, folder_argument
@@ -664,9 +665,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--console-scancode",
         metavar="CODE",
-        type=lambda value: int(value, 0),
-        default=0x29,
-        help="hardware code of the console key; default: 0x29",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        help=SCANCODE_HELP,
     )
 
 

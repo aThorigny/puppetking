@@ -54,3 +54,19 @@ def test_an_empty_user_folder_is_refused(argv, capsys):
         cli.main([*argv, "--user-dir", ""])
     assert stop.value.code == 2
     assert "the folder is empty" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["run", "a"], ["record", "a.py", "--save", "s"]])
+@pytest.mark.parametrize("value", ["", "x", "0", "0x80", "-1", "2B"])
+def test_a_wrong_console_key_is_refused_before_the_launch(argv, value, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main([*argv, f"--console-scancode={value}"])
+    assert stop.value.code == 2
+    assert "is not a key code between" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["run", "record", "mcp"])
+def test_the_console_key_has_one_option_name(command, capsys):
+    if command == "mcp":
+        pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra")
+    assert "--console-scancode CODE" in _help(capsys, command)

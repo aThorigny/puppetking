@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__
+from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .extras import missing_screen_modules
 from .report import RunInfo, StepTiming, TestRecord, format_duration, write_report
 from .scenario import (
@@ -110,6 +111,7 @@ def run_files(
     check_only: bool = False,
     failure_save: bool = True,
     user_dir: str | Path | None = None,
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -164,7 +166,13 @@ def run_files(
     ) as series:
         for scenario, name, folder in zip(scenarios, names, folders, strict=True):
             runner = _Runner(
-                scenario, root / folder, save or scenario.save or "", options, out, user_dir
+                scenario,
+                root / folder,
+                save or scenario.save or "",
+                options,
+                out,
+                user_dir,
+                console_scancode,
             )
             try:
                 with series.scenario(name):
@@ -218,7 +226,8 @@ class _Runner:
         save: str,
         options: Sequence[str],
         out: TextIO,
-        user_dir: str | Path | None = None,
+        user_dir: str | Path | None,
+        console_scancode: int,
     ) -> None:
         self.scenario = scenario
         self.output = output
@@ -226,6 +235,7 @@ class _Runner:
         self.save = save
         self.options = tuple(options)
         self.user_dir = user_dir
+        self.console_scancode = console_scancode
         self.info = RunInfo(
             puppetking_version=__version__, save=save, start_date=None, end_date=None
         )
@@ -246,6 +256,7 @@ class _Runner:
                     options=self.options,
                     series=series,
                     user_dir=self.user_dir,
+                    console_scancode=self.console_scancode,
                 )
             except Exception as exc:
                 self.info.launch_error = f"{type(exc).__name__}: {exc}"

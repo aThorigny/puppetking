@@ -22,6 +22,8 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
 ``--ck3-user-dir FOLDER``
     Existing CK3 user folder to use instead of the one in Documents, relative to the
     rootdir.
+``--ck3-console-scancode CODE``
+    Hardware code of the console key (default: ``0x29``).
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
 ``--ck3-no-failure-capture``
@@ -102,6 +104,7 @@ from puppetking import __version__, keep_open
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.cleanup import CleanupPolicy
+from puppetking.console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.measured_versions import describe_version
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
@@ -1346,6 +1349,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     group.addoption(
+        "--ck3-console-scancode",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        metavar="CODE",
+        help=SCANCODE_HELP,
+    )
+    group.addoption(
         "--ck3-no-failure-save",
         action="store_true",
         default=False,
@@ -1798,6 +1808,9 @@ def game(
         extra["cleanup"] = policy
     if ck3_user_dir is not None:
         extra["user_dir"] = ck3_user_dir
+    scancode = pytestconfig.getoption("--ck3-console-scancode")
+    if scancode != DEFAULT_CONSOLE_SCANCODE:
+        extra["console_scancode"] = scancode
     try:
         running = Game.launch(
             ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra

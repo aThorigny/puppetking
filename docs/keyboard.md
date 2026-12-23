@@ -26,12 +26,42 @@ Because letter shortcuts resolve by virtual key code and console text uses Unico
 
 Unlike command text and letter shortcuts, CK3 opens the debug console using a **physical scancode** (key position). By default Puppet King uses `console_scancode=0x29`, the key to the left of `1` (`~`/`` ` `` on US QWERTY, `²` on French AZERTY); it opened the console on both layouts `[T]`.
 
-If your keyboard layout binds the CK3 console to a different physical key, pass its hardware scancode (in the range `0x01`..`0x7F`) to `Game.launch()`:
+If another key opens the console on your keyboard, give its code (`0x01` to `0x7F`, or 1 to 127) wherever you launch the game:
+
+| How you launch | Option |
+|---|---|
+| Python | `Game.launch(..., console_scancode=0x2B)` |
+| `python -m puppetking run`, `record`, or `mcp` | `--console-scancode 0x2B` |
+| pytest | `--ck3-console-scancode 0x2B` |
 
 ```python
 with Game.launch("MySave_1066_09_15", output="results", console_scancode=0x2B) as game:
     game.run("observe")
 ```
+
+A Python script written by `record` keeps a value other than `0x29`. A scenario file does not: the key depends on the computer, not on the test, so give the option again to `run`.
+
+### Find the Code of Your Console Key
+
+1. Start the game by hand with the Steam launch option `-debug_mode`, and find the key that opens the console.
+2. Look for its **position** in this table. The names are those of a US keyboard: what is printed on your key does not matter.
+
+| Position | Code |
+|---|---|
+| Left of `1` | `0x29` (default) |
+| Row of digits, from `1` to the 12th key | `0x02` to `0x0D` |
+| The two keys right of `P` | `0x1A`, `0x1B` |
+| The two keys right of `L` | `0x27`, `0x28` |
+| `\`, above or next to Enter | `0x2B` |
+| Between left Shift and the first letter (keyboards sold in Europe) | `0x56` |
+
+If the key is not in the table and types a character, ask Windows for its code. Replace `;` with that character:
+
+```powershell
+python -c "import ctypes; u = ctypes.WinDLL('user32'); print(hex(u.MapVirtualKeyW(u.VkKeyScanW(ord(';')) & 0xFF, 0)))"
+```
+
+`0x0` means that the current keyboard layout has no key for this character.
 
 Run `python -m puppetking doctor` to inspect your active Windows keyboard layout KLID when reporting layout issues.
 

@@ -88,6 +88,7 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
 | `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir. Its saves, settings and mods are used, backed up and restored. See [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--ck3-console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Capture Every Step](#capture-every-step---ck3-trace). |

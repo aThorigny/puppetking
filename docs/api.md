@@ -1503,6 +1503,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`). |
 | `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir: `user_dir` of [`Game.launch`](#gamelaunch). |
+| `--ck3-console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
@@ -1646,13 +1647,13 @@ python -m puppetking restore FOLDER [--apply] [--user-dir FOLDER]
 Put back the player files left by a run that was stopped abruptly; `FOLDER` is its output folder. Without `--apply`, only shows what would be done. Never launches the game. Returns `0` when everything was restored or only shown, or `1` when it was refused or when something could not be restored. See [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ```bash
-python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--series NAME] [--no-failure-save]
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save]
 ```
 
 Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
-python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--overwrite]
+python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--overwrite]
 ```
 
 Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).

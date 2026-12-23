@@ -108,7 +108,7 @@ What happens automatically during the run:
 4. Puppet King waits for `Setting idler 'In Game'` in `logs/debug.log`, then sends console commands (`observe`, `tick_day`, `save`) directly to the game window.
 5. When the `with` block exits, Puppet King closes CK3, moves newly created saves into `output`, restores every backed-up player file, and deletes `_guardian_backup/` if no anomalies were detected.
 
-> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`. See [Keyboard Handling](keyboard.md).
+> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`, `--console-scancode` to the `run`, `record`, and `mcp` commands, or `--ck3-console-scancode` to pytest. See [Keyboard Handling](keyboard.md).
 
 ## 4. Where to Find the Produced Files
 

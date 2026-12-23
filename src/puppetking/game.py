@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from . import dates, keys, output_files, restore_watch, timing
+from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .measured_versions import describe_version
@@ -335,14 +336,6 @@ def detect_ocr_language(user_dir: Path) -> str:
     return OCR_LANGUAGE_MAP.get(match.group(1), "en")
 
 
-def _validate_console_scancode(scancode: int) -> int:
-    if isinstance(scancode, bool) or not isinstance(scancode, int) or not (1 <= scancode <= 0x7F):
-        raise ValueError(
-            f"console_scancode must be an integer between 0x01 and 0x7F, got {scancode!r}"
-        )
-    return scancode
-
-
 def is_game_running() -> bool:
     """Return True if a ``ck3.exe`` process is currently running.
 
@@ -503,7 +496,7 @@ class Game:
         self.save_name: str | None = None
         self.save_date: str | None = None
         self.game_version: str | None = None
-        self._console_scancode = _validate_console_scancode(console_scancode)
+        self._console_scancode = check_console_scancode(console_scancode)
         self.hwnd: int | None = None
         self._keys: keys.WindowMessages | None = None
         self.screen: screen.Screen | None = None
@@ -686,7 +679,7 @@ class Game:
             raise ValueError(
                 f"unknown mouse policy: {mouse_policy!r} (expected: {', '.join(mouse.POLICIES)})"
             )
-        _validate_console_scancode(console_scancode)
+        check_console_scancode(console_scancode)
         options = tuple(options)
         refuse_two_folders(user_dir, options)
         if is_game_running():

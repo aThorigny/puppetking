@@ -66,7 +66,7 @@ Then ask, for example: *"Launch PK_Test_1066_09_15, note the player's gold, run 
 | `--call-seconds N` | `40` | Longest wait of one tool call. Keep it below your client's own limit. |
 | `--option OPTION` | none | Extra game option, written with `=`. Repeatable. |
 | `--user-dir FOLDER` | the one in Documents | Existing CK3 user folder for the game and for Puppet King. |
-| `--console-scancode N` | `0x29` | Console key, see [Keyboard Handling](keyboard.md). |
+| `--console-scancode CODE` | `0x29` | Console key, see [Keyboard Handling](keyboard.md). |
 
 ## Tools
 

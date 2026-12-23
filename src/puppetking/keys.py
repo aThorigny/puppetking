@@ -19,9 +19,11 @@ import ctypes
 import time
 from ctypes import wintypes
 
+from .console_key import DEFAULT_CONSOLE_SCANCODE
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
-SC_CONSOLE = 0x29  # key to the left of '1'
+SC_CONSOLE = DEFAULT_CONSOLE_SCANCODE  # key to the left of '1'
 SC_ENTER = 0x1C
 SC_SPACE = 0x39
 SC_BACKSPACE = 0x0E

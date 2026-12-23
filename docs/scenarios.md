@@ -150,6 +150,7 @@ You can give several files, or a folder. All files are checked before the first 
 | `--output FOLDER` | Folder for the reports and saves. Default: `puppetking-results`. |
 | `--option=OPTION` | Extra option for the game. |
 | `--user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, for example with [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--series NAME` | Name under which the durations are kept, for the [time estimates](timing.md). Default: `scenarios`. |
 | `--no-failure-save` | Do not save the game when a scenario fails. |
 

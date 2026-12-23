@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
+from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
 from .guardian import same_folder
@@ -198,13 +199,20 @@ def run_status(folder: str, out: TextIO | None = None, err: TextIO | None = None
     return 0
 
 
-def _add_user_dir(parser: argparse.ArgumentParser) -> None:
+def _add_launch_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--user-dir",
         type=folder_argument,
         default=None,
         metavar="FOLDER",
         help="existing CK3 user folder to use instead of the one in Documents",
+    )
+    parser.add_argument(
+        "--console-scancode",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        metavar="CODE",
+        help=SCANCODE_HELP,
     )
 
 
@@ -242,7 +250,7 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         metavar="OPTION",
         help="extra game option, written with '=' (repeat for several)",
     )
-    _add_user_dir(run)
+    _add_launch_options(run)
     run.add_argument(
         "--series",
         default=DEFAULT_SERIES,
@@ -270,6 +278,7 @@ def run_scenarios(args: argparse.Namespace) -> int:
             check_only=args.check,
             failure_save=not args.no_failure_save,
             user_dir=args.user_dir,
+            console_scancode=args.console_scancode,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")
@@ -308,7 +317,7 @@ def _add_record_parser(subparsers: argparse._SubParsersAction) -> None:
         metavar="OPTION",
         help="extra game option, written with '=' (repeat for several)",
     )
-    _add_user_dir(rec)
+    _add_launch_options(rec)
     rec.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
 
 
@@ -326,6 +335,7 @@ def run_record(args: argparse.Namespace) -> int:
             output=args.output,
             overwrite=args.overwrite,
             user_dir=args.user_dir,
+            console_scancode=args.console_scancode,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")
