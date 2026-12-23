@@ -49,7 +49,7 @@ When running with pytest, `report.md` lists the new `error.log` lines added duri
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-errors
 ```
 
-Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines; pass `--ck3-fail-on-mod-loading-errors` to fail the run (exit code 1, without marking any test as failed) when loading lines name a file inside a mod given with `--ck3-mods`, and list them under `## Mod errors during loading` in `report.md`:
+Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines; pass `--ck3-fail-on-mod-loading-errors` to fail the run (exit code 1, without marking any test as failed) when loading lines name a file inside a mod given with `--ck3-mods`, and list them under `## Mod errors during loading` in `report.md`. An error that a script makes later, during a test, is listed under that test and not seen by this second option; in a scenario, [`no_mod_errors`](scenarios.md) sees both:
 
 ```bash
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-mod-loading-errors
@@ -148,7 +148,7 @@ Limits: only problems that show up **while the game loads** are found, not those
 
 ## Limits
 
-- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only matches loading lines whose `in file: "..."` names a file inside a requested mod's folder (errors a mod triggers inside base-game files are not caught, and other line formats such as localization or GUI errors are not measured `[?]`).
+- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only keeps the loading errors that name a file inside a requested mod's folder, with `in file: "..."` or with `file: ... line: ...` for a script that was running. An error made inside a base-game file is kept when a script of the mod led there, unless the mod replaces that script of the base game. A line that a file of the mod writes with the `error_log` effect counts as an error. Other line formats such as localization or GUI errors are not measured `[?]`.
 - **One game for the whole run.** All tests in a pytest run share the same running game, so changes made by one test stay in place for the next.
 - **Installed mods only.** Puppet King enables descriptors already present in the `mod` folder of the CK3 user directory (local mods, and Workshop mods once installed). It does not download or subscribe to mods (Paradox Launcher, Steam Workshop).
 - **Windows only.** Puppet King runs on Windows only.

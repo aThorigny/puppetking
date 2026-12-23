@@ -131,7 +131,7 @@ And, if needed:
 | `{ reply_contains = "ticked" }`, `{ reply_equals = "..." }` | The console replied this to the `run` of the same step. |
 | `{ screen_contains = "My Event" }` | This text is on the screen within 10 seconds. |
 | `{ no_new_errors = true }` | The game wrote nothing in `error.log` since the scenario started. The base game writes errors of its own, so this can fail without your mod. |
-| `{ no_mod_errors = true }` | `error.log` has no line about a file of your `mods` since the game was launched, loading included. |
+| `{ no_mod_errors = true }` | `error.log` has no error about a file of your `mods` since the game was launched: neither while loading, nor while one of their scripts ran. A line that they write with the `error_log` effect counts too. |
 
 A reply check that fails with `could not be checked: debug.log is silent` says nothing about your mod: the game [stopped writing console replies](api.md#gameresponse), usually until it is launched again. Run the scenario again. Each scenario file has its own launch, so checks that read replies are safer in a short file, before any long advance. To check a result after a long advance, prefer a value read from a save.
 

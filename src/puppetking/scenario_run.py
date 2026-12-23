@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,16 @@ SCREEN_TIMEOUT = 10.0
 _MAX_ACTUAL = 500
 _MAX_LOG_LINES = 5
 _SILENT = "could not be checked: debug.log is silent"
+
+
+def game_files() -> Path | None:
+    """The ``game`` folder of the installation, or ``None`` when it is not found."""
+    with suppress(Exception):  # only makes the check stricter
+        from .game import find_exe
+
+        folder = find_exe().parent.parent / "game"
+        return folder if folder.is_dir() else None
+    return None
 
 
 class ScenarioFailed(AssertionError):
@@ -208,10 +219,11 @@ class _Run:
                 folders = [mod_dir(user_dir, mod) for mod in self.scenario.mods]
             except ModDescriptorError as exc:
                 raise _Unreadable(str(exc)) from exc
-            lines = mod_errors(lines, folders)
+            lines = mod_errors(lines, folders, game_files())
         if lines:
             shown = " | ".join(lines[:_MAX_LOG_LINES])
-            self.checks.unreadable(item.label, f"{len(lines)} line(s) in error.log: {shown}")
+            what = "line(s)" if item.kind == "no_new_errors" else "error(s)"
+            self.checks.unreadable(item.label, f"{len(lines)} {what} in error.log: {shown}")
             failure = self.checks._failures[-1]
             self.checks._failures[-1] = replace(failure, expected="expected none")
         else:

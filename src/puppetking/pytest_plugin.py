@@ -108,6 +108,7 @@ from puppetking.console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scan
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.measured_versions import describe_version
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
+from puppetking.scenario_run import game_files
 from puppetking.report import (
     DiskUsage,
     FreshSave,
@@ -1844,7 +1845,9 @@ def game(
                         dirs.append(mod_dir(Path(user_dir), mod))
                     except ModDescriptorError as exc:
                         state.mod_problems.append(str(exc))
-                state.mod_loading_errors = mod_errors(state.loading_errors, dirs)
+                state.mod_loading_errors = mod_errors(
+                    state.loading_errors, dirs, game_files()
+                )
         except Exception as exc:  # noqa: BLE001 - never break launch
             state.mod_problems.append(f"{type(exc).__name__}: {exc}")
     try:
