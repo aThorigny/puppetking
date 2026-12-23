@@ -200,7 +200,7 @@ Toutes les hypothèses sur le comportement de CK3 (options de lancement, lignes 
 En bref, la direction de Puppet King :
 
 - 🚀 **Maintenant (v0.3)** : des tests sans code, un rapport HTML avec relecture pas à pas, la lecture et la vérification des sauvegardes, le suivi de valeurs et la recherche des mods qui reproduisent une erreur. L'enregistreur de scripts et le serveur MCP pour les agents d'IA sont des premières versions, encore expérimentales.
-- 🧭 **Ensuite** : finir d'essayer les parties expérimentales dans le vrai jeu, répéter et comparer des expériences, des séries plus rapides et un filet de sécurité après un correctif du jeu.
+- 🧭 **Ensuite** : des fichiers du joueur remis en place même après un arrêt brutal, de bonnes réponses quand le journal du jeu se tait, un filet de sécurité après un correctif du jeu, des séries plus rapides, des expériences répétées et comparées, une seule option pour le dossier utilisateur et pour la touche de la console, et les derniers essais des parties expérimentales dans le vrai jeu. Deux études : une session sans fenêtre de jeu et la détection du multijoueur.
 - 🔭 **Plus tard** : des séries de nuit sans surveillance, une action GitHub prête à l'emploi, une galerie d'exemples de la communauté, un site de documentation et peut-être d'autres jeux Paradox.
 
 Lisez la [feuille de route complète](ROADMAP.md) (en anglais) et dites-nous ce qui compte le plus pour vous.

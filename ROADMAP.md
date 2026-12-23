@@ -42,12 +42,19 @@ Reliable test series, and tests without writing code. See the [changelog](CHANGE
 
 v0.4 is about **results you can trust, patch after patch**.
 
+- **Your files come back even after a sudden stop**: when a script is killed or its terminal is closed, saves, settings, and the mod list are restored once the game is closed, without any action. One command restores what an older run left behind.
+- **Right answers when `debug.log` goes silent**: during a long run, CK3 can stop writing to this log while the game goes on. Questions to the running game will still get an answer, and everything that cannot work without the log will say so instead of failing with a plain timeout.
+- **Patch-day safety net**: after a CK3 update, one command checks in the real game that Puppet King still works, and another compares two runs of the same tests, before and after the update.
+- **Speed**: empty the console line faster before each command, then measure where the time of a full run goes.
+- **Repeat and compare experiments**: run two cases (with and without an event, an effect, or a mod) several times from the same save, and get a table with the difference and how sure it is. With the AI off, the game replays the same history after each reload; whether it also does with the AI on is the main thing left to measure in the game.
+- **Your folder and your keyboard, everywhere**: choose the CK3 user folder with a single option, used by both the game and Puppet King, and choose the console key in every command that launches the game and in pytest.
+- **Fewer runs lost for a small reason**: try a reload once more when the load menu is too dark to be read, and make an experiment wait while you use the mouse.
 - **Finish trying the experimental parts in the real game**: the recorder with commands typed by hand, and the MCP server when the game crashes, or when its client or the server stops suddenly.
-- **Repeat and compare experiments**: run two cases (with and without an event, an effect, or a mod) several times from the same save, and get a table with the difference and how sure it is.
-- **Patch-day safety net**: after each CK3 update, re-run the whole test suite and get a report of what broke, with the game version recorded for every run.
-- **Speed**: profile a full run and remove slow steps between commands, saves, and restores.
-- **Run a full session without a game window** `[?]`: `check_load()` already starts the game with `-nographics` to check that mods load. The next step is to load a save and run a whole session that way, which would suit long series of tests. Early measurements in CK3 1.21.1.1 are mixed: the save loads, but time runs unpaused and one run froze for an unknown reason. These results still need to be confirmed and added to [`docs/measured-facts.md`](docs/measured-facts.md). Console commands and screen captures are not available in this mode.
-- **Multiplayer detection** `[?]`: Puppet King launches the game itself and refuses to start when CK3 is already running, so it cannot take over a multiplayer game in progress. A short in-game study will look for a reliable multiplayer signal in saves and logs. If one exists, the guardian will stop the run; if not, the docs will explain why Puppet King cannot drive a multiplayer game by design.
+
+Two topics are **studies** in v0.4. Each one ends with measurements in [`docs/measured-facts.md`](docs/measured-facts.md); a feature follows only if they allow it.
+
+- **A full session without a game window** `[?]`: `check_load()` already starts the game with `-nographics` to check that mods load. The study will tell whether a whole session can run that way. Early measurements in CK3 1.21.1.1 are mixed: the save loads, but time runs unpaused and one run froze for an unknown reason. Console commands and screen captures are not available in this mode.
+- **Multiplayer detection** `[?]`: Puppet King launches the game itself and refuses to start when CK3 is already running, so it cannot take over a multiplayer game in progress. The study will look for a reliable multiplayer signal in saves and logs. If none exists, the docs will say so and explain why Puppet King cannot drive a multiplayer game by design.
 
 ## Later
 
