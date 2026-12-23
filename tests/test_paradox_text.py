@@ -6,12 +6,14 @@ import os
 import subprocess
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
 
 from puppetking.paradox_text import Block, Op, Tagged, parse, parse_value
 from puppetking.save_errors import SaveError, SaveFormatError, SavePathError
+from puppetking.save_index import index_block
 
 
 def test_example_from_spec():
@@ -432,3 +434,28 @@ def test_trailing_comment_and_whitespace_at_end_of_slice():
     assert list(block.items()) == [("a", 1)]
     assert block.extra == []
     assert parse(b"a=1 # no newline after this comment").extra == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11, 5), reason="possessive groups are not used")
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"a=1" + b" " * 1_000_000,
+        b"a=" + b"\n" * 1_000_000 + b"1",
+        b"#\n" * 500_000 + b"a=1",
+        b'a="' + b"\\x" * 500_000 + b'"',
+        b"a=" + b"!x" * 500_000,
+    ],
+    ids=["spaces", "lines", "comments", "escapes", "word"],
+)
+def test_long_runs_use_little_memory(data):
+    tracemalloc.start()
+    try:
+        for read in (index_block, parse):
+            tracemalloc.reset_peak()
+            before = tracemalloc.get_traced_memory()[0]
+            read(data)
+            used = tracemalloc.get_traced_memory()[1] - before
+            assert used < 5_000_000  # 50 to 200 MB with normal groups
+    finally:
+        tracemalloc.stop()
