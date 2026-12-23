@@ -12,7 +12,7 @@ import pytest
 from windows_jobs import KillJob
 
 from puppetking import windows_job
-from puppetking.windows_job import in_job, start_outside_jobs
+from puppetking.windows_job import Outsider, in_job, start_outside_jobs
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has jobs")
@@ -57,8 +57,8 @@ def test_windows_starts_the_process_outside_with_the_very_same_arguments(tmp_pat
         "pathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:])); time.sleep(5)"
     )
     words = ["two words", 'a "quote"', "$env:PATH", "%PATH%", "; exit 3", "`n", "ends with \\", ""]
-    pid = start_outside_jobs([sys.executable, "-c", code, str(folder / "seen.json"), *words])
-    assert pid is not None and not in_job(pid)
+    started = start_outside_jobs([sys.executable, "-c", code, str(folder / "seen.json"), *words])
+    assert started is not None and started.outside
     deadline = time.monotonic() + 20
     seen = None
     while seen is None and time.monotonic() < deadline:
@@ -72,7 +72,17 @@ def test_windows_starts_the_process_outside_with_the_very_same_arguments(tmp_pat
 
 @pytest.mark.skipif(os.name != "nt", reason="needs the start flags of Windows")
 @pytest.mark.parametrize(
-    ("answer", "expected"), [("0 4242\n", 4242), ("8 \n", None), ("2 0\n", None), ("", None)]
+    ("answer", "expected"),
+    [
+        ("0 4242\n1 0\n", Outsider(4242, True)),  # started from another session
+        ("0 4242\n1 1\n", Outsider(4242, False)),
+        ("0 4242\n0 0\n", Outsider(4242, False)),  # the client runs in a service
+        ("0 4242\n1 \n", Outsider(4242, False)),  # the parent was not found
+        ("0 4242\n", Outsider(4242, False)),
+        ("8 \n", None),
+        ("2 0\n1 0\n", None),
+        ("", None),
+    ],
 )
 def test_answer_and_environment_of_powershell(monkeypatch, answer, expected):
     seen = {}
@@ -83,6 +93,15 @@ def test_answer_and_environment_of_powershell(monkeypatch, answer, expected):
 
     monkeypatch.setenv("PSModulePath", r"C:\Program Files\PowerShell\7\Modules")
     monkeypatch.setattr(windows_job.subprocess, "run", run)
+    monkeypatch.setattr(windows_job, "in_job", lambda pid: True)  # as every process of some PCs
     assert start_outside_jobs(["one two", "three"]) == expected
     assert seen["PUPPETKING_COMMAND"] == '"one two" three'
     assert "PSMODULEPATH" not in {name.upper() for name in seen}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs the start flags of Windows")
+def test_a_process_in_no_job_is_outside_whatever_the_sessions(monkeypatch):
+    done = subprocess.CompletedProcess([], 0, stdout="0 4242\n")
+    monkeypatch.setattr(windows_job.subprocess, "run", lambda args, **kwargs: done)
+    monkeypatch.setattr(windows_job, "in_job", lambda pid: False)
+    assert start_outside_jobs(["one"]) == Outsider(4242, True)
