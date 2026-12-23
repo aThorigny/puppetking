@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +53,17 @@ jobs:
           path: coverage.xml
           if-no-files-found: error
           retention-days: 5
+
+      # Runs last, so the unit tests above run without the "screen" extra.
+      # Wheels only: a dependency without a wheel for this Python version fails here, as it would for a user without a compiler.
+      # The import lines fail if a package installs but cannot be loaded. bash stops at the first error, PowerShell does not.
+      - name: Install and import the optional extras
+        shell: bash
+        run: |
+          python -m pip install --only-binary :all: -e ".[screen,pytest,mcp]"
+          python -c "import PIL, numpy, windows_capture, winocr"
+          python -c "import puppetking.pytest_plugin"
+          python -c "import puppetking.agent.server"
 
   # Shows the coverage on Codecov. The check that blocks is "Coverage report" above.
   # - No token is stored: the upload is signed with GitHub OIDC. Pull requests from forks get no OIDC token; the action then uploads without one.
