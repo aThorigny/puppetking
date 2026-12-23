@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Self
 from . import dates, keys, output_files, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from .measured_versions import describe_version
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
 from .system_tool import system_tool
@@ -60,7 +61,7 @@ _SHORT_ADVANCE_DAYS = 10
 _STALL_AFTER = 90.0
 _MIN_PROBE_WAIT = 1.0
 # Version of the installed game, relative to the install folder. The path and the key are
-# those read by ck3-tiger; not checked on a real install by Puppet King yet [?].
+# those read by ck3-tiger. It is the version of the game that runs [T] (CK3 1.21.2).
 _LAUNCHER_SETTINGS = Path("launcher") / "launcher-settings.json"
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
@@ -704,6 +705,7 @@ class Game:
         active_token: tuple[int, int | None, str, float] | None = None
         active_kind: str | None = None
         try:
+            game._log(f"CK3 version: {describe_version(game.game_version)}")
             game._mods_hash = timing.mods_hash(mods)
             launch_id, launch_parent, launch_label, _ = game._begin(
                 "launch", f"launch {save_label}"

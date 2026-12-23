@@ -17,6 +17,7 @@ import pytest
 import puppetking.pytest_plugin as plugin
 from puppetking import trace
 from puppetking.guardian import Report
+from puppetking.measured_versions import describe_version
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -1901,6 +1902,16 @@ def test_version_read_from_the_install_when_the_game_does_not_start(pytester, ru
     sys.modules["puppetking.game"].installed_version = lambda: "1.21.1.1"
     run("--run-game", "--ck3-save", "s")
     assert "- Game version: 1.21.1.1\n" in _report(pytester)
+
+
+@pytest.mark.parametrize("version", ["1.21.2", "99.1", None])
+def test_the_head_of_a_game_run_names_the_version_once(pytester, run, fake_game, version):
+    sys.modules["puppetking.game"].installed_version = lambda: version
+    pytester.makepyfile("def test_one(game):\n    pass\n")
+    lines = run("--run-game", "--ck3-save", "s").outlines
+    assert lines.count(f"CK3 version: {describe_version(version)}") == 1
+    assert sum("never measured with" in line for line in lines) == (version == "99.1")
+    assert "CK3 version" not in run().stdout.str()
 
 
 # --- Failure capture ----------------------------------------------------------

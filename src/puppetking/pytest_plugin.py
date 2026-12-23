@@ -76,7 +76,7 @@ No-code scenarios (``*.ck3test.toml``) are collected as tests that use the ``gam
 fixture: see :mod:`puppetking.scenario_pytest`.
 
 Loading this plugin imports no Windows-only module: ``puppetking.game`` is imported
-only when the ``game`` fixture is first used.
+only with ``--run-game``.
 """
 
 from __future__ import annotations
@@ -100,6 +100,7 @@ from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.cleanup import CleanupPolicy
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
+from puppetking.measured_versions import describe_version
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
 from puppetking.report import (
     DiskUsage,
@@ -1487,6 +1488,12 @@ def pytest_configure(config: pytest.Config) -> None:
             if needed and not config.getoption("setuponly", False):
                 config.pluginmanager.register(_AttemptRunner(collector), name="puppetking-attempts")
         _warn_about_reruns(config)
+
+
+def pytest_report_header(config: pytest.Config) -> str | None:
+    if not config.getoption("--run-game"):
+        return None
+    return f"CK3 version: {describe_version(_installed_version())}"
 
 
 def _warn_about_reruns(config: pytest.Config) -> None:

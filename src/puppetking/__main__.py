@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TextIO
 from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
+from .measured_versions import describe_version, version_notice
 
 if TYPE_CHECKING:
     from .timing import StepRecord
@@ -83,6 +84,9 @@ def run_doctor(out: TextIO | None = None) -> int:
             emit("OK", "shortcuts.shortcuts", str(shortcuts_path))
         else:
             emit("MISSING", "shortcuts.shortcuts", str(shortcuts_path))
+
+    version = game.installed_version(exe)
+    emit("NOTICE" if version_notice(version) else "INFO", "CK3 version", describe_version(version))
 
     running = game.is_game_running()
     emit("INFO", "ck3.exe running", "yes" if running else "no")
