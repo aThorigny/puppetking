@@ -501,6 +501,7 @@ def __init__(
     *,
     step: Callable[[], str | None] | None = None,
     step_path: Callable[[], tuple[str, ...]] | None = None,
+    capture_command: list[str] | None = None,
 )
 ```
 
@@ -521,6 +522,8 @@ def capture(self) -> Image.Image
 ```
 
 Capture the game window client area as an RGB PIL image.
+
+The capture runs in a separate process, started at the first capture, so that a native crash of `windows-capture` cannot stop your script before the game is closed and the player files are restored. A process that dies, or gives no image within 20 s, is replaced and the capture is tried again, up to 3 times in all; each restart is written to `pilot_log.txt`. After that, or when the window gives no image (closed or minimized), it raises `PilotError`.
 
 #### `Screen.read`
 
@@ -614,7 +617,7 @@ Poll screen captures until `expected` is found (using the same matching rules as
 def close(self) -> None
 ```
 
-Stop the out-of-process OCR worker.
+Stop the out-of-process capture and OCR workers.
 
 ### `text_matches`
 

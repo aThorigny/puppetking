@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import types
 from pathlib import Path
 
 import pytest
 
 from puppetking import game as game_mod
-from puppetking import screen as screen_mod
 from puppetking.game import PilotError
 from puppetking.screen import CaptureEntry, Screen, crop_client, text_matches
 
@@ -85,56 +83,6 @@ def test_import_puppetking_without_pillow():
         text=True,
     )
     assert res.returncode == 0, res.stderr
-
-
-def test_capture_window_without_frame_stops_capture(monkeypatch):
-    pytest.importorskip("PIL.Image")
-
-    class _FakeControl:
-        def __init__(self, raise_on_stop: bool = False):
-            self.stops = 0
-            self.raise_on_stop = raise_on_stop
-
-        def stop(self) -> None:
-            self.stops += 1
-            if self.raise_on_stop:
-                raise RuntimeError("session already closed")
-
-    controls: list[_FakeControl] = []
-    raise_mode = {"value": False}
-
-    class _FakeWindowsCapture:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-        def event(self, fn):
-            return fn
-
-        def start_free_threaded(self):
-            ctrl = _FakeControl(raise_on_stop=raise_mode["value"])
-            controls.append(ctrl)
-            return ctrl
-
-    fake_wc = types.ModuleType("windows_capture")
-    fake_wc.WindowsCapture = _FakeWindowsCapture
-    fake_np = types.ModuleType("numpy")
-
-    monkeypatch.setitem(sys.modules, "windows_capture", fake_wc)
-    monkeypatch.setitem(sys.modules, "numpy", fake_np)
-    monkeypatch.setattr(screen_mod, "_ensure_dpi", lambda: None)
-
-    scr = Screen(hwnd=1234)
-    with pytest.raises(PilotError, match="no frame"):
-        scr._capture_window(timeout=0.05)
-    assert len(controls) == 1
-    assert controls[0].stops == 1
-
-    # Even if stop() raises, PilotError is still raised.
-    raise_mode["value"] = True
-    with pytest.raises(PilotError, match="no frame"):
-        scr._capture_window(timeout=0.05)
-    assert len(controls) == 2
-    assert controls[1].stops == 1
 
 
 # --- OCR language detection (Section 4.4) ------------------------------------

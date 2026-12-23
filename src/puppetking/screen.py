@@ -6,6 +6,8 @@ Measured facts (CK3 1.21.1.1, Windows 11):
 - Windows OCR is isolated in a dedicated Python subprocess (``ocr_service.py``)
   using a single asyncio event loop, and restarted once if ``winocr`` crashes
   natively.
+- ``windows-capture`` crashed natively too, which stopped Puppet King before it could
+  close the game and restore the player files: it runs in ``capture_service.py``.
 
 Optional dependencies (``pillow``, ``numpy``, ``windows-capture``, ``winocr``)
 are imported lazily on first use.
@@ -25,7 +27,6 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from contextlib import suppress
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
@@ -121,32 +122,21 @@ def _find_in_positions(
     return None
 
 
-class OcrService:
-    """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
+class _Worker:
+    """Own one worker subprocess: start it, exchange binary messages with it, stop it."""
 
-    def __init__(
-        self,
-        command: list[str] | None = None,
-        timeout: float = 20.0,
-        log=None,
-        language: str = "en",
-    ):
-        self.language = language
-        self._command = (
-            list(command)
-            if command is not None
-            else [
-                sys.executable,
-                str(Path(__file__).with_name("ocr_service.py")),
-                "--language",
-                language,
-            ]
-        )
+    def __init__(self, command: list[str], timeout: float, log=None):
+        self._command = list(command)
         self.timeout = timeout
         self._log = log
         self.restarts: int = 0
         self._proc: subprocess.Popen | None = None
         self._queue: queue.Queue[bytes | None] | None = None
+
+    @staticmethod
+    def _read_reply(stream) -> bytes:
+        """Read one whole reply from the worker; empty at the end of the stream."""
+        return stream.readline()
 
     def _start(self) -> None:
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -162,11 +152,11 @@ class OcrService:
         def _read_stdout(stream, q: queue.Queue[bytes | None]) -> None:
             try:
                 while True:
-                    line = stream.readline()
-                    if not line:
+                    reply = self._read_reply(stream)
+                    if not reply:
                         break
-                    q.put(line)
-            except OSError:
+                    q.put(reply)
+            except (OSError, ValueError):  # ValueError: stream closed by _kill
                 pass
             finally:
                 q.put(None)
@@ -202,9 +192,8 @@ class OcrService:
             except OSError:
                 pass
 
-    def _send_and_read(
-        self, packet: bytes
-    ) -> tuple[tuple[list[str], list[tuple[int, int, int, int]] | None] | None, str | None]:
+    def _exchange(self, packet: bytes) -> tuple[bytes | None, str | None]:
+        """Send ``packet`` and return ``(reply, None)``, or ``(None, reason)`` on failure."""
         if self._proc is None:
             try:
                 self._start()
@@ -217,14 +206,85 @@ class OcrService:
         try:
             proc.stdin.write(packet)
             proc.stdin.flush()
-        except (BrokenPipeError, OSError, ValueError) as exc:
-            return None, f"write failed: {exc}"
-        try:
-            line = responses.get(timeout=self.timeout)
+            reply = responses.get(timeout=self.timeout)
         except queue.Empty:
             return None, f"timeout ({self.timeout:g} s)"
+        except (OSError, ValueError) as exc:
+            return None, f"write failed: {exc}{self._exit_code(proc)}"
+        except BaseException:  # interrupted: a late reply must not answer the next request
+            self._kill()
+            raise
+        if reply is None:
+            return None, f"end of stream{self._exit_code(proc)}"
+        return reply, None
+
+    @staticmethod
+    def _exit_code(proc: subprocess.Popen) -> str:
+        """Describe how a dead worker ended; a native crash gives ``0xc0000005``."""
+        try:
+            code = proc.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return f", exit code {code if -256 < code < 256 else hex(code & 0xFFFFFFFF)}"
+
+    def close(self) -> None:
+        """Close stdin, wait up to 3 s, then terminate the worker if needed."""
+        proc = self._proc
+        self._proc = None
+        self._queue = None
+        if proc is None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+
+class OcrService(_Worker):
+    """Manage a dedicated out-of-process OCR worker, restarting it once if it dies."""
+
+    def __init__(
+        self,
+        command: list[str] | None = None,
+        timeout: float = 20.0,
+        log=None,
+        language: str = "en",
+    ):
+        self.language = language
+        super().__init__(
+            command
+            if command is not None
+            else [
+                sys.executable,
+                str(Path(__file__).with_name("ocr_service.py")),
+                "--language",
+                language,
+            ],
+            timeout,
+            log,
+        )
+
+    def _send_and_read(
+        self, packet: bytes
+    ) -> tuple[tuple[list[str], list[tuple[int, int, int, int]] | None] | None, str | None]:
+        line, reason = self._exchange(packet)
         if line is None:
-            return None, "end of stream"
+            return None, reason
         try:
             reply = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -291,32 +351,63 @@ class OcrService:
             raise PilotError("OCR service returned no text positions")
         return list(zip(lines, boxes, strict=True))
 
-    def close(self) -> None:
-        """Close stdin, wait up to 3 s, then terminate the worker if needed."""
-        proc = self._proc
-        self._proc = None
-        self._queue = None
-        if proc is None:
-            return
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-        if proc.poll() is None:
-            try:
-                proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=3.0)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-        if proc.stdout is not None:
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
+
+class CaptureService(_Worker):
+    """Manage the out-of-process capture worker, restarting it when it dies or freezes."""
+
+    ATTEMPTS = 3
+    _HEADER = struct.Struct(">IIQ")  # see capture_service.py
+    _MAX_PAYLOAD = 1 << 30
+
+    def __init__(self, command: list[str] | None = None, timeout: float = 20.0, log=None):
+        super().__init__(
+            command
+            if command is not None
+            # -P: the modules of this package must not hide those of the standard library.
+            else [sys.executable, "-P", str(Path(__file__).with_name("capture_service.py"))],
+            timeout,
+            log,
+        )
+        self._lock = threading.Lock()
+
+    @classmethod
+    def _read_reply(cls, stream) -> bytes:
+        header = stream.read(cls._HEADER.size)
+        if len(header) < cls._HEADER.size:
+            return b""
+        size = cls._HEADER.unpack(header)[2]
+        if size > cls._MAX_PAYLOAD:
+            return b""
+        payload = stream.read(size)
+        return header + payload if len(payload) == size else b""
+
+    def grab(self, hwnd: int, frame_timeout: float = 5.0) -> tuple[int, int, bytes]:
+        """Return ``(width, height, RGB pixels)`` for one frame of the window ``hwnd``.
+
+        A worker that dies or gives no reply within ``timeout`` is replaced, up to
+        ``ATTEMPTS`` tries. An error that the worker reports itself is not tried again.
+        """
+        if not hwnd:
+            raise PilotError("no game window to capture")
+        request = struct.pack(">Qd", hwnd, frame_timeout)
+        reason: str | None = None
+        with self._lock:
+            for attempt in range(1, self.ATTEMPTS + 1):
+                reply, reason = self._exchange(request)
+                if reply is not None:
+                    width, height, size = self._HEADER.unpack_from(reply)
+                    payload = reply[self._HEADER.size :]
+                    if width == 0 and height == 0:
+                        raise PilotError(payload.decode("utf-8", "replace"))
+                    if size == width * height * 3:
+                        return width, height, payload
+                    reason = "unreadable response"
+                self._kill()
+                if attempt < self.ATTEMPTS:
+                    self.restarts += 1
+                    if self._log is not None:
+                        self._log(f"capture service restarted ({reason})")
+        raise PilotError(f"window capture unavailable after {self.ATTEMPTS} attempts: {reason}")
 
 
 class CaptureEntry(NamedTuple):
@@ -341,10 +432,12 @@ class Screen:
         *,
         step: Callable[[], str | None] | None = None,
         step_path: Callable[[], tuple[str, ...]] | None = None,
+        capture_command: list[str] | None = None,
     ):
         self.hwnd = hwnd
         self.output_dir = Path(output_dir) if output_dir is not None else None
         self._service = OcrService(ocr_command, log=log, language=language)
+        self._grabber = CaptureService(capture_command, log=log)
         self._step = step
         self._step_path = step_path
         self.captures: list[CaptureEntry] = []
@@ -352,34 +445,12 @@ class Screen:
     def _capture_window(self, timeout: float = 5.0) -> Image.Image:
         """Capture one raw frame via Windows Graphics Capture (no cursor or border)."""
         try:
-            import numpy as np
             from PIL import Image
-            from windows_capture import WindowsCapture
         except ImportError as exc:
             raise PilotError(_MSG_DEPS) from exc
-
         _ensure_dpi()
-        box: dict[str, object] = {}
-        done = threading.Event()
-        cap = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=self.hwnd)
-
-        @cap.event
-        def on_frame_arrived(frame, control):
-            box["img"] = np.array(frame.frame_buffer[:, :, :3][:, :, ::-1])  # BGRA -> RGB
-            done.set()
-            control.stop()
-
-        @cap.event
-        def on_closed():
-            done.set()
-
-        capture_control = cap.start_free_threaded()
-        if not done.wait(timeout) or "img" not in box:
-            if capture_control is not None:
-                with suppress(Exception):
-                    capture_control.stop()
-            raise PilotError("no frame received from the game window")
-        return Image.fromarray(box["img"]).convert("RGB")
+        width, height, pixels = self._grabber.grab(self.hwnd, timeout)
+        return Image.frombytes("RGB", (width, height), pixels)
 
     def capture(self) -> Image.Image:
         """Capture the game window client area as an RGB PIL image."""
@@ -527,5 +598,8 @@ class Screen:
         )
 
     def close(self) -> None:
-        """Stop the out-of-process OCR worker."""
-        self._service.close()
+        """Stop the out-of-process capture and OCR workers."""
+        try:
+            self._grabber.close()
+        finally:
+            self._service.close()
