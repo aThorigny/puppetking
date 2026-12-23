@@ -26,6 +26,7 @@ from puppetking.game import (
     find_user_dir,
 )
 from puppetking.guardian import Guardian, lock_path
+from puppetking.measured_versions import describe_version
 from puppetking.restore_lock import file_lock
 from puppetking.system_tool import system_tool
 
@@ -4414,6 +4415,28 @@ def test_launch_writes_the_game_version_in_every_timing_record(tmp_path, monkeyp
     records = series.journal.read()
     assert [r.kind for r in records] == ["launch", "load", "close", "scenario", "series"]
     assert {r.game for r in records} == {expected}
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ('{"rawVersion": "1.21.2"}', "1.21.2"),
+        ('{"rawVersion": "99.1"}', describe_version("99.1")),
+        (None, "unknown"),
+    ],
+)
+def test_launch_logs_the_game_version_once(tmp_path, monkeypatch, settings, expected):
+    _, output, _, _ = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="s",
+        save_bytes=b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n",
+    )
+    monkeypatch.setenv("CK3_EXE", str(_install(tmp_path, settings)))
+    Game.launch("s", output=output, background=False).close()
+    log = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    lines = [line for line in log.splitlines() if "CK3 version" in line]
+    assert [line.split("] ", 1)[1] for line in lines] == [f"CK3 version: {expected}"]
 
 
 # --- Listening to actions (report steps) --------------------------------------

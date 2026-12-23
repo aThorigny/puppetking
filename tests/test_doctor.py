@@ -5,9 +5,12 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pytest
+
 from puppetking import __main__ as cli_mod
 from puppetking import extras as extras_mod
 from puppetking import game as game_mod
+from puppetking.measured_versions import describe_version
 
 
 def _write(path: Path, text: str) -> None:
@@ -95,3 +98,28 @@ def test_doctor_reports_unreadable_user_dir(tmp_path, monkeypatch):
     assert "MISSING" in user_dir_lines[0]
     assert "access denied" in user_dir_lines[0]
     assert "folder is not readable" in user_dir_lines[0]
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "detail"),
+    [
+        ('"1.21.2"', "INFO", "1.21.2"),
+        ('"99.1"', "NOTICE", describe_version("99.1")),
+        ("null", "INFO", "unknown"),
+    ],
+)
+def test_doctor_says_once_when_the_version_was_never_measured(
+    tmp_path, monkeypatch, raw, status, detail
+):
+    exe = tmp_path / "CK3" / "binaries" / "ck3.exe"
+    _write(exe, "binary")
+    _write(tmp_path / "CK3" / "launcher" / "launcher-settings.json", f'{{"rawVersion": {raw}}}')
+    monkeypatch.setattr(game_mod, "find_exe", lambda: exe)
+    monkeypatch.setattr(game_mod, "find_user_dir", lambda: tmp_path)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    buf = io.StringIO()
+    assert cli_mod.run_doctor(out=buf) == 0
+    lines = [line for line in buf.getvalue().splitlines() if "CK3 version" in line]
+    assert lines == [f"[{status:<7}] CK3 version: {detail}"]
+    assert buf.getvalue().count("never measured") == (status == "NOTICE")

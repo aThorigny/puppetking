@@ -38,6 +38,7 @@ python -m puppetking doctor
 `doctor` checks and reports:
 
 - **`ck3.exe`**: discovered via `CK3_EXE`, Steam's registry entry (`HKCU\Software\Valve\Steam`) and `libraryfolders.vdf`, or the default Steam install path.
+- **CK3 version**: version of the installed game, with a notice when Puppet King was never measured on it (see [Frequently Asked Questions](faq.md#what-happens-when-crusader-kings-iii-updates)), or `unknown` when it cannot be read.
 - **CK3 user directory**: discovered via `CK3_USER_DIR` or Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`).
 - **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
 - **`ck3.exe running`**: whether an instance of CK3 is currently open.
@@ -114,7 +115,7 @@ Everything written by the session is collected inside your `output` directory (f
 
 - **`results/<name>.ck3`**: saves created with `game.save("<name>")` (and any other new saves written to `save games` during the run, moved out by `Guardian`). A file of the same name that no earlier run wrote is renamed to `<name>_kept1.ck3`, never overwritten.
 - **`results/puppetking-saves.json`**: list of the saves written by your runs, so that running a script again can replace them.
-- **`results/pilot_log.txt`**: timestamped log of operational events (foreground restoration, OCR service restarts, and mouse loans).
+- **`results/pilot_log.txt`**: timestamped log of operational events (version of the game, foreground restoration, OCR service restarts, and mouse loans).
 - **`results/puppetking-files.jsonl`**: list of the files written by each run, used to recognise them when you [clean old runs](disk-space.md).
 - **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
 - **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
