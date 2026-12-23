@@ -298,6 +298,40 @@ def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def _changed_run(tmp_path, monkeypatch, process):
+    """Return a run that changed the settings, and those settings."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    settings = guardian.user_dir / "pdx_settings.txt"
+    _write(settings, "before")
+    guardian.protect()
+    _write(settings, "changed by the run")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(process, DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    return game, settings
+
+
+def test_close_restores_nothing_under_a_game_that_does_not_exit(tmp_path, monkeypatch):
+    class Stuck(_FakeRunningProcess):
+        def wait(self, timeout):
+            raise game_mod.subprocess.TimeoutExpired("ck3.exe", timeout)
+
+    game, settings = _changed_run(tmp_path, monkeypatch, Stuck())
+    monkeypatch.setattr(game_mod.subprocess, "run", lambda *args, **kwargs: None)
+    with pytest.raises(PilotError, match="did not exit: restore skipped"):
+        game.close()
+    assert settings.read_text(encoding="utf-8") == "changed by the run"
+    assert (game.guardian.backup_dir / "snapshot.json").is_file()
+
+
+def test_close_says_that_the_backup_could_not_be_deleted(tmp_path, monkeypatch):
+    game, settings = _changed_run(tmp_path, monkeypatch, _FakeStoppedProcess())
+    monkeypatch.setattr(game.guardian, "discard", lambda: False)
+    assert game.close().anomalies == []
+    assert settings.read_text(encoding="utf-8") == "before"
+    assert "the backup stays in" in (tmp_path / "out" / "pilot_log.txt").read_text("utf-8")
+
+
 def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     backups = tmp_path / "backups"

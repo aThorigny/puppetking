@@ -752,6 +752,43 @@ def test_discard_tries_again_while_the_snapshot_is_being_read(tmp_path, monkeypa
     assert not guardian.backup_dir.exists()
 
 
+def test_a_save_is_refused_when_windows_cannot_tell_two_names_apart(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "stra\u00dfe.ck3", "my campaign")
+    _write(user_dir / "save games" / "strasse.ck3", "loaded")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect(user_dir / "save games" / "strasse.ck3")
+    assert guardian.why_not_save("save strasse") is None
+
+    def refused(one, other):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(guardian_mod.os.path, "samefile", refused)
+    assert "has no backup" in guardian.why_not_save("save strasse")
+
+
+@pytest.mark.parametrize("name", ["save games", "dlc_load.json"])
+def test_the_other_files_come_back_when_windows_refuses_to_look_at_one(tmp_path, monkeypatch, name):
+    user_dir, output = tmp_path / "ck3", tmp_path / "out"
+    _write(user_dir / "pdx_settings.txt", "before")
+    _write(user_dir / "save games" / "mine.ck3", "mine")
+    guardian = Guardian(user_dir, output / "backup")
+    guardian.protect()
+    _write(user_dir / "pdx_settings.txt", "changed by the run")
+    look = guardian_mod._mode
+
+    def refuses_one(path):
+        if path == user_dir / name:
+            raise PermissionError("access denied")
+        return look(path)
+
+    monkeypatch.setattr(guardian_mod, "_mode", refuses_one)
+    report = guardian.restore(output)
+    assert report.restored == ["pdx_settings.txt"]
+    assert len(report.anomalies) == 1 and "access denied" in report.anomalies[0]
+    assert (user_dir / "save games" / "mine.ck3").read_text(encoding="utf-8") == "mine"
+
+
 def test_a_replaced_file_never_leaves_the_output_folder(tmp_path):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "out" / "backups")
     settings = tmp_path / "ck3" / "pdx_settings.txt"

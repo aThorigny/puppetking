@@ -284,6 +284,30 @@ def test_check_load_another_instance_after_launch_skips_restore(tmp_path, monkey
     assert (output / "_guardian_backup").exists()
 
 
+def test_check_load_restores_nothing_when_windows_cannot_tell_if_ck3_runs(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    settings = user_dir / "pdx_settings.txt"
+    _write(settings, "original-settings")
+    answers = iter([False])
+
+    def running():
+        for answer in answers:
+            return answer
+        raise PilotError("cannot tell whether Crusader Kings III is running")
+
+    monkeypatch.setattr(load_check_mod, "is_game_running", running)
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        debug_text=_HISTORY_OK_LOG,
+        on_wait=lambda: _write(settings, "modified-during-run"),
+    )
+    with pytest.raises(PilotError, match="cannot tell .* player files not restored"):
+        check_load(output=output)
+    assert settings.read_text(encoding="utf-8") == "modified-during-run"
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
+
+
 def test_check_load_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
     user_dir, _, output = _setup_env(tmp_path, monkeypatch)
     monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
