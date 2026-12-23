@@ -50,6 +50,8 @@ class Console:
 
 
 class FakeKeeper:
+    tied = False
+
     def __init__(self, folder, command=None):
         self.events: list[object] = []
         KEEPERS.append(self)

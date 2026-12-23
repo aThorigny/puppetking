@@ -4,7 +4,7 @@ Puppet King can serve its features to an AI agent through the [Model Context Pro
 
 The server follows the same safety rules as a script, plus limits that **you** set when you configure it. The agent can see these limits but has no tool to change them.
 
-> Experimental. One full session was made in the real game `[T]` (22 December 2026, CK3 1.21.1.1): launch, commands, saves, comparison, closing, player files restored. Three sudden stops were also tried once each (client disconnected, server killed, everything killed at once): the player files were restored each time, but only at the next start of the server `[T]` (23 December 2026, CK3 1.21.2). After a sudden stop, start the server again before you play. Keep a copy of the saves you care about.
+> Experimental. One full session was made in the real game `[T]` (22 December 2026, CK3 1.21.1.1): launch, commands, saves, comparison, closing, player files restored. Three sudden stops were also tried once each (client disconnected, server killed, everything killed at once): the player files were restored each time, but only at the next start of the server `[T]` (23 December 2026, CK3 1.21.2). The server has changed since, so that they come back at once, but this is not measured in the real game yet `[?]`: after a sudden stop, look at `pilot_log.txt` in the session folder before you play. Keep a copy of the saves you care about.
 
 ## Install
 
@@ -119,19 +119,31 @@ What remains up to you:
 
 ## If Something Stops Suddenly
 
-This is how your files are restored in each case. The third, fourth and fifth cases were tried once each in the real game, during an advance `[T]` (23 December 2026, CK3 1.21.2): each time, the files were restored by the next start of the server, as in the last row. A restore without a new start was only seen with a simulated game. A crash of the game was only tried with a simulated game, and a computer that stops was not tried `[?]`:
+This is how your files are restored in each case:
 
 | What happens | What restores your files |
 |---|---|
 | The agent calls `close_game`, stays silent, or reaches the time limit | The server closes the game. |
 | The game crashes | The server notices within seconds and restores. |
-| The client disconnects | The server closes the game, then exits. |
-| The client kills the server | A small separate process, started with each session, closes the game and restores. |
-| Everything is killed at once, or the computer stops | The next start of the server restores, **if** no save or settings file has changed since. |
+| The client disconnects | The server closes the game, then exits. If the client does not give it enough time, the keeper goes on. |
+| The client or the server is killed | The keeper closes the game and restores. |
+| Everything is killed at once, the keeper too, or the computer stops | The next start of the server restores, **if** no save or settings file has changed since. |
 
-In the last case, if you have played in the meantime, nothing is touched, because restoring would undo your game. New launches are refused until you follow [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script); the backup is in `<output>/<session>/_guardian_backup`.
+The *keeper* is a small invisible process, started with each session. It closes only the game of its own session, restores nothing while another CK3 is running (or when Windows does not say whether one is), and ends with the session. It writes in the `pilot_log.txt` of the session folder when it starts to watch and when it ends. While it is restoring, a new launch is refused with "try again in a moment".
 
-Some clients on Windows stop a server together with every process it started, a few seconds after disconnecting. This is the last case of the table, so ask the agent to call `close_game` when it is done.
+In the last case of the table, if you have played in the meantime, nothing is touched, because restoring would undo your game. New launches are refused until you follow [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script); the backup is in `<output>/<session>/_guardian_backup`.
+
+### How the Keeper Outlives the Client
+
+On Windows, some clients put the server in a *job*: a group of processes that Windows stops together when the client ends, or about 2 seconds after it disconnects. The client of the official Python SDK does this (see [Measured Game Facts](measured-facts.md)). A keeper inside that group would stop before it could restore anything. So:
+
+1. The keeper first asks Windows to leave the group.
+2. If that is not allowed, Puppet King asks Windows itself to start the keeper, through Windows Management Instrumentation (WMI), with a short PowerShell command. The keeper then belongs to no group. This needs no administrator rights and installs nothing.
+3. If this is not possible either, the keeper stays in the group. The answer to `launch_game` then has a `warning`, and `pilot_log.txt` says it too: after a sudden stop, your files come back only at the next start of the server. Start it again before you play.
+
+Some security programs watch or block processes started through WMI. If yours does, you get the third case: nothing else changes.
+
+What was measured: the ways out of the group, without the game `[T]`. Not measured yet: a client closed or killed with the real game `[?]`. A crash of the game was only tried with a simulated game, and a computer that stops was not tried `[?]`.
 
 ## Protocol Versions
 

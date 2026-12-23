@@ -358,7 +358,9 @@ def test_real_process_over_stdio(tmp_path, user_dir):
         )
         async with Client(stdio_client(params)) as client:
             agent = Agent(client)
-            await agent("launch_game", save=START)
+            answer = await agent("launch_game", save=START)
+            while answer["state"] == "running":
+                answer = await agent("check_operation")
             assert (await agent("advance_days", days=300))["state"] == "running"
             assert player_files(user_dir) != before
         # The client leaves in the middle of an operation, without close_game.
@@ -400,8 +402,13 @@ def test_a_killed_server_still_restores_the_files(tmp_path, user_dir):
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client,
         })  # fmt: skip
         proc.stdin.write('{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
-        answer = ask(2, "tools/call", {"name": "launch_game", "arguments": {"save": START}})
-        assert '"state":"done"' in answer["result"]["content"][0]["text"].replace(" ", "")
+        tool, number = {"name": "launch_game", "arguments": {"save": START}}, 2
+        state = "running"
+        while state == "running":
+            answer = ask(number, "tools/call", tool)
+            state = json.loads(answer["result"]["content"][0]["text"])["state"]
+            tool, number = {"name": "check_operation", "arguments": {}}, number + 1
+        assert state == "done"
         assert player_files(user_dir) != before
     finally:
         proc.send_signal(signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
@@ -409,6 +416,50 @@ def test_a_killed_server_still_restores_the_files(tmp_path, user_dir):
         proc.stdin.close()
         proc.stdout.close()
     _wait_until(lambda: not list(output.glob("*/_guardian_backup")))
+    assert player_files(user_dir) == before
+
+
+_CLIENT = """
+import asyncio, json, os, sys
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+async def main():
+    # The other variables are those that the SDK chooses to pass on.
+    env = {name: os.environ[name] for name in ["PYTHONPATH"] if name in os.environ}
+    params = StdioServerParameters(command=sys.executable, args=sys.argv[2:], env=env)
+    async with Client(stdio_client(params)) as client:
+        async def call(tool, arguments):
+            return json.loads((await client.call_tool(tool, arguments)).content[0].text)
+        answer = await call("launch_game", {"save": sys.argv[1]})
+        while answer["state"] == "running":
+            answer = await call("check_operation", {})
+        print(json.dumps(answer["result"]), flush=True)
+        await asyncio.sleep(60)
+
+asyncio.run(main())
+"""
+
+
+def test_files_come_back_when_the_client_is_killed(tmp_path, user_dir):
+    """On Windows, this client puts the server in a job that Windows closes with it."""
+    import subprocess
+
+    output = tmp_path / "out"
+    before = player_files(user_dir)
+    client = subprocess.Popen(  # noqa: S603  the test client, no shell
+        [sys.executable, "-c", _CLIENT, START, *_server_command(user_dir, output)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        result = json.loads(client.stdout.readline())
+        assert "warning" not in result
+        assert player_files(user_dir) != before
+    finally:
+        client.kill()
+        client.communicate()
+    _wait_until(lambda: not list(output.glob("*/_guardian_backup")), 40)
     assert player_files(user_dir) == before
 
 
