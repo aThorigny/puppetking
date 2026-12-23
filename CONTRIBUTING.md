@@ -30,6 +30,8 @@ python -m coverage report
 
 CI also sends the result to [Codecov](https://app.codecov.io/gh/aThorigny/puppetking), which feeds the README badge and may comment on a pull request when new lines are not covered. Codecov never blocks a pull request: only `fail_under` does. The figure counts unit tests only, not the [in-game tests](#in-game-tests), so an uncovered line may still be exercised in the real game.
 
+CI runs on Python 3.11, 3.12, 3.13, and 3.14. On each version it also installs the `screen`, `pytest`, and `mcp` extras from wheels only and imports them, so a dependency that does not support a version yet is noticed.
+
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
 ### In-game tests
@@ -93,7 +95,7 @@ Any feature with a graphical part (a report, a viewer, a chart, a window...) get
 - **One pull request per issue**: keep changes focused and reviewable. Open it as a **draft** early, with `Closes #N` in the description.
 - The PR title follows Conventional Commits: it becomes the commit message on `main`, because pull requests are **squash-merged**.
 - Fill in the **Changelog entry** section of the template instead of editing `CHANGELOG.md`. Entries are gathered into `CHANGELOG.md` when a release is prepared, so parallel pull requests do not conflict on that file.
-- Mark the PR ready for review only when `pytest` and `ruff` pass locally and in CI (Windows, Python 3.11 and 3.12), and add a short comment saying what was done, what was tested, and what is still open.
+- Mark the PR ready for review only when `pytest` and `ruff` pass locally and in CI (Windows, Python 3.11 to 3.14), and add a short comment saying what was done, what was tested, and what is still open.
 - All review conversations must be resolved before merging. The maintainer merges.
 
 ## Labels
