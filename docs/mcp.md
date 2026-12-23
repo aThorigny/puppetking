@@ -142,8 +142,10 @@ A backup can also be kept although all your files were put back, because somethi
 On Windows, some clients put the server in a *job*: a group of processes that Windows stops together when the client ends, or about 2 seconds after it disconnects. The client of the official Python SDK does this (see [Measured Game Facts](measured-facts.md)). A keeper inside that group would stop before it could restore anything. So:
 
 1. The keeper first asks Windows to leave the group.
-2. If that is not allowed, Puppet King asks Windows itself to start the keeper, through Windows Management Instrumentation (WMI), with a short PowerShell command. The keeper then belongs to no group. This needs no administrator rights and installs nothing.
+2. If that is not allowed, Puppet King asks Windows itself to start the keeper, through Windows Management Instrumentation (WMI), with a short PowerShell command. The keeper then belongs to none of the groups of the client. This needs no administrator rights and installs nothing.
 3. If this is not possible either, the keeper stays in the group. The answer to `launch_game` then has a `warning`, and `pilot_log.txt` says it too: after a sudden stop, your files come back only at the next start of the server. Start it again before you play.
+
+On some computers, every process is in a group made by Windows itself, which is harmless. Windows does not tell which group is which, so Puppet King looks for a proof instead: a process started through WMI has a parent in another Windows session than the server, and a group never spans two sessions. Without that proof, for example when the client itself runs as a Windows service, you get the `warning` although your files may well come back at once.
 
 Some security programs watch or block processes started through WMI. If yours does, you get the third case: nothing else changes.
 
