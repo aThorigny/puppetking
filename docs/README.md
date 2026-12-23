@@ -19,6 +19,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 ## Understand a Result
 
 - [Reading the HTML Report](report.md) — finding a failed test in `report.html`, replaying it step by step, choosing a `--ck3-trace` mode, what to know before you share a report, and comparing two runs with `python -m puppetking compare-runs`.
+- [When Crusader Kings III Updates](game-updates.md) — what to keep before an update, the checks to run after it and in which order, old saves, and how a new version is added to the measured ones.
 - [Reading and Checking Saves](saves.md) — opening non-Ironman saves offline, reading metadata, raw paths, and characters, running soft checks, comparing two saves with `Save.diff`, and format limits.
 - [Checking and Following Values](values.md) — comparing the values of a test with a reference text file (`ck3_snapshot`), and following values over time as CSV or a chart (`track_values`), with what it costs.
 - [Asking the Running Game](live-questions.md) — reading conditions and numbers from the running game without a save (`is_true`, `value`, `values`), and finding which condition of an event is false (`explain`).

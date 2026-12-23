@@ -57,7 +57,9 @@ Puppet King relies on concrete CK3 behaviors (launch flags, `logs/debug.log` mar
 
 On any other version, Puppet King still launches the game. `python -m puppetking doctor`, the first lines of a pytest run with `--run-game`, and `pilot_log.txt` then say that this version was never measured, and give the command that checks it, `python -m puppetking selfcheck --save NAME`: see [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game).
 
-If a CK3 patch changes any of those behaviors and breaks Puppet King, please open a [Game update compatibility](https://github.com/aThorigny/puppetking/issues/new?template=game_update.yml) issue with the new CK3 version, what broke, and the output of `python -m puppetking doctor`.
+To tell a broken Puppet King from a broken mod after an update, follow [When Crusader Kings III Updates](game-updates.md): it also says what to keep **before** the update.
+
+If a CK3 patch changes any of those behaviors and breaks Puppet King, please open a [Game update compatibility](https://github.com/aThorigny/puppetking/issues/new?template=game_update.yml) issue with the new CK3 version, what broke, and the output of `python -m puppetking selfcheck --save NAME` and `python -m puppetking doctor`.
 
 ## What should I do if CK3 or my Python script crashes?
 
