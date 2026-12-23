@@ -6,8 +6,10 @@ answers cannot differ. Pure Python: nothing here needs Windows.
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,6 +84,30 @@ def _is_readable(header: bytes, size: int) -> bool:
     return 0 < int(header[15:_HEADER_PREFIX_LEN], 16) <= size - end
 
 
+def close_names(wanted: str, known: Iterable[str]) -> list[str]:
+    """Return up to three names of ``known`` that look like ``wanted``, the closest first."""
+    by_lower = {name.casefold(): name for name in known}
+    found = difflib.get_close_matches(wanted.casefold(), by_lower, n=3, cutoff=0.6)
+    return [by_lower[name] for name in found]
+
+
+def missing_save(folder: str | Path, name: str) -> str:
+    """Message for a save ``name`` that is not in ``folder``, with what to write instead."""
+    message = f"save file not found: {Path(folder) / f'{name}.ck3'}"
+    try:
+        known = [item.stem for item in Path(folder).iterdir() if item.suffix.casefold() == ".ck3"]
+    except OSError:
+        known = []
+    wanted = name
+    if name.casefold().endswith(".ck3"):
+        wanted = name[: -len(".ck3")]
+        message += "; give the name without .ck3 at the end"
+    close = close_names(wanted, known)
+    if wanted != name and wanted.casefold() in map(str.casefold, close):
+        return f"{message}: {close[0]}"
+    return f"{message}; did you mean: {', '.join(close)}" if close else message
+
+
 def check_starting_save(path: str | Path) -> StartingSave:
     """Check that ``Game.launch`` can start from the save ``path``.
 
@@ -116,7 +142,9 @@ __all__ = [
     "SaveRefused",
     "StartingSave",
     "check_starting_save",
+    "close_names",
     "header_date",
+    "missing_save",
     "read_header",
     "save_kind",
 ]

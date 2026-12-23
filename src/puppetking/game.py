@@ -38,7 +38,13 @@ from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_sin
 from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
 from .console_rules import can_be_typed
-from .starting_save import SaveRefused, check_starting_save, header_date, read_header
+from .starting_save import (
+    SaveRefused,
+    check_starting_save,
+    header_date,
+    missing_save,
+    read_header,
+)
 from .status import _append_log, process_end
 from .system_tool import system_tool
 from .user_folder import UserFolderError, choose_user_folder, refuse_two_folders
@@ -703,7 +709,7 @@ class Game:
                 "restored after a sudden stop. Copy it there first"
             )
         if not save_file.is_file():
-            raise PilotError(f"save file not found: {save_file}")
+            raise PilotError(missing_save(user_dir / "save games", save))
         try:
             starting = check_starting_save(save_file)
         except SaveRefused as exc:
