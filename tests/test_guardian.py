@@ -378,6 +378,17 @@ def test_a_run_may_write_its_own_save_again(protected):
 
 
 # --- restoring after the player has played again --------------------------------
+def test_a_save_with_almost_the_name_of_a_copied_one_is_refused(tmp_path):
+    saves = tmp_path / "ck3" / "save games"
+    for name in ("strasse", "stra\u00dfe", "autosave"):
+        _write(saves / f"{name}.ck3", "player")
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect(saves / "strasse.ck3")
+    assert guardian.why_not_save("save strasse") is None
+    assert guardian.why_not_save("save autosave") is None
+    assert "no backup" in guardian.why_not_save("save stra\u00dfe")
+
+
 def test_resume_keeps_what_the_player_did_since_the_crash(tmp_path):
     user_dir = tmp_path / "ck3"
     output = tmp_path / "output"

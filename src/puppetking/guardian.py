@@ -577,9 +577,30 @@ class Guardian:
         }
         for reading in sorted(readings):
             target = self.saves_dir / f"{reading}.ck3"
-            if target.name.casefold() not in safe and target.exists():
+            if not target.exists():
+                continue
+            if target.name.casefold() not in safe or self._is_without_backup(target):
                 return f"{target.name} already exists in 'save games' and has no backup"
         return None
+
+    def _is_without_backup(self, target: Path) -> bool:
+        """True when ``target`` is a save of the player that was not copied.
+
+        ``casefold`` gives the same text for names that are different files for Windows, such
+        as ``strasse`` and ``straße``, so the files themselves are compared.
+        """
+        for name in self._snapshot:
+            entry = self.saves_dir / name
+            if entry in self._copies or name.casefold() != target.name.casefold():
+                continue
+            try:
+                if os.path.samefile(entry, target):
+                    return True
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
+        return False
 
     def move_run_save(self, src: Path, dest: Path) -> Path | None:
         """Move a save written by the run to ``dest``; return the older file kept, if any."""
