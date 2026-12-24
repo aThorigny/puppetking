@@ -155,3 +155,27 @@ def test_the_default_console_key_is_the_one_of_the_options():
     from puppetking.console_key import DEFAULT_CONSOLE_SCANCODE
 
     assert keys_mod.SC_CONSOLE == DEFAULT_CONSOLE_SCANCODE == 0x29
+
+
+def test_only_backspace_has_a_shorter_pause(monkeypatch):
+    class _FakeUser32:
+        def MapVirtualKeyW(self, code: int, mode: int) -> int:
+            return code
+
+        def PostMessageW(self, *_args) -> int:
+            return 1
+
+    pauses: list[float] = []
+    monkeypatch.setattr(keys_mod, "user32", _FakeUser32())
+    monkeypatch.setattr(keys_mod.time, "sleep", pauses.append)
+    km = WindowMessages(hwnd=999)
+
+    km.key(keys_mod.SC_BACKSPACE)
+    assert pauses == [0.001, 0.001]
+
+    pauses.clear()
+    km.key(keys_mod.SC_ENTER)
+    km.key(keys_mod.SC_ESCAPE)
+    km.key(0x29)
+    km.text("gold")
+    assert pauses == [0.03] * 10
