@@ -86,7 +86,7 @@ days = game.wait_until(lambda: game.is_true("has_trait = scarred"), max_days=60,
 
 ## What It Costs
 
-A question is one console command, with one condition as with thirty in the same file. With the answers in `debug.log`, it took 6.7 s `[T]`, or about 13 s when the game held them back and a second command was needed. That second command is gone, and half a second of waiting for late mistakes was added: about 7 s in all is expected, not measured yet `[?]`. So prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
+A question is one console command, with one condition as with thirty in the same file. It took 7.3 s `[T]` (median of 12, CK3 1.21.2), for one condition as for thirty numbers. Commands are typed faster since then, about 5 s less for each: between 2 and 3 s is expected, not measured yet `[?]`. So prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
 
 ## What It Touches
 

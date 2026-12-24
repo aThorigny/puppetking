@@ -77,6 +77,13 @@ def fake_game_runs(marker: Path) -> bool:
     return not words or ProcessId(int(words[0]), float(words[1])).is_alive()
 
 
+def another_fake_game_runs(marker: Path, pid: int) -> bool:
+    """Whether the game of ``marker`` is not process ``pid``, which Windows may still list."""
+    if not fake_game_runs(marker):
+        return False
+    return marker.read_text(encoding="utf-8").split()[:1] != [str(pid)]
+
+
 def end_fake_game(marker: Path, pid: int) -> None:
     os.kill(pid, 9)  # TerminateProcess on Windows
     marker.unlink(missing_ok=True)
@@ -191,6 +198,9 @@ class FakeBackend:
     def is_running(self) -> bool:
         return fake_game_runs(self.marker)
 
+    def is_another_running(self, pid: int) -> bool:
+        return another_fake_game_runs(self.marker, pid)
+
     def launch(self, policy: Policy, control: Control, *, save, folder, ai, mods) -> FakeGame:
         self.launches.append({"save": save, "ai": ai, "mods": mods, "folder": folder})
         game = FakeGame(self, control, save, folder)
@@ -212,6 +222,7 @@ def _main() -> int:
             rest,
             command=[sys.executable, __file__, "keeper", argument],
             is_running=lambda: fake_game_runs(marker),
+            is_another_running=lambda pid: another_fake_game_runs(marker, pid),
             end_game=lambda pid: end_fake_game(marker, pid),
         )
     from puppetking.agent.server import main

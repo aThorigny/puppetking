@@ -31,7 +31,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
-from . import dates, keys, output_files, restore_watch, timing
+from . import console_rules, dates, keys, output_files, restore_watch, timing
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
@@ -60,11 +60,23 @@ _FIRST_PROBE_LINE_WAIT = 20.0
 _PROBE_LINE_WAIT = 5.0
 # Alternated: never a repeated command.
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
+
+# Backspaces typed before a command. After a confirmed one, one was enough to remove the
+# character of the console key (measured), and 4 were used in the 158 commands of that
+# measurement. Otherwise nobody knows what is on the line, and at least 80 are typed.
+_BACKSPACES_AFTER_CONFIRMED = 4
+_BACKSPACES_MIN = 80
+_LINE_UNKNOWN = _BACKSPACES_MIN - 1
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
 _WAIT_LINES_LIMIT = 500  # characters of the last screen lines kept in WaitTimeout
 _WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
-# Measured [T]: 10 days end before the next console command is confirmed (6-7 s).
+# Measured [T]: 10 days end before the next console command is confirmed, when it takes 6-7 s.
+# Commands are faster now, so the next one leaves the days time to pass. A single day can be
+# slow too (first of the month, automatic save): never less than one second.
 _SHORT_ADVANCE_DAYS = 10
+_SECONDS_PER_SHORT_DAY = 0.5
+_SHORT_ADVANCE_LEAST = 1.0
+_TICK_DAY = re.compile(r"\s*tick_day\s+(\d{1,9})\s*$", re.IGNORECASE)
 # Fail fast on stalled advances (19 Dec 2026 in-game session [T]: pending event windows
 # silenced debug.log for 15 min, and tick_day with the console open left the date stuck).
 _STALL_AFTER = 90.0
@@ -337,8 +349,8 @@ def detect_ocr_language(user_dir: Path) -> str:
     return OCR_LANGUAGE_MAP.get(match.group(1), "en")
 
 
-def is_game_running() -> bool:
-    """Return True if a ``ck3.exe`` process is currently running.
+def _listed_games() -> str:
+    """Return the lines of ``tasklist`` about ``ck3.exe``, in lower case.
 
     Raises :class:`PilotError` when Windows cannot tell: a game that may be running is never
     taken for a closed one.
@@ -357,19 +369,48 @@ def is_game_running() -> bool:
             "cannot tell whether Crusader Kings III is running: "
             f"tasklist failed with code {result.returncode} ({reason})"
         )
-    return "ck3.exe" in result.stdout.lower()
+    return result.stdout.lower()
 
 
-def game_may_be_running() -> bool:
-    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer.
+def is_game_running() -> bool:
+    """Return True if a ``ck3.exe`` process is currently running.
+
+    Raises :class:`PilotError` when Windows cannot tell.
+    """
+    return "ck3.exe" in _listed_games()
+
+
+def is_another_game_running(pid: int) -> bool:
+    """Return True if a ``ck3.exe`` other than process ``pid`` is running.
+
+    Windows can still list a game for several seconds after its end: its number tells it from
+    a game that the player has just started. Raises :class:`PilotError` when Windows cannot tell.
+    """
+    listed = _listed_games()
+    numbers = re.findall(r"^\s*ck3\.exe\s+(\d+)", listed, re.MULTILINE)
+    return any(int(number) != pid for number in numbers) or listed.count("ck3.exe") > len(numbers)
+
+
+def _unless_sure(ask: Callable[[], bool]) -> bool:
+    """Return the answer of ``ask``, or ``True`` when Windows gives none.
 
     For the processes that restore the player files with nobody in front of the screen.
     """
     for _ in range(3):
         with suppress(OSError, PilotError):
-            return is_game_running()
+            return ask()
         time.sleep(1)
     return True
+
+
+def game_may_be_running() -> bool:
+    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(is_game_running)
+
+
+def another_game_may_be_running(pid: int) -> bool:
+    """Like :func:`is_another_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(lambda: is_another_game_running(pid))
 
 
 def save_date(path: Path) -> str | None:
@@ -530,6 +571,10 @@ class Game:
         self._series: Series | None = None
         self._saves_written: list[Path] = []
         self._shortcuts_sent: int = 0
+        self._line_left: int = _LINE_UNKNOWN  # most characters left on the console line
+        self._unconfirmed: list[str] = []  # commands typed since the last confirmed one
+        self._line_checks: int = 0  # harmless commands sent to prove that the line is empty
+        self._days_end: float | None = None  # when the days of the last tick_day have passed
         self._untimed_seconds: float = 0.0  # spent on report captures between actions
 
     # --- timings -------------------------------------------------------------
@@ -989,13 +1034,48 @@ class Game:
             raise PilotError(f"shortcut {name!r}: {exc}") from exc
 
     # --- commands ------------------------------------------------------------
+    def _backspaces(self, command: str) -> int:
+        """Return how many Backspaces are sure to empty the console line before ``command``.
+
+        A command that writes a save always gets them all: somebody at the computer may have
+        typed in the console, and what is left could change the name of the save.
+        """
+        if self._line_left == 0 and not console_rules.types_a_save(command):
+            return _BACKSPACES_AFTER_CONFIRMED
+        return max(_BACKSPACES_MIN, self._line_left + 1)
+
+    def _forget_console_line(self) -> None:
+        """Note that somebody else may have typed in the console."""
+        self._line_left = max(self._line_left, _LINE_UNKNOWN)
+
+    def _prove_empty_line(self, timeout: float = 15) -> None:
+        """Send a harmless command never sent before; once confirmed, the line is empty.
+
+        Messages reach the game in order, so every command typed before was read too. A text
+        already sent could be confirmed by its first copy, arriving late.
+        """
+        self._line_checks += 1
+        self._run(f'effect debug_log = "puppetking line {self._line_checks}"', timeout, probe=True)
+
+    def _note_days(self, commands: Iterable[str]) -> None:
+        """Note when the days of the short advances in ``commands`` have passed."""
+        days = sum(int(tick.group(1)) for text in commands if (tick := _TICK_DAY.match(text)))
+        if days:
+            wait = min(days, _SHORT_ADVANCE_DAYS) * _SECONDS_PER_SHORT_DAY
+            self._days_end = time.monotonic() + max(wait, _SHORT_ADVANCE_LEAST)
+
     def _type_command(self, command: str) -> None:
         km = self._keys
         assert km is not None  # noqa: S101  type narrowing, set in Game.launch
+        if self._days_end is not None:
+            time.sleep(max(0.0, self._days_end - time.monotonic()))
+            self._days_end = None
         km.key(self._console_scancode)  # open console...
         time.sleep(0.5)
-        for _ in range(80):  # ...and clear the character typed by the console key
+        for _ in range(self._backspaces(command)):  # ...and clear what is on its line
             km.key(keys.SC_BACKSPACE)
+        # Counted before typing: an interruption can leave any part of it on the line.
+        self._line_left += len(command) + 2  # each press of the console key can add a character
         km.text(command)
         km.key(keys.SC_ENTER)
         time.sleep(0.3)
@@ -1016,6 +1096,10 @@ class Game:
         with a path, or with the name of a save that has no backup; ``autosave`` and
         ``pause_and_save_on``; and any of them next to a ``;``. Characters that the console
         cannot take, such as a line break, a tab, or an emoji, raise ``ValueError``.
+
+        A command that does not arrive exactly as written raises ``PilotError``, which says
+        what the game received, and is never sent a second time. ``save`` is then refused
+        until another command is confirmed, because the name of the save could be altered.
         """
         with self._timed("run", command):
             self._run(command, timeout, probe=False)
@@ -1032,6 +1116,12 @@ class Game:
                 f"command {command!r} not sent: {refusal}; "
                 'use game.save("<new name>") instead, which moves the save to the output folder '
                 "(after game.advance_to(<date>) to save on a given date)"
+            )
+        if self._unconfirmed and console_rules.types_a_save(command):
+            raise PilotError(
+                f"command {command!r} not sent: the game did not confirm "
+                f"{self._unconfirmed[-1]!r}, and what is left of it could change the name of "
+                "the save; run another command first"
             )
         self._ensure_alive()
         target = command.strip()
@@ -1051,9 +1141,18 @@ class Game:
             except PilotError as exc:
                 raise PilotError(
                     f"separator {sep!r} before repeated command {command!r} not confirmed: "
-                    f"{command!r} was not sent"
+                    f"{command!r} was not sent ({exc})"
+                ) from exc
+        if target in self._unconfirmed:
+            # The first copy may still arrive, late, and be taken for this one.
+            try:
+                self._prove_empty_line(timeout)
+            except PilotError as exc:
+                raise PilotError(
+                    f"command {command!r} not sent again: the game does not answer ({exc})"
                 ) from exc
         before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
+        self._unconfirmed.append(target)
         self._type_command(command)
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -1061,6 +1160,9 @@ class Game:
             if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
                 lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines and lines[-1].strip() == target:
+                    # The days of an advance confirmed too late start passing only now.
+                    self._note_days(self._unconfirmed)
+                    self._line_left, self._unconfirmed = 0, []
                     self.history.append(
                         HistoryEntry(
                             time.time(),
@@ -1072,7 +1174,15 @@ class Game:
                     )
                     return
             time.sleep(0.2)
-        raise PilotError(f"command not received by the game: {command}")
+        received = f"nothing in console_history.txt after {timeout:g} s"
+        if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
+            lines = hist_path.read_text(encoding="utf-8", errors="replace").split("\n")
+            last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+            if last and last != target:
+                received = f"it received {last!r} instead"
+        raise PilotError(
+            f"command not received by the game: {command} ({received}; it was not sent again)"
+        )
 
     def _send_probe(self, timeout: float, avoid: str) -> str:
         """Send one date probe and return it, without waiting for its reply or DATE line.
@@ -1495,6 +1605,7 @@ class Game:
             start = self.date if self.date is not None else self._read_date(min(30, wait))
             target = dates.add_days(start, days)
             self.run(f"tick_day {days}")
+            self._days_end = None  # the probes tell when they have passed
             try:
                 self.date = self._wait_for_date(target, wait, start=start)
             except BaseException:
@@ -1626,6 +1737,8 @@ class Game:
         if target.exists():
             raise PilotError(f"save {target.name} already exists: choose a different name")
         with self._timed("save", f"save {name}", save=name) as extra:
+            if self._unconfirmed:
+                self._prove_empty_line()
             self.run(f"save {name}")
             deadline, stable, last_size = time.time() + timeout, 0, -1
             while time.time() < deadline:
