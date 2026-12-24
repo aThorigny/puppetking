@@ -48,7 +48,7 @@ def test_my_event_fires(game):
     assert days <= 5
 ```
 
-If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 12 to 14 s), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
+If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 5 s expected `[?]`, 14 s before they were typed faster `[T]`), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
 
 ## Check What Changed in a Save
 

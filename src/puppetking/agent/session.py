@@ -44,6 +44,8 @@ class Backend(Protocol):
 
     def is_running(self) -> bool: ...
 
+    def is_another_running(self, pid: int) -> bool: ...
+
     def launch(
         self,
         policy: Policy,
@@ -400,11 +402,11 @@ class AgentSession:
             self._game_ended = time.time()
 
     def _is_the_player_playing(self) -> bool:
-        """Whether a CK3 runs although the one of the session has ended."""
-        if self._game_ended is None:
+        """Whether a CK3 runs that is not the one of the session, which has ended."""
+        if self.game is None or self._game_ended is None:
             return False
         with contextlib.suppress(RuntimeError, OSError):  # Windows cannot tell: try again later
-            return self.backend.is_running()
+            return self.backend.is_another_running(self.game.process.pid)
         return False
 
     def _leave_to_the_person(self, reason: str, cause: Exception | None = None) -> NoReturn:

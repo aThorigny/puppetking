@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..game import Game, PilotError, is_game_running, launch_user_dir
+from ..game import (
+    Game,
+    PilotError,
+    is_another_game_running,
+    is_game_running,
+    launch_user_dir,
+)
 from ..guardian import Guardian
 from .policy import Policy, PolicyError
 from .session import Control
@@ -63,6 +69,9 @@ class GameBackend:
 
     def is_running(self) -> bool:
         return is_game_running()
+
+    def is_another_running(self, pid: int) -> bool:
+        return is_another_game_running(pid)
 
     def launch(
         self,
