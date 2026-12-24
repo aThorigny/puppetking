@@ -207,6 +207,23 @@ def test_the_saves_of_the_player_s_own_game_stay_when_they_quit_it(session, user
     _nothing_comes_back(session, user_dir, folder)
 
 
+def test_a_game_that_windows_is_slow_to_free_is_not_the_one_of_the_player(
+    session, user_dir, monkeypatch
+):
+    before = player_files(user_dir)
+    launch(session)
+    session.game.exit()
+    with monkeypatch.context() as patch:
+        patch.setattr(session.backend, "is_running", lambda: True)
+        session.tick()
+        with pytest.raises(RuntimeError, match="another CK3 instance"):
+            finish(session.running() or session.last)
+        assert session.game is not None and session.keeper is not None
+    session.tick()
+    finish(session.running() or session.last)
+    assert session.game is None and player_files(user_dir) == before
+
+
 def test_files_changed_after_the_end_of_the_game_are_left_to_the_person(session, user_dir):
     launch(session)
     session.leave_files = True

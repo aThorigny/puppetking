@@ -200,6 +200,7 @@ class Recorder:
     def _probe(self) -> str:
         from .game import PilotError
 
+        self.game._forget_console_line()  # the person types there too
         try:
             return self.game._probe_date()
         except PilotError as exc:
