@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import math
 import os
 import secrets
@@ -46,6 +47,8 @@ from ..guardian import (
 from ..status import _process_start
 from ..system_tool import system_tool
 from ..windows_job import CREATE_BREAKAWAY_FROM_JOB, in_job, start_outside_jobs
+
+_logger = logging.getLogger(__name__)
 
 RECORD_NAME = "agent_session.json"
 BACKUP_NAME = "_guardian_backup"
@@ -379,17 +382,30 @@ class Keeper:
         self._command = list(command or COMMAND)
         self._process: ProcessId | None = None
         self._orders = Orders("", ProcessId.current())
-        for start in _ways_to_start():
+        tries = []
+        for number, start in enumerate(_ways_to_start(), start=1):
+            began = time.monotonic()
             self._orders = replace(self._orders, attempt=secrets.token_hex(8))
             self._orders.write(folder)
             tied = start(self._command, [str(folder), self._orders.attempt])
-            if tied is not None and self._is_ready():
+            answered = time.monotonic()
+            ready = tied is not None and self._is_ready()
+            tries.append(
+                f"way {number}: tied={tied} in {answered - began:.1f} s, "
+                f"ready={ready} in {time.monotonic() - answered:.1f} s"
+            )
+            if ready:
+                if tied:  # goes to the error output of the server, which clients keep
+                    _logger.warning("the keeper may end with the client (%s)", "; ".join(tries))
                 self._orders = replace(self._orders, tied=tied)
                 self._orders.write(folder)
                 return
         with contextlib.suppress(OSError):
             (folder / ORDERS_NAME).unlink()
-        raise OSError("the process that protects the player's files could not be started")
+        reasons = "; ".join(tries)
+        raise OSError(
+            f"the process that protects the player's files could not be started ({reasons})"
+        )
 
     @property
     def tied(self) -> bool:

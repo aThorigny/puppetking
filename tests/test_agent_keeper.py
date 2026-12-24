@@ -385,10 +385,11 @@ def test_the_keeper_takes_the_first_way_out_of_the_job(tmp_path, monkeypatch):
     assert tried == ["flag", "windows"] and not keeper.Orders.read(tmp_path).tied
 
 
-def test_a_keeper_that_cannot_leave_the_job_says_so(tmp_path, monkeypatch):
+def test_a_keeper_that_cannot_leave_the_job_says_so(tmp_path, monkeypatch, caplog):
     _pretend_windows(monkeypatch, ("flag", None), ("windows", None), ("inside", True))
     assert keeper.Keeper(tmp_path).tied is True
     assert keeper.Orders.read(tmp_path).tied
+    assert "way 2: tied=None in" in caplog.text and "way 3: tied=True in" in caplog.text
 
 
 # --- the server, killed with everything its client started --------------------
