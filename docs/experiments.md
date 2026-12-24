@@ -6,7 +6,7 @@ To see which *tests* changed between two pytest runs, use the `compare-runs` com
 
 See also the [API Reference](api.md#compare-and-compare_launches), [Reading and Checking Saves](saves.md), and the [Documentation Index](README.md).
 
-> **Read this first `[T]`.** With the AI off, which is the default of `Game.launch`, the game replays **exactly the same history** each time the same save is reloaded, and also after a new launch (CK3 1.21.1.1, 22 December 2026). Repeating a run then adds nothing: ten runs are ten copies. Puppet King detects it and gives no conclusion. With the AI on, it is not measured yet `[?]`. See [Does the game replay the same chance?](#does-the-game-replay-the-same-chance).
+> **Read this first `[T]`.** With the AI off, which is the default of `Game.launch`, the game replays **exactly the same history** each time the same save is reloaded, and also after a new launch (CK3 1.21.1.1, 22 December 2026). Repeating a run then adds nothing: ten runs are ten copies. Puppet King detects it and gives no conclusion. With the AI on, runs from one save can differ or be exact copies: 11 runs gave 4 different histories (CK3 1.21.1.1, 23 December 2026). See [Does the game replay the same chance?](#does-the-game-replay-the-same-chance).
 
 ## A First Experiment
 
@@ -103,13 +103,15 @@ Ten identical runs are not ten measurements. If CK3 draws the same random events
 |---|---|
 | AI off, save reloaded in the same launch | Yes, 5 runs out of 5 `[T]` |
 | AI off, a new launch for each run | Yes, 3 runs out of 3, and the same history as after a reload `[T]` |
-| AI on (`Game.launch(..., ai=True)`) | Not known `[?]`: only one run could be finished |
+| AI on (`Game.launch(..., ai=True)`), save reloaded in the same launch | Sometimes: 5 runs gave 3 different histories `[T]` |
+| AI on, a new launch for each run | Yes, 3 runs out of 3 `[T]`: too few to say that it always does |
+| AI on, a new launch with `-random_seed=12345` for each run | No: 3 runs gave 3 different histories, 2 of them already seen without this option `[T]` |
 
-Measured on one save, over 360 days in observe mode, by comparing every living character of the saves (CK3 1.21.1.1). Another version of the game may behave differently.
+Measured on one save, over 360 days in observe mode, by comparing every living character of the saves (CK3 1.21.1.1). With the AI on, 5 reloads of another save on CK3 1.21.2 also gave 3 different histories, one of them 3 times. Another version of the game may behave differently.
 
 `compare` checks this in every experiment by comparing the runs made in the same conditions (`result.replayed`). When they all give exactly the same values, it says so during the run, gives no interval, and concludes `identical runs, no conclusion`. Then either the game replays the same chance, or your values do not depend on chance. To find out, also measure something that usually changes, such as the gold of several characters.
 
-The game could also replay the same chance only sometimes. Then a few runs are copies and the others are not, and an interval would be far too narrow. When a run repeats exactly the values of another one, with a number that is not whole (chance gives the same 0 or 3 again, but practically never the same 212.437), `compare` warns during the run and concludes `some runs are copies, no conclusion` (`result.copies`). Measures that are all whole numbers cannot be checked this way: add one that is not, such as a gold value.
+With the AI on, the game replays the same chance only sometimes `[T]`. Then a few runs are copies and the others are not, and an interval would be far too narrow. When a run repeats exactly the values of another one, with a number that is not whole (chance gives the same 0 or 3 again, but practically never the same 212.437), `compare` warns during the run and concludes `some runs are copies, no conclusion` (`result.copies`). Measures that are all whole numbers cannot be checked this way: add one that is not, such as a gold value.
 
 If the game does replay the same chance:
 
