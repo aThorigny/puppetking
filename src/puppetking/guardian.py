@@ -33,6 +33,7 @@ import ntpath
 import os
 import secrets
 import shutil
+import stat
 import time
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -188,6 +189,8 @@ def record_watcher(backup_dir: Path) -> None:
             _write_snapshot(backup_dir, {**data, "watcher": {"pid": me.pid, "start": me.start}})
 
 
+
+
 def latest_change(user_dir: Path) -> float:
     """Return the latest modification time among the files the guardian looks after."""
     latest = 0.0
@@ -199,6 +202,22 @@ def latest_change(user_dir: Path) -> float:
             if path.is_file():
                 latest = max(latest, path.stat().st_mtime)
     return latest
+
+
+def _mode(path: Path) -> int:
+    """Return the type and permissions of ``path``, or 0 when nothing is there.
+
+    Raises ``OSError`` when Windows refuses to look at it: from Python 3.14 on,
+    ``Path.exists`` and ``Path.is_file`` answer ``False`` instead.
+    """
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
+def _is_file(path: Path) -> bool:
+    return stat.S_ISREG(_mode(path))
 
 
 def _plain(path: str | Path) -> str:
@@ -321,18 +340,18 @@ class Guardian:
         candidates = [self.user_dir / name for name in ROOT_FILES]
         if self.saves_dir.is_dir():
             for entry in self.saves_dir.iterdir():
-                if entry.is_file() and any(
+                if _is_file(entry) and any(
                     fnmatch.fnmatch(entry.name, pat) for pat in AUTOSAVE_PATTERNS
                 ):
                     candidates.append(entry)
         if loaded_save is not None:
             save = Path(loaded_save)
-            if save.is_file():
+            if _is_file(save):
                 if self.saves_dir.exists() and save.parent.resolve() == self.saves_dir.resolve():
                     save = self.saves_dir / save.name
                 if save not in candidates:
                     candidates.append(save)
-        return [path for path in candidates if path.exists()]
+        return [path for path in candidates if _mode(path)]
 
     def protect(self, loaded_save: Path | None = None) -> None:
         """Snapshot and back up player files. Must be called while CK3 is closed."""
@@ -352,12 +371,12 @@ class Guardian:
             {
                 entry.name: _fingerprint(entry)
                 for entry in self.saves_dir.iterdir()
-                if entry.is_file()
+                if _is_file(entry)
             }
             if self.saves_dir.is_dir()
             else {}
         )
-        self._absent = [name for name in CREATED_IF_ABSENT if not (self.user_dir / name).exists()]
+        self._absent = [name for name in CREATED_IF_ABSENT if not _mode(self.user_dir / name)]
         self._copies, self._shared = {}, {}
         buckets = {self.user_dir: "root", self.saves_dir: "save games"}
         for src in self.files_to_copy(loaded_save):
@@ -548,32 +567,59 @@ class Guardian:
         """Return the name shown for a backed-up file, with its subfolder of ``save games``."""
         return _inside(path, self.saves_dir) or path.name
 
-    def _new_saves(self) -> list[Path]:
-        if not self.saves_dir.is_dir():
+    # A file that Windows refuses to look at is added to ``anomalies``: the others go on.
+    def _new_saves(self, anomalies: list[str]) -> list[Path]:
+        found = []
+        try:
+            entries = sorted(self.saves_dir.iterdir()) if _mode(self.saves_dir) else []
+        except OSError as exc:
+            anomalies.append(f"could not look for new saves in {self.saves_dir}: {exc}")
             return []
-        return [
-            entry
-            for entry in sorted(self.saves_dir.iterdir())
-            if entry.is_file() and entry.name not in self._snapshot
-        ]
+        for entry in entries:
+            if entry.name in self._snapshot:
+                continue
+            try:
+                if _is_file(entry):
+                    found.append(entry)
+            except OSError as exc:
+                anomalies.append(f"could not check new save {entry.name}: {exc}")
+        return found
 
-    def _to_put_back(self) -> Iterator[tuple[Path, Path]]:
+    def _to_put_back(self, anomalies: list[str]) -> Iterator[tuple[Path, Path, bool]]:
+        """Yield each file that changed, its copy, and whether the file is still there."""
         for orig, copy in self._copies.items():
-            if not copy.is_file() or not orig.exists() or _fingerprint(orig) != _fingerprint(copy):
-                yield orig, copy
+            try:
+                if not _is_file(copy):
+                    raise FileNotFoundError("no copy in the backup")
+                present = _mode(orig) != 0
+                same = present and _fingerprint(orig) == _fingerprint(copy)
+            except OSError as exc:
+                anomalies.append(f"could not restore {self._label(orig)}: {exc}")
+                continue
+            if not same:
+                yield orig, copy, present
 
-    def _created(self) -> list[str]:
-        return [name for name in self._absent if (self.user_dir / name).exists()]
+    def _created(self, anomalies: list[str]) -> list[str]:
+        found = []
+        for name in self._absent:
+            try:
+                if _mode(self.user_dir / name):
+                    found.append(name)
+            except OSError as exc:
+                anomalies.append(f"could not check created {name}: {exc}")
+        return found
 
     def _run_files(self) -> list[Path]:
         run_dir = self.user_dir / "run"
-        if not run_dir.is_dir():
-            return []
-        return [
-            entry
-            for entry in sorted(run_dir.iterdir())
-            if entry.is_file() and any(fnmatch.fnmatch(entry.name, p) for p in RUN_FILE_PATTERNS)
-        ]
+        with suppress(OSError):  # one that stays is harmless
+            if run_dir.is_dir():
+                return [
+                    entry
+                    for entry in sorted(run_dir.iterdir())
+                    if any(fnmatch.fnmatch(entry.name, p) for p in RUN_FILE_PATTERNS)
+                    and entry.is_file()
+                ]
+        return []
 
     def _unexpected_changes(self) -> list[str]:
         """Files that a restoration leaves as they are, and that may not be as before."""
@@ -586,28 +632,25 @@ class Guardian:
             entry = self.saves_dir / name
             if entry in self._copies or entry in self._shared:
                 continue
-            if not entry.exists():
-                found.append(f"missing save: {name}")
-            elif _fingerprint(entry) != fp:
-                found.append(f"save modified without backup: {name}")
+            try:
+                if not _mode(entry):
+                    found.append(f"missing save: {name}")
+                elif _fingerprint(entry) != fp:
+                    found.append(f"save modified without backup: {name}")
+            except OSError as exc:
+                found.append(f"could not check save {name}: {exc}")
         return found
 
     def preview(self) -> Preview:
         """Return what :meth:`restore` would do, without changing anything."""
-        plan = Preview(
-            moved=self._new_saves(),
-            removed=self._created(),
-            cleaned=[path.name for path in self._run_files()],
-            anomalies=self._unexpected_changes(),
-        )
-        for orig, copy in self._to_put_back():
-            name = self._label(orig)
-            if not copy.is_file():
-                plan.anomalies.append(f"could not restore {name}: no copy in the backup")
-                continue
+        plan = Preview(cleaned=[path.name for path in self._run_files()])
+        plan.moved = self._new_saves(plan.anomalies)
+        for orig, _, present in self._to_put_back(plan.anomalies):
             plan.put_back.append(orig)
-            if self.keep_replaced and orig.exists():
+            if self.keep_replaced and present:
                 plan.aside.append(orig)
+        plan.removed = self._created(plan.anomalies)
+        plan.anomalies += self._unexpected_changes()
         return plan
 
     def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report:
@@ -625,7 +668,7 @@ class Guardian:
         }
 
         # 1. New saves produced during the session: move out of `save games`.
-        for entry in self._new_saves():
+        for entry in self._new_saves(report.anomalies):
             dest = output_dir / entry.name
             try:
                 output_dir.mkdir(parents=True, exist_ok=True)
@@ -643,12 +686,9 @@ class Guardian:
             report.moved.append(dest)
 
         # 2. Backed-up files: restore if modified or missing.
-        for orig, copy in self._to_put_back():
+        for orig, copy, present in self._to_put_back(report.anomalies):
             name = self._label(orig)
-            if not copy.is_file():
-                report.anomalies.append(f"could not restore {name}: no copy in the backup")
-                continue
-            if self.keep_replaced and orig.exists():
+            if self.keep_replaced and present:
                 aside = output_dir / REPLACED_DIR / orig.name
                 try:
                     aside.parent.mkdir(parents=True, exist_ok=True)
@@ -671,7 +711,7 @@ class Guardian:
             report.restored.append(name)
 
         # 3. Files absent before launch that were created during the session: move out.
-        for name in self._created():
+        for name in self._created(report.anomalies):
             created = self.user_dir / name
             parsed = Path(name)
             dest = output_dir / f"{parsed.stem}.created{parsed.suffix}"
