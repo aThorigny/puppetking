@@ -15,7 +15,7 @@ from puppetking.guardian import Report
 from puppetking.keep_open import KeptOpen
 from puppetking.report import DiskUsage, FreshSave, RunInfo, TestRecord
 from puppetking.report_html import render_html, report_data, write_html_report
-from puppetking.trace import TraceCommand, TraceStep
+from puppetking.trace import LogPlace, LogSilence, TraceCommand, TraceStep
 
 HOSTILE = "<img src=x onerror=alert(1)></script><script>alert(2)</script><!-- {{CSP}} & \"q\" 'q'"
 
@@ -468,3 +468,13 @@ def test_every_attempt_of_a_retried_test_has_its_entry(tmp_path: Path):
     assert "1 flaky" in data["run"]["retries"]
     assert data["run"]["kept_open"]["ended_by"] == "you pressed Enter"
     assert report_data(_run(), [], tmp_path)["run"]["retries"] is None
+
+
+def test_silence_of_debug_log(tmp_path: Path):
+    place = LogPlace(f"run {tmp_path / 'x.txt'}", "tests/test_mod.py::test_event", 2)
+    text = report_data(_run(silences=[LogSilence(place)]), [_test()], tmp_path)["run"][
+        "log_silence"
+    ]
+    assert text.startswith("silent from step 2 of tests/test_mod.py::test_event (run x.txt) to")
+    assert str(tmp_path) not in text
+    assert report_data(_run(), [_test()], tmp_path)["run"]["log_silence"] is None

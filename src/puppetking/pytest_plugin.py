@@ -18,7 +18,12 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
     Mod descriptor to enable, ``mod/<name>.mod`` (repeat for several mods).
 ``--ck3-option OPTION``
     Extra command-line option passed to the game (repeat for several).
-    Write it with ``=``: ``--ck3-option=-userdir=<folder>/``.
+    Write it with ``=``: ``--ck3-option=-<option>``.
+``--ck3-user-dir FOLDER``
+    Existing CK3 user folder to use instead of the one in Documents, relative to the
+    rootdir.
+``--ck3-console-scancode CODE``
+    Hardware code of the console key (default: ``0x29``).
 ``--ck3-no-failure-save``
     Do not save the game when a test fails.
 ``--ck3-no-failure-capture``
@@ -87,7 +92,7 @@ import sys
 import time
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -95,13 +100,15 @@ from xml.etree import ElementTree
 
 import pytest
 
-from puppetking import __version__, keep_open, restore_watch
+from puppetking import __version__, keep_open
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.cleanup import CleanupPolicy
+from puppetking.console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from puppetking.extras import SCREEN_INSTALL, missing_screen_modules
 from puppetking.measured_versions import describe_version
 from puppetking.mods import ModDescriptorError, mod_dir, mod_errors
+from puppetking.scenario_run import game_files
 from puppetking.report import (
     DiskUsage,
     FreshSave,
@@ -112,7 +119,8 @@ from puppetking.report import (
 )
 from puppetking.report_html import write_html_report
 from puppetking.run_results import RESULTS_FILE, error_line, write_results
-from puppetking.trace import StepCamera, StepCollector
+from puppetking.trace import LogPlace, LogSilence, StepCamera, StepCollector
+from puppetking.user_folder import folder_argument
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -174,7 +182,6 @@ class _SessionState:
     attempt_timings: dict[str, int] = field(default_factory=dict)  # attempt -> first timing
     ended: set[str] = field(default_factory=set)  # attempts not cut short by Ctrl+C
     kept_open: keep_open.KeptOpen | None = None
-    watcher: Any = None  # restores the files if this process is killed
     earlier_reports: list[tuple[str, int, pytest.TestReport]] = field(default_factory=list)
 
 
@@ -879,12 +886,11 @@ class _RunCollector:
         if capture is not None:
             capture.suspend_global_capture(in_=True)
         try:
-            state.watcher = keep_open.guard(state.game)
-            if state.watcher is None:
+            if not keep_open.is_watched(state.game):
                 _write_line(
                     self.config,
                     "Puppet King: the game is not left open, because nothing would restore "
-                    "your files if this window were closed (the watching process did not start)",
+                    "your files if this window were closed (the watching process is not running)",
                 )
                 return
             state.kept_open = keep_open.wait(
@@ -1042,6 +1048,7 @@ class _RunCollector:
             run_info.series = _series_name(session.config)
             run_info.game_version = state.game_version
             run_info.disk = run_disk
+            run_info.silences = _log_silences(state)
             run_info.trace_mode = session.config.getoption("--ck3-trace")
             camera = state.collector.camera if state.collector is not None else None
             run_info.trace_note = state.trace_note or (camera.note if camera else None)
@@ -1218,6 +1225,22 @@ def _attach_log(state: _SessionState) -> None:
             state.game._log(f"report: console replies not read: {type(exc).__name__}: {exc}")
 
 
+def _log_silences(state: _SessionState) -> list[LogSilence]:
+    """The silences of ``debug.log``, with the names of the tests as the report shows them."""
+
+    def shown(place: LogPlace) -> LogPlace:
+        record = state.records.get(place.test or "")
+        if record is None:
+            return place
+        attempt = f", attempt {record.attempt}" if record.attempt > 1 else ""
+        return replace(place, test=f"{record.nodeid}{attempt}")
+
+    return [
+        LogSilence(shown(silence.start), shown(silence.end) if silence.end else None)
+        for silence in (state.collector.silences if state.collector is not None else ())
+    ]
+
+
 def _note_game_test(state: _SessionState, nodeid: str) -> None:
     """Remember that a test had the running game, and which test had it before."""
     if state.game is None or nodeid in state.game_tests:
@@ -1312,10 +1335,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=[],
         metavar="OPTION",
         help=(
-            "extra command-line option for the game, e.g. "
-            "--ck3-option=-userdir=C:/ck3-test/user/ (repeat for several; "
+            "extra command-line option for the game (repeat for several; "
             "use '=' because a value starting with '-' is refused after a space)"
         ),
+    )
+    group.addoption(
+        "--ck3-user-dir",
+        type=folder_argument,
+        default=None,
+        metavar="FOLDER",
+        help=(
+            "existing CK3 user folder to use instead of the one in Documents, "
+            "relative to the rootdir"
+        ),
+    )
+    group.addoption(
+        "--ck3-console-scancode",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        metavar="CODE",
+        help=SCANCODE_HELP,
     )
     group.addoption(
         "--ck3-no-failure-save",
@@ -1725,6 +1764,13 @@ def ck3_options(pytestconfig: pytest.Config) -> tuple[str, ...]:
     return tuple(pytestconfig.getoption("--ck3-option"))
 
 
+@pytest.fixture(scope="session")
+def ck3_user_dir(pytestconfig: pytest.Config) -> Path | None:
+    """CK3 user folder given with --ck3-user-dir, or None for the one in Documents."""
+    folder = pytestconfig.getoption("--ck3-user-dir")
+    return None if folder is None else pytestconfig.rootpath / folder
+
+
 def _record_junit_properties(request: pytest.FixtureRequest, state: _SessionState) -> None:
     """Write the versions and the save name in the ``--junitxml`` file, if there is one."""
     with suppress(pytest.FixtureLookupError):  # -p no:junitxml
@@ -1742,6 +1788,7 @@ def game(
     ck3_output: Path,
     ck3_mods: tuple[str, ...],
     ck3_options: tuple[str, ...],
+    ck3_user_dir: Path | None,
 ) -> Iterator[Game]:
     """The running game, launched once for the whole session.
 
@@ -1760,6 +1807,11 @@ def game(
     policy = _cleanup_policy(pytestconfig)
     if policy.active:
         extra["cleanup"] = policy
+    if ck3_user_dir is not None:
+        extra["user_dir"] = ck3_user_dir
+    scancode = pytestconfig.getoption("--ck3-console-scancode")
+    if scancode != DEFAULT_CONSOLE_SCANCODE:
+        extra["console_scancode"] = scancode
     try:
         running = Game.launch(
             ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra
@@ -1793,7 +1845,9 @@ def game(
                         dirs.append(mod_dir(Path(user_dir), mod))
                     except ModDescriptorError as exc:
                         state.mod_problems.append(str(exc))
-                state.mod_loading_errors = mod_errors(state.loading_errors, dirs)
+                state.mod_loading_errors = mod_errors(
+                    state.loading_errors, dirs, game_files()
+                )
         except Exception as exc:  # noqa: BLE001 - never break launch
             state.mod_problems.append(f"{type(exc).__name__}: {exc}")
     try:
@@ -1810,8 +1864,6 @@ def game(
         close_error: BaseException | None = None
         try:
             running.close()
-            if state.watcher is not None:
-                restore_watch.release(state.watcher)
         except BaseException as exc:
             close_error = exc
             raise

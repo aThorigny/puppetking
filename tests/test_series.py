@@ -349,7 +349,7 @@ def test_game_launch_with_series_parameter(tmp_path, monkeypatch):
     output = (tmp_path / "out").resolve()
     journal_path = tmp_path / "timings.jsonl"
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)

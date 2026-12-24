@@ -11,10 +11,12 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .debug_log import LogSilent
 from .mods import ModDescriptorError, mod_dir, mod_errors
 from .save import Save
 from .save_errors import SaveError
@@ -31,6 +33,17 @@ _DECIMAL_NOISE = 1e-6  # the game writes 5 decimals
 SCREEN_TIMEOUT = 10.0
 _MAX_ACTUAL = 500
 _MAX_LOG_LINES = 5
+_SILENT = "could not be checked: debug.log is silent"
+
+
+def game_files() -> Path | None:
+    """The ``game`` folder of the installation, or ``None`` when it is not found."""
+    with suppress(Exception):  # only makes the check stricter
+        from .game import find_exe
+
+        folder = find_exe().parent.parent / "game"
+        return folder if folder.is_dir() else None
+    return None
 
 
 class ScenarioFailed(AssertionError):
@@ -39,6 +52,10 @@ class ScenarioFailed(AssertionError):
 
 class _Unreadable(Exception):
     """A value that a check needs could not be read; the message says why."""
+
+
+class _NoReply(_Unreadable):
+    """``debug.log`` is silent, so no console reply can be checked."""
 
 
 @dataclass(frozen=True)
@@ -94,9 +111,9 @@ class _FileChecks(SoftCheck):
             self._failures[-1] = failure
         return ok
 
-    def unreadable(self, label: str, reason: str) -> None:
+    def unreadable(self, label: str, reason: str, expected: str = "expected a value") -> None:
         """Record a check that failed because its value could not be read."""
-        self._check("unreadable", label, "expected a value", None, lambda: False)
+        self._check("unreadable", label, expected, None, lambda: False)
         self._failures[-1] = replace(self._failures[-1], actual=_shorten(reason))
 
 
@@ -148,6 +165,8 @@ class _Run:
                 self.checks.line = item.line
                 try:
                     self._check_one(step, item, saves)
+                except _NoReply as exc:
+                    self.checks.unreadable(item.label, _explain(exc), _SILENT)
                 except (_Unreadable, SaveError, OSError) as exc:
                     self.checks.unreadable(item.label, _explain(exc))
         finally:
@@ -172,6 +191,8 @@ class _Run:
         if self.reply is None:
             try:
                 self.reply = self.game.response(step.value)
+            except LogSilent as exc:
+                raise _NoReply("no reply; launch the game again to read console replies") from exc
             except Exception as exc:
                 raise _Unreadable(f"no reply ({_explain(exc)})") from exc
         return self.reply
@@ -198,10 +219,11 @@ class _Run:
                 folders = [mod_dir(user_dir, mod) for mod in self.scenario.mods]
             except ModDescriptorError as exc:
                 raise _Unreadable(str(exc)) from exc
-            lines = mod_errors(lines, folders)
+            lines = mod_errors(lines, folders, game_files())
         if lines:
             shown = " | ".join(lines[:_MAX_LOG_LINES])
-            self.checks.unreadable(item.label, f"{len(lines)} line(s) in error.log: {shown}")
+            what = "line(s)" if item.kind == "no_new_errors" else "error(s)"
+            self.checks.unreadable(item.label, f"{len(lines)} {what} in error.log: {shown}")
             failure = self.checks._failures[-1]
             self.checks._failures[-1] = replace(failure, expected="expected none")
         else:

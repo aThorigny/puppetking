@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from .. import __version__
+from ..console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
+from ..guardian import same_folder
 from ..save_errors import SaveError
+from ..user_folder import UserFolderError, choose_user_folder, folder_argument
 from .policy import DEFAULT_COMMANDS, MAX_COMMAND_LENGTH, Policy, PolicyError
 from .saves import SaveShelf
 from .session import AgentSession, Backend, Operation, SessionError
@@ -104,8 +107,9 @@ class AgentServer:
     def explain(self, exc: BaseException) -> str:
         """Return a short message without personal folders for an exception."""
         known = (PolicyError, SessionError, SaveError)
+        plain = ("PilotError", "WaitTimeout", "MouseRefused")  # by name: they need Windows
         text = str(exc)
-        if not isinstance(exc, known) and type(exc).__name__ not in ("PilotError", "WaitTimeout"):
+        if not isinstance(exc, known) and type(exc).__name__ not in plain:
             text = f"{type(exc).__name__}: {text}"
         return self.clean(text, 1500)
 
@@ -650,15 +654,20 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         metavar="OPTION",
-        help="extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
-        "(repeat for several)",
+        help="extra game option, written with '=' (repeat for several)",
+    )
+    parser.add_argument(
+        "--user-dir",
+        type=folder_argument,
+        metavar="FOLDER",
+        help="existing CK3 user folder to use instead of the one in Documents",
     )
     parser.add_argument(
         "--console-scancode",
         metavar="CODE",
-        type=lambda value: int(value, 0),
-        default=0x29,
-        help="hardware code of the console key; default: 0x29",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        help=SCANCODE_HELP,
     )
 
 
@@ -677,23 +686,24 @@ def policy_from(args: argparse.Namespace) -> Policy:
         max_saves=args.max_saves,
         call_seconds=args.call_seconds,
         console_scancode=args.console_scancode,
+        user_dir=args.user_dir,
     )
 
 
 def check_user_dir(policy: Policy, user_dir: Path) -> None:
-    """Refuse a ``-userdir=`` game option that is not the folder Puppet King protects.
+    """Refuse options that make the game use another folder than ``user_dir``.
 
-    The guardian backs up and restores the folder of ``CK3_USER_DIR`` (or the default one):
-    if the game wrote to another folder, the player's files there would not be restored.
+    ``user_dir`` is the folder the session backs up and restores: the player's files in
+    another one would not be.
     """
-    for option in policy.game_options:
-        if option.casefold().startswith("-userdir="):
-            chosen = Path(option.split("=", 1)[1]).expanduser().resolve()
-            if chosen != Path(user_dir).resolve():
-                raise PolicyError(
-                    f"-userdir= points to {chosen}, but Puppet King protects {user_dir}: "
-                    "set CK3_USER_DIR to the same folder (in the client's env field)"
-                )
+    try:
+        folder, _ = choose_user_folder(
+            policy.user_dir, policy.game_options, find=lambda: user_dir, default=lambda: user_dir
+        )
+    except (UserFolderError, ValueError) as exc:
+        raise PolicyError(str(exc)) from None
+    if not same_folder(folder, user_dir):
+        raise PolicyError(f"the game would use {folder}, but Puppet King protects {user_dir}")
 
 
 def serve(args: argparse.Namespace, backend: Backend | None = None) -> int:
@@ -703,7 +713,7 @@ def serve(args: argparse.Namespace, backend: Backend | None = None) -> int:
         if backend is None:
             from .driver import GameBackend
 
-            backend = GameBackend()
+            backend = GameBackend(policy)
         check_user_dir(policy, backend.user_dir())
         saves_dir = (backend.user_dir() / "save games").resolve()
         if policy.output == saves_dir or saves_dir in policy.output.parents:

@@ -63,6 +63,7 @@ The line under the test name says whether the test started from a fresh save. If
 
 - The game writes `error.log` a little late, so an error can be shown one step after the one that caused it: see [Game Errors](pytest.md#game-errors).
 - The game holds back some `debug.log` lines while it is paused, so the last reply of a run can be missing. The page then says `No reply found in debug.log.` See [Held-back lines](api.md#gameresponse).
+- CK3 can stop writing its normal lines to `debug.log`, often for the rest of the session. A line above the list of tests then says from which step, for example `debug.log was silent from step 4 of tests/test_my_mod.py::test_harvest (advance 360) to the end.` No reply and no log line can be shown for these steps, and that says nothing about your mod: the commands were still sent, and the game errors are still complete. See [Silent `debug.log`](api.md#gameresponse).
 
 ## Choose When to Record the Screen
 

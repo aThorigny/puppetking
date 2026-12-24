@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 import tomllib
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import puppetking
+from puppetking import selfcheck
 from puppetking.measured_versions import (
     CHECK_COMMAND,
     MEASURED_VERSIONS,
@@ -50,8 +52,13 @@ def test_an_unreadable_version_is_unknown():
     assert describe_version(None) == "unknown"
 
 
-def test_the_check_command_names_an_existing_file():
-    assert (ROOT / re.search(r"tests/\S+\.py", CHECK_COMMAND).group()).is_file()
+def test_the_check_command_is_accepted_by_selfcheck():
+    parser = argparse.ArgumentParser()
+    selfcheck.add_command(parser.add_subparsers(dest="command"))
+    start, _, arguments = CHECK_COMMAND.partition("puppetking ")
+    assert start == "python -m "
+    args = parser.parse_args(arguments.split())
+    assert (args.command, args.save) == ("selfcheck", "NAME")
 
 
 def _documents() -> dict[str, str]:

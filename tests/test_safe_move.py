@@ -39,6 +39,23 @@ def other_drive(monkeypatch):
     monkeypatch.setattr(safe_move.os, "replace", _replace)
 
 
+def test_a_file_that_cannot_be_looked_at_is_never_replaced(src, dest, monkeypatch):
+    dest.write_text("of the player", encoding="utf-8")
+    real_lstat = os.lstat
+
+    def _lstat(path, **kwargs):
+        if Path(path) == dest:
+            raise PermissionError(13, "access denied")
+        return real_lstat(path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "lstat", _lstat)
+        with pytest.raises(PermissionError):
+            move_file(src, dest)
+    assert src.read_text(encoding="utf-8") == "new"
+    assert dest.read_text(encoding="utf-8") == "of the player"
+
+
 def _files(folder: Path) -> dict[str, str]:
     return {p.name: p.read_text(encoding="utf-8") for p in folder.iterdir()}
 

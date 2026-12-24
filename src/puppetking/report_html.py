@@ -32,6 +32,7 @@ from puppetking.report import (
     TestRecord,
     _code_fence,
     _format_retries,
+    _format_silences,
     _inline_code,
     _sanitize,
 )
@@ -172,6 +173,9 @@ def _run_data(
             "ended_by": kept.ended_by,
         }
         if kept is not None
+        else None,
+        "log_silence": _format_silences(run.silences, output_dir, code=str)
+        if run.silences
         else None,
         "launch_error": _text(run.launch_error, clean),
         "guardian": _guardian(run, output_dir, clean),

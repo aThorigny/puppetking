@@ -8,16 +8,11 @@ process is killed meanwhile, :mod:`puppetking.restore_watch` restores them inste
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-
-from . import restore_watch
-from .status import _process_start
 
 POLL_SECONDS = 0.2
 # A run left alone must end: after this, the game is closed as if you had pressed Enter.
@@ -50,21 +45,10 @@ def _has_keyboard() -> bool:
         return False
 
 
-def guard(game: Any) -> subprocess.Popen | None:
-    """Make sure the player files come back even if this process is killed.
-
-    Returns the process to :func:`~puppetking.restore_watch.release` once they are
-    restored, or ``None`` when nothing watches over them.
-    """
-    return restore_watch.start(
-        restore_watch.Watch(
-            game_pid=game.process.pid,
-            game_start=_process_start(game.process.pid),
-            user_dir=str(Path(game.guardian.user_dir).resolve()),
-            backup_dir=str(Path(game.guardian.backup_dir).resolve()),
-            output=str(Path(game.output).resolve()),
-        )
-    )
+def is_watched(game: Any) -> bool:
+    """Whether a second process restores the player files if this one is killed."""
+    watcher = getattr(game, "_watcher", None)
+    return watcher is not None and watcher.is_alive()
 
 
 def wait(game: Any, test: str, say: Callable[[str], None]) -> KeptOpen:

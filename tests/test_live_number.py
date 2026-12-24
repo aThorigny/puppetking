@@ -81,8 +81,8 @@ def test_text_that_is_not_a_value_is_refused(text):
 
 def _ask(engine, *questions):
     script = build("ab12", questions)
-    debug, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
-    return read(script, debug, errors)
+    _, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
+    return read(script, errors)
 
 
 def test_values_are_read_and_no_variable_is_left():

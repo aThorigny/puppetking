@@ -109,10 +109,15 @@ class FakeGame:
         )
 
     @classmethod
-    def launch(cls, save, *, output, mods=(), options=(), series=None, cleanup=None):
+    def launch(
+        cls, save, *, output, mods=(), options=(), series=None, cleanup=None, user_dir=None,
+        console_scancode=0x29,
+    ):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         cls.series = series
         cls.cleanup = cleanup
+        cls.wanted_user_dir = user_dir
+        cls.console_scancode = console_scancode
         cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
@@ -388,6 +393,28 @@ def test_fixture_value(ck3_options):
     )
     result.assert_outcomes(passed=1)
     assert fake_game == []
+
+
+def test_console_scancode_option(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    for given, used in {"0x2B": 0x2B, "43": 43, "0x29": 0x29}.items():
+        run("--run-game", "--ck3-save", "s", "--ck3-console-scancode", given)
+        assert FakeGame.console_scancode == used
+    fake_game.clear()
+    for wrong in ("0x80", "0", "key"):
+        result = run("--run-game", "--ck3-save", "s", "--ck3-console-scancode", wrong)
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert fake_game == []
+
+
+def test_user_dir_option(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    run("--run-game", "--ck3-save", "s", "--ck3-user-dir", "user").assert_outcomes(passed=2)
+    assert FakeGame.wanted_user_dir == pytester.path / "user"
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    assert FakeGame.wanted_user_dir is None
+    result = run("--run-game", "--ck3-save", "s", "--ck3-user-dir=")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
 
 
 def test_game_is_closed_after_a_failure(pytester, run, fake_game):
@@ -2291,6 +2318,32 @@ def test_error_while_reading_replies_changes_no_result(pytester, run, fake_game,
     assert "- `observe`" in _report(pytester)
 
 
+def test_report_says_from_which_step_debug_log_was_silent(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("one")
+    kept = list(game.debug_log.lines)
+    game.wait(3)
+    game.debug_log.lines[:] = kept
+
+def test_b(game):
+    game.run("two")
+    game.debug_log.lines.clear()
+    game.debug_log.lines += [
+        "[00:00:01][C][console.cpp:1]: Running console command: one",
+        "[00:00:01][C][console.cpp:2]: console_success: did one",
+    ]
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    (line,) = [x for x in _report(pytester).splitlines() if x.startswith("- debug.log: ")]
+    assert "silent from step 2 of `" in line
+    assert "::test_a` (`wait_until something`) to the end." in line
+    page = (pytester.path / "puppetking-results" / "report.html").read_text(encoding="utf-8")
+    assert "silent from step 2 of " in page
+
+
 # --- Captures of the steps (--ck3-trace) --------------------------------------
 
 TRACED = ("--run-game", "--ck3-save", "s", "--ck3-no-failure-capture", "--ck3-no-failure-save")
@@ -3027,21 +3080,14 @@ def visit(fake_game, monkeypatch):
     events = fake_game
     seen = types.SimpleNamespace(guarded=True, act=lambda game: None)
 
-    def guard(game):
-        events.append(("guard",))
-        return "watcher" if seen.guarded else None
-
     def wait(game, test, say):
         events.append(("wait", test, [entry.command for entry in game.history]))
         say("looking around")
         seen.act(game)
         return plugin.keep_open.KeptOpen(test, 75.0, "you pressed Enter")
 
-    monkeypatch.setattr(plugin.keep_open, "guard", guard)
+    monkeypatch.setattr(plugin.keep_open, "is_watched", lambda game: seen.guarded)
     monkeypatch.setattr(plugin.keep_open, "wait", wait)
-    monkeypatch.setattr(
-        plugin.restore_watch, "release", lambda watcher: events.append(("release", watcher))
-    )
     return seen
 
 
@@ -3054,8 +3100,8 @@ def test_keep_open_waits_before_the_teardown_then_ends_the_run(pytester, run, fa
     assert result.ret == pytest.ExitCode.TESTS_FAILED
     result.stdout.fnmatch_lines(["looking around", "*the game was left open after a failure*"])
     names = [c[0] for c in fake_game]
-    assert names == ["launch", "save", "guard", "wait", "close", "release"]
-    wait = fake_game[3]
+    assert names == ["launch", "save", "wait", "close"]
+    wait = fake_game[2]
     assert wait[1].endswith("::test_bad")
     assert "undo" not in wait[2]  # the fixtures of the test were still in place
 
@@ -3097,16 +3143,7 @@ def test_game_is_not_left_open_when_nothing_would_restore_the_files(
     result = run(*KEEP)
     result.stdout.fnmatch_lines(["*the game is not left open*"])
     assert _counts(result) == {"passed": 2, "failed": 1}
-    assert [c[0] for c in fake_game] == ["launch", "save", "guard", "close"]
-
-
-def test_watcher_is_not_released_when_the_files_were_not_restored(
-    pytester, run, fake_game, visit
-):
-    FakeGame.close_error = RuntimeError("another CK3 instance is running")
-    pytester.makepyfile(KEEP_TESTS)
-    run(*KEEP)
-    assert "release" not in [c[0] for c in fake_game]
+    assert [c[0] for c in fake_game] == ["launch", "save", "close"]
 
 
 def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
@@ -3117,7 +3154,7 @@ def test_keep_open_error_still_closes_the_game(pytester, run, fake_game, visit):
     pytester.makepyfile(KEEP_TESTS)
     result = run(*KEEP)
     assert _counts(result) == {"passed": 1, "failed": 1}
-    assert [c[0] for c in fake_game][-2:] == ["close", "release"]
+    assert [c[0] for c in fake_game][-1] == "close"
 
 
 def test_keep_open_only_after_the_last_attempt(pytester, run, fake_game, visit):
