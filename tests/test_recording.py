@@ -34,7 +34,7 @@ def notes(items):
 
 
 def log(*texts):
-    return [Loaded() if text is None else Entry(text) for text in texts]
+    return [Loaded() if text is None else Entry(text, reply="ok") for text in texts]
 
 
 @pytest.mark.parametrize(
@@ -153,6 +153,49 @@ def test_silent_log_gives_one_note_only():
     items = merge(["a", "b", "c"], [])
     assert commands(items) == ["a", "b", "c"]
     assert len(notes(items)) == 1 and "shows none of the commands" in notes(items)[0]
+
+
+def _positions(items):
+    """The commands, with the notes about a silence in between."""
+    short = {"has no trace": "lost", "went silent before the reply": "no reply"}
+    return [
+        item.command
+        if isinstance(item, Entry)
+        else next(name for text, name in short.items() if text in item.text)
+        for item in items
+    ]
+
+
+def test_log_silent_until_the_end():
+    # The game confirmed the final date probe, which would have released held-back lines.
+    items = merge(["a", "b"], log("a"), end_logged=False)
+    assert _positions(items) == ["a", "lost", "b"]
+    assert "no trace of the next command because it was silent" in notes(items)[0]
+    assert "commands because it was silent" in notes(merge(["a"], [], end_logged=False))[0]
+
+
+def test_log_silent_between_a_command_and_its_reply():
+    items = merge(["a", "b", "c"], [Entry("a", reply="ok"), Entry("b")], end_logged=False)
+    assert _positions(items) == ["a", "no reply", "b", "lost", "c"]
+    items = merge(["a", "b"], [Entry("a", reply="ok"), Entry("b")], end_logged=False)
+    assert _positions(items) == ["a", "no reply", "b"]
+
+
+def test_log_that_comes_back():
+    logged = [Entry("a"), Entry("c", reply="ok")]
+    for end_logged in (True, None):
+        items = merge(["a", "b", "c"], logged, end_logged=end_logged)
+        assert _positions(items) == ["no reply", "a", "lost", "b", "c"]
+        assert "because it was silent" in notes(items)[1]
+
+
+def test_silence_is_not_claimed_without_proof():
+    # The game may have been closed while it was holding these lines back.
+    items = merge(["a", "b"], [Entry("a")])
+    assert _positions(items) == ["a", "lost", "b"]
+    assert "silent" not in " ".join(notes(items))
+    assert "silent" not in " ".join(notes(merge(["a"], [])))
+    assert notes(merge(["a"], [Entry("a")], end_logged=True)) == []
 
 
 def test_silent_history_gives_one_note_only():

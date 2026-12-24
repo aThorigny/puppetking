@@ -19,6 +19,7 @@ from contextlib import suppress
 import pytest
 
 from puppetking import LiveQueryError, Save, live_script
+from puppetking.debug_log import DebugLog
 from puppetking.live_number import Value
 from puppetking.live_script import Condition
 
@@ -49,7 +50,7 @@ def test_raw_lines_of_one_question_file(game):
     """Run one question file by hand and print both logs, without judging the answers.
 
     The extra lines ask what an empty ``OR`` and an empty ``limit`` are worth, and
-    whether an unknown trigger and ``error_log`` reach ``error.log``, and when.
+    whether an unknown trigger and the answers reach ``error.log``, and when.
     """
     token = secrets.token_hex(4)
     script = live_script.build(
@@ -72,20 +73,24 @@ def test_raw_lines_of_one_question_file(game):
     extra = [
         ask("OR = { }", "empty_or"),
         ask("", "empty_limit"),
-        f'error_log = "{live_script.MARK}|{token}|raw_end"',
         say("raw_end=yes"),
     ]
+    print("\n" + script.text + "\n".join(extra))
+    _run_by_hand(game, script.filename, script.text + "\n".join(extra) + "\n")
+
+
+def _run_by_hand(game, name: str, text: str) -> None:
+    """Run ``text`` as an effect file and leave both logs time to be written."""
     run_dir = game.guardian.user_dir / "run"
     made_dir = not run_dir.is_dir()
     run_dir.mkdir(exist_ok=True)
-    path = run_dir / script.filename
+    path = run_dir / name
     with path.open("xb") as file:  # never replaces a file of the player
-        file.write((script.text + "\n".join(extra) + "\n").encode("utf-8-sig"))
+        file.write(text.encode("utf-8-sig"))
     try:
-        print("\n" + script.text + "\n".join(extra))
-        game.run(f"run {script.filename}")
+        game.run(f"run {name}")
         time.sleep(2)
-        game.run("effect debug_log_date = yes")  # releases the held-back lines [T]
+        game.run("effect debug_log_date = yes")  # releases the lines held back in debug.log [T]
         time.sleep(5)
         game.run("effect debug_log_date=yes")
         time.sleep(5)
@@ -95,6 +100,42 @@ def test_raw_lines_of_one_question_file(game):
         if made_dir:
             with suppress(OSError):
                 run_dir.rmdir()
+
+
+def test_error_log_writes_the_same_numbers_and_every_repeated_line(game):
+    """Answers are read from ``error.log`` only: it must say what ``debug.log`` says."""
+    token = secrets.token_hex(4)
+    lines = []
+    amounts = ("7.38329", "-20", "1234.5", "-12345", "1234567", "0", "0.00001")
+    for number, amount in enumerate(amounts, start=1):
+        name = f"puppetking_{token}_{number}"
+        text = f"{live_script.MARK}|{token}|{number}|n=[GetGlobalVariable('{name}').GetValue]"
+        lines += [
+            f"set_global_variable = {{ name = {name} value = {amount} }}",
+            f'debug_log = "{text}"',
+            f'error_log = "{text}"',
+            f"remove_global_variable = {name}",
+        ]
+    same = f"{live_script.MARK}|{token}|0|same=yes"
+    lines += [f'error_log = "{same}"'] * 20
+    lines.append(f'error_log = "{live_script.MARK}|{token}|0|end=yes"')  # releases the last one
+    errors = DebugLog(game.error_log.path)
+    errors.skip_existing()
+    game.debug_log.read()
+    start = len(game.debug_log.lines)
+    _run_by_hand(game, f"{live_script.FILE_PREFIX}{token}.txt", "\n".join(lines) + "\n")
+    errors.read()
+    game.debug_log.read()
+
+    def numbers(log: list[str], level: str) -> list[str]:
+        mark = f"{live_script.MARK}|{token}|"
+        return [x.partition(mark)[2] for x in log if mark in x and level in x and "|n=" in x]
+
+    written = numbers(errors.lines, "][E][")
+    print(written)
+    assert len(written) == len(amounts)
+    assert written == numbers(game.debug_log.lines[start:], "][D][")
+    assert sum(same in line for line in errors.lines) == 20
 
 
 def test_true_and_false(game):

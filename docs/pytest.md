@@ -12,7 +12,7 @@ The `[pytest]` extra adds pytest itself; the plugin is part of every `puppetking
 
 The plugin ships with Puppet King 0.2.0 and later.
 
-Puppet King runs on Windows only (see the [prerequisites](getting-started.md#prerequisites)). Run `python -m puppetking doctor` once to check your setup (see [Getting Started](getting-started.md)).
+Puppet King runs on Windows only (see the [prerequisites](getting-started.md#before-you-start)). Run `python -m puppetking doctor` once to check your setup (see [Getting Started](getting-started.md)).
 
 ## Prepare a Throwaway Save
 
@@ -33,6 +33,8 @@ def test_one_day_passes(game):
     assert game.response("tick_day 1") == "Game ticked 1 days."
 ```
 
+If `game.response` raises `LogSilent`, the game has [stopped writing console replies](api.md#gameresponse): this is not a failure of your mod, but every later test of the same run that reads a reply fails too. A reload does not help: run these tests again in a new launch. The silence has been seen during long advances, so read replies before them when you can, and check their result in a save.
+
 A complete example with three tests (including one marked `fresh_save`) is in [`examples/pytest/test_my_mod.py`](../examples/pytest/test_my_mod.py).
 
 ## Wait for an Event
@@ -46,7 +48,7 @@ def test_my_event_fires(game):
     assert days <= 5
 ```
 
-If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 12 to 14 s), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
+If the text is not read within the budget, the test fails with `WaitTimeout`, the last lines read on screen, and a screenshot linked in `report.md`. Each day costs two console commands (about 5 s expected `[?]`, 14 s before they were typed faster `[T]`), so keep `within_days` small or raise `step_days`. For conditions that are not on screen, use [`game.wait_until`](api.md#gamewait_until) with your own check.
 
 ## Check What Changed in a Save
 
@@ -84,12 +86,17 @@ python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15
 | `--ck3-save NAME` | Throwaway save to load, without `.ck3`. Required with `--run-game`. You can set the `PUPPETKING_TEST_SAVE` environment variable instead. |
 | `--ck3-output FOLDER` | Folder for the saves made during the run and the guardian backup, relative to the pytest rootdir (the folder that holds your `pytest.ini`, `pyproject.toml` or other pytest config file), not to the folder you start pytest from. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod descriptor to enable for the run, `mod/<name>.mod`, written to `dlc_load.json` before launch and restored afterwards. Repeat the option for several mods. |
-| `--ck3-option OPTION` | Extra command-line option passed to the game, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--ck3-option OPTION` | Extra command-line option passed to the game. Repeat for several options, and write it with `=` (a value starting with `-` is refused after a space). See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir. Its saves, settings and mods are used, backed up and restored. See [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--ck3-console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Capture Every Step](#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. |
+| `--ck3-no-tiger` | Do not check the mod files with ck3-tiger, if it is installed, before the launch. See [Checking Before Each Launch](mods.md#checking-before-each-launch). |
+| `--ck3-tiger-baseline FILE` | Show only the ck3-tiger remarks that are not in this record, saved by `python -m puppetking tiger`. Relative to the pytest rootdir. |
+| `--ck3-tiger-stop` | Do not launch the game when ck3-tiger has a new `error` or `fatal` remark, or could not check: pytest then stops with exit code 2, and no test is marked as failed. Needs `--ck3-tiger-baseline`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every game test (about 45 s to over a minute each), as if each one were marked `fresh_save`. Default `none`: only tests marked `@pytest.mark.fresh_save` are reloaded. See [One Game for the Whole Run](#one-game-for-the-whole-run) and [the API reference](api.md#starting-a-test-from-the-starting-save-fresh_save). |
 | `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save. A test that then passes is reported as flaky, and the run still fails. Default: `0`. Needs the screen extra. See [Try a Failed Test Again](#try-a-failed-test-again---ck3-retries). |
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
@@ -237,7 +244,7 @@ It also writes `report.html` from the same data: a page to open in your browser,
 
 A third file, `results.json`, holds only the result of each test. `python -m puppetking compare-runs` reads two of them to show what changed, for example after a game update: see [Compare Two Runs](report.md#compare-two-runs).
 
-The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), and the guardian summary. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), the screen at the moment of failure, links to any other screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
+The report lists the Puppet King version, the start time of the run, the series name, the version of the game that ran (`unknown` when it cannot be read from the install folder), the loaded save, the in-game dates at the start and end of the run, the test totals, the real duration of the run next to the estimate given at the start (or "no estimate"), the disk space taken by the saves and captures of this run (files left by earlier runs, reports and logs are not counted), the steps from which CK3 [stopped writing to `debug.log`](report.md#what-can-be-late-or-missing) if it did, and the guardian summary. When [ck3-tiger checked the mod files](mods.md#checking-before-each-launch) before the launch, its remarks have their own section, **Mod files checked by ck3-tiger**: they come from that program, not from the game, and can be wrong. For each test it records the status, duration, the game steps with their duration (a step that ran far longer than usual is marked **slow**), console commands sent during that test (automatic probes and separators sent by `run()`, `advance()`, and `response()` are listed with the mark `(probe)`), the screen at the moment of failure, links to any other screen captures, the failure save if one was taken, and the error. Commands and captures recorded inside a `game.step(...)` block opened by the test stay under that test, followed by the step path, outermost first, written `(step: outer > inner)` (after `(probe)` for a probe). Paths inside the output folder are relative, your home folder becomes `~` and other absolute paths are shortened. Read the file before you share it: an error message can contain any text.
 
 ````markdown
 # Puppet King report
@@ -331,7 +338,7 @@ At the first game test that fails in its setup or its body, Puppet King stops se
 When you have seen enough, press Enter in the terminal or quit the game. Puppet King then closes the game, restores your files, writes the reports and ends the run. **The remaining tests do not run**: you may have changed anything in the game. If nobody answers, the game is closed after 30 minutes, so that a run left alone still ends.
 
 - **Your files are still protected.** They are restored only once the game is closed, so do not start CK3 again, or play one of your campaigns in that window, before the run has ended. Saves you make while looking around are moved to the output folder: give them a new name, because only the starting save and the autosaves are backed up, and a `save` over one of your other saves cannot be undone.
-- If you close the terminal, the game stays open and your files are restored when you quit it. See [When the Game Is Left Open](safety.md#when-the-game-is-left-open).
+- If you close the terminal, the game stays open and your files are restored when you quit it. See [When Python Is Killed](safety.md#when-python-is-killed).
 - Without a terminal that can read the keyboard (the test panel of an editor, some Git Bash windows), quit the game to go on.
 - The time you spend looking is shown on its own line in the report (`Left open: ...`). It is not part of the durations or of the estimates.
 - The option is refused when the `CI` environment variable is set, because nobody would be there to go on.
@@ -354,7 +361,7 @@ New lines written to the game's `error.log` during a test are listed under that 
 
 Pass `--ck3-fail-on-errors` to fail any test that produces new lines in `error.log`. If new lines appear during a test's setup (for example, in a fixture that sends a console command), the setup fails and the test body is not run. The base game already logs many errors on its own, so this option is most useful with a known throwaway save and a controlled set of mods.
 
-Pass `--ck3-fail-on-mod-loading-errors` to check the lines written while loading against the mods passed with `--ck3-mods`. Puppet King reads each mod's folder from `path=` in its `mod/<name>.mod` descriptor and keeps only the loading lines whose `in file: "..."` part names a file inside one of those folders. If any line matches (or if a mod descriptor cannot be read), the run exits with code 1 without marking any individual test as failed, and the matching lines are listed under `## Mod errors during loading` in `report.md`. Errors that a mod causes inside base-game files are not caught by this check, and other `error.log` line formats (such as localization or GUI errors) are not measured (`[?]`).
+Pass `--ck3-fail-on-mod-loading-errors` to check the lines written while loading against the mods passed with `--ck3-mods`. Puppet King reads each mod's folder from `path=` in its `mod/<name>.mod` descriptor and keeps only the loading errors that name a file inside one of those folders, as the file with the mistake (`in file: "..."`) or as a script that was running (`file: ... line: ...`). If any error matches (or if a mod descriptor cannot be read), the run exits with code 1 without marking any individual test as failed, and the matching lines are listed under `## Mod errors during loading` in `report.md`. When a mod replaces a file of the base game, an error that only went through that file is left out. This check stops when the save is loaded: an error made by a script during a test is listed under that test, and only `--ck3-fail-on-errors` fails it. Other `error.log` line formats (such as localization or GUI errors) are not measured (`[?]`).
 
 CK3 recreates `error.log` on every launch and writes errors as the game runs (`[T]` CK3 1.21.1.1), so lines from earlier sessions never show up. Because the game writes asynchronously, a line triggered near the end of one test can appear during the next test; likewise, lines written while a test that does not use `game` is running are attributed to the next test that uses `game`.
 
@@ -385,7 +392,7 @@ Crusader Kings III must be installed on the machine that runs the tests, so GitH
 
 Before launching the game, Puppet King backs up your player files: the loaded save, autosaves, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json` and `console_history.txt`. At the end of the run it closes the game, moves the saves made by the tests into the output folder, and puts every changed player file back.
 
-This also happens when a test fails or when you stop the run with Ctrl+C. If the Python process itself is killed, the backup stays in `<output>/_guardian_backup`: see [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script) to restore it. Before the next run, Puppet King refuses to start while that backup is still there, so nothing is overwritten.
+This also happens when a test fails or when you stop the run with Ctrl+C. If the Python process itself is killed, a second process restores your files once you quit the game: see [When Python Is Killed](safety.md#when-python-is-killed). If that process was stopped too, the backup stays in `<output>/_guardian_backup`: see [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script) to restore it. Before the next run, Puppet King refuses to start while that backup is still there, so nothing is overwritten.
 
 The full list of checks and restored files is in [Save Safety and Crash Recovery](safety.md).
 

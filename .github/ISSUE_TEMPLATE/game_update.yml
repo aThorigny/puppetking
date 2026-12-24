@@ -17,9 +17,20 @@ body:
     validations:
       required: true
   - type: textarea
+    id: selfcheck
+    attributes:
+      label: Output of `python -m puppetking selfcheck --save NAME`
+      description: |
+        This command launches the game once, on a throwaway save, and says step by step what works. Paste everything it prints. It can show the names of your saves. If you cannot run it, say why.
+        See [When Crusader Kings III Updates](https://github.com/aThorigny/puppetking/blob/main/docs/game-updates.md).
+      render: text
+    validations:
+      required: true
+  - type: textarea
     id: doctor
     attributes:
       label: Output of `python -m puppetking doctor`
+      description: It shows folders of your computer. Replace your Windows user name before you paste it.
       render: text
     validations:
       required: true

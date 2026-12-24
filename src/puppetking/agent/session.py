@@ -19,8 +19,9 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
+from ..guardian import needs_restore, played_since
 from . import keeper as keeper_mod
 from .policy import Policy, PolicyError
 
@@ -42,6 +43,8 @@ class Backend(Protocol):
     def user_dir(self) -> Path: ...
 
     def is_running(self) -> bool: ...
+
+    def is_another_running(self, pid: int) -> bool: ...
 
     def launch(
         self,
@@ -137,6 +140,7 @@ class AgentSession:
         self._opened = 0.0
         self._last_use = time.monotonic()
         self._close_reason = ""
+        self._game_ended: float | None = None  # when it was first seen
         self._count = 0
         self._lock = threading.RLock()
         self._log_lock = threading.Lock()
@@ -173,7 +177,7 @@ class AgentSession:
             self._queue.put(None)
         if op is not None:
             op.finished.wait(timeout)
-        # Nothing to do for the keeper after a clean close; otherwise it takes over.
+        # There is no keeper left after a clean close; otherwise it takes over.
         if self.keeper is not None:
             self.keeper.abandon()
             self.keeper = None
@@ -266,6 +270,8 @@ class AgentSession:
         for item in found:
             if item.status == "restored":
                 continue
+            if item.status == "restoring":
+                raise SessionError(f"{item.folder.name}: {item.detail}; try again in a moment")
             if item.status == "active":
                 raise SessionError(
                     f"{item.folder.name}: {item.detail}; try again in "
@@ -298,6 +304,7 @@ class AgentSession:
         self.folder = folder
         self.saves_written = 0
         self._close_reason = ""
+        self._game_ended = None
         try:
             self.keeper = keeper_mod.Keeper(folder, self.backend.keeper_command)
             game = self.backend.launch(
@@ -306,20 +313,27 @@ class AgentSession:
         except BaseException:
             self._end_keeper(folder)
             self.folder = None
-            if [path.name for path in folder.iterdir()] == [keeper_mod.RECORD_NAME]:
+            own = {keeper_mod.RECORD_NAME, keeper_mod.ORDERS_NAME}
+            if {path.name for path in folder.iterdir()} <= own:
                 shutil.rmtree(folder, ignore_errors=True)  # refused before anything happened
             raise
         with self._lock:
             self.game = game
             self._opened = time.monotonic()
-        return {"session": folder.name, "save": save, "date": game.date}
+        result = {"session": folder.name, "save": save, "date": game.date}
+        if self.keeper is not None and self.keeper.tied:
+            result["warning"] = (
+                "if this client or the server stops before close_game, the player's files come "
+                "back only at the next start of the server: tell the person"
+            )
+        return result
 
     def _end_keeper(self, folder: Path) -> None:
         """Dismiss the keeper if the files are restored; otherwise let it do the work."""
         keeper, self.keeper = self.keeper, None
         if keeper is None:
             return
-        if (folder / keeper_mod.BACKUP_NAME / "snapshot.json").is_file():
+        if needs_restore(folder / keeper_mod.BACKUP_NAME):
             keeper.abandon()
         else:
             keeper.done()
@@ -347,7 +361,23 @@ class AgentSession:
             return {"closed": True, "reason": self._close_reason}
         for callback in self.on_close:
             callback()
-        report = game.close()  # raises, and keeps the backups, if the game does not exit
+        self._note_end()
+        if self._game_ended is not None and played_since(
+            self.backend.user_dir(), self._game_ended
+        ):
+            self._leave_to_the_person("a save or a settings file was changed after the game ended")
+        try:
+            report = game.close()  # raises, and keeps the backups, if the game does not exit
+        except Exception as exc:
+            self._note_end()
+            if self._is_the_player_playing():
+                self._leave_to_the_person("the player's own game was running", exc)
+            raise  # the watch thread will try again
+        if needs_restore(folder / keeper_mod.BACKUP_NAME):
+            # Some files are back, some are not: up to now, the changes were made here.
+            with self._lock, contextlib.suppress(OSError):
+                self._game_ended = time.time()
+                self._write_record(folder)
         summary = {
             "closed": True,
             "reason": self._close_reason,
@@ -364,6 +394,49 @@ class AgentSession:
             self.folder = None
             self.last_session = summary
         return summary
+
+    def _note_end(self) -> None:
+        """Note when the game was first seen ended: the later changes can be the player's."""
+        game = self.game
+        if game is not None and self._game_ended is None and game.process.poll() is not None:
+            self._game_ended = time.time()
+
+    def _is_the_player_playing(self) -> bool:
+        """Whether a CK3 runs that is not the one of the session, which has ended."""
+        if self.game is None or self._game_ended is None:
+            return False
+        with contextlib.suppress(RuntimeError, OSError):  # Windows cannot tell: try again later
+            return self.backend.is_another_running(self.game.process.pid)
+        return False
+
+    def _leave_to_the_person(self, reason: str, cause: Exception | None = None) -> NoReturn:
+        """End the session without restoring: that would undo what the player did since."""
+        folder = self.folder
+        assert folder is not None  # noqa: S101  type narrowing, only called by _close
+        message = (
+            f"the player's files were not put back: {reason}. Nothing was changed. A person must "
+            f"do it: the command is in pilot_log.txt, in the folder {folder.name}"
+        )
+        with self._lock:  # the watch thread writes the record too
+            self._write_record(folder)
+            keeper_mod.leave_to_the_person(folder, reason)
+            self.game = None
+            self.folder = None
+            self.last_session = {
+                "closed": True,
+                "reason": self._close_reason,
+                "session": folder.name,
+                "files_restored": [],
+                "saves_collected": [],
+                "anomalies": [message],
+            }
+        keeper, self.keeper = self.keeper, None
+        if keeper is not None:
+            keeper.leave()
+        raise SessionError(message) from cause
+
+    def _write_record(self, folder: Path) -> None:
+        keeper_mod.write_record(folder, self.backend.user_dir(), game_ended=self._game_ended)
 
     def check_new_save(self, name: str) -> str:
         """Check the name, the number of saves and the disk before writing a save."""
@@ -393,12 +466,12 @@ class AgentSession:
 
     def tick(self) -> None:
         """Give a sign of life, and close a session that is too old, idle or crashed."""
-        folder = self.folder
-        if folder is None:
-            return
-        with contextlib.suppress(OSError):
-            keeper_mod.write_record(folder, self.backend.user_dir())
+        self._note_end()
         with self._lock:
+            if self.folder is None:
+                return
+            with contextlib.suppress(OSError):
+                self._write_record(self.folder)
             if self.game is None or self._pending_close is not None or self._stopping.is_set():
                 return
             now = time.monotonic()

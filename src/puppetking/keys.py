@@ -19,9 +19,11 @@ import ctypes
 import time
 from ctypes import wintypes
 
+from .console_key import DEFAULT_CONSOLE_SCANCODE
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
-SC_CONSOLE = 0x29  # key to the left of '1'
+SC_CONSOLE = DEFAULT_CONSOLE_SCANCODE  # key to the left of '1'
 SC_ENTER = 0x1C
 SC_SPACE = 0x39
 SC_BACKSPACE = 0x0E
@@ -65,6 +67,9 @@ _SCANCODE_KEYS: dict[str, int] = {
     "UP": 0x48,
     "DOWN": 0x50,
 }
+
+# Seconds between two Backspace messages. CK3 lost none, even without a pause (measured).
+BACKSPACE_PAUSE = 0.001
 
 # Extended keys require bit 24 set in lParam (PAGE_UP, PAGE_DOWN, arrows).
 _EXTENDED = {0x49, 0x51, 0x4B, 0x4D, 0x48, 0x50}
@@ -111,12 +116,16 @@ class WindowMessages:
         return lp
 
     def key(self, sc: int) -> None:
-        """Press and release a key identified by its hardware scancode."""
+        """Press and release a key identified by its hardware scancode.
+
+        Only Backspace uses the shorter ``BACKSPACE_PAUSE``: the other keys were not measured.
+        """
+        pause = min(self.pause, BACKSPACE_PAUSE) if sc == SC_BACKSPACE else self.pause
         vk = user32.MapVirtualKeyW(sc, MAPVK_VSC_TO_VK_EX)
         user32.PostMessageW(self.hwnd, WM_KEYDOWN, vk, self._lparam(sc, False))
-        time.sleep(self.pause)
+        time.sleep(pause)
         user32.PostMessageW(self.hwnd, WM_KEYUP, vk, self._lparam(sc, True))
-        time.sleep(self.pause)
+        time.sleep(pause)
 
     def combo(self, text: str) -> None:
         """Send a shortcut string such as ``F1``, ``alt+t``, ``ctrl+G``, or ``PAGE_DOWN``.

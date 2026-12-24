@@ -7,6 +7,7 @@ import inspect
 import pytest
 from scenario_fakes import FakeGame
 
+from puppetking.debug_log import LogSilent
 from puppetking.scenario import parse_scenario
 from puppetking.scenario_run import ScenarioFailed, run_scenario
 
@@ -234,6 +235,16 @@ def test_reply_missing(game):
     assert "no reply (nothing in debug.log)" in result.failure
 
 
+def test_reply_of_a_silent_log_could_not_be_checked(game):
+    game.fail_on["response"] = LogSilent("debug.log is silent: no line")
+    result = _run(game, REPLY + "[[step]]\nadvance = 1\n")
+    lines = [line for line in result.failure.splitlines() if "reply to 'tick'" in line]
+    assert len(lines) == 2
+    for line in lines:
+        assert "could not be checked: debug.log is silent, got no reply; launch the game" in line
+    assert [step.status for step in result.steps] == ["failed", "passed"]
+
+
 def test_screen(game):
     source = '[[step]]\nadvance = 1\nexpect = [{ screen_contains = "My Event" }]\n'
     assert _run(game, source).ok
@@ -267,7 +278,106 @@ def test_errors_of_the_mods_only(game, tmp_path):
     game.log = ['Unknown effect in file: "events/game.txt" near line: 2']
     assert _run(game, source).ok
     game.log.append('Unknown effect in file: "events/a.txt" near line: 2')
-    assert "1 line(s) in error.log: Unknown effect" in _run(game, source).failure
+    assert "1 error(s) in error.log: Unknown effect" in _run(game, source).failure
+
+
+def _first_test(tmp_path) -> str:
+    """The two checks of the file written by ``init``, for a mod with one file."""
+    mod_folder = tmp_path / "user" / "mod" / "my_mod"
+    (mod_folder / "events").mkdir(parents=True)
+    (mod_folder / "events" / "a.txt").write_text("", encoding="utf-8")
+    (mod_folder.parent / "my_mod.mod").write_text('path="mod/my_mod"\n', encoding="utf-8")
+    check = "expect = [{ no_mod_errors = true }]\n"
+    return f'mods = ["mod/my_mod.mod"]\n[[step]]\n{check}[[step]]\nrun = "%s"\n{check}'
+
+
+LOADING = '[12:00:00][E][a.cpp:1]: Unknown effect "bad" in file: "events/a.txt" near line: 2'
+
+
+def test_loading_error_of_a_mod_counts_once(game, tmp_path):
+    source = _first_test(tmp_path) % "observe"
+    game.log = [LOADING]
+    result = _run(game, source)
+    assert result.failure.startswith("1 of 2 checks failed:")
+    assert result.failure.count("Unknown effect") == 1
+    assert [step.status for step in result.steps] == ["failed", "passed"]
+    # Another scenario in the same game says it again: each result stands on its own.
+    assert _run(game, source).failure == result.failure
+
+
+@pytest.mark.parametrize(
+    "later",
+    [LOADING, LOADING.replace("12:00:00", "12:05:00"), LOADING.replace("bad", "worse")],
+    ids=["same line", "same mistake later", "other mistake"],
+)
+def test_new_error_of_a_mod_is_never_hidden(game, tmp_path, later):
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(later))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert result.failure.startswith("2 of 2 checks failed:")
+    assert [step.status for step in result.steps] == ["failed", "failed"]
+    assert "1 error(s) in error.log" in result.steps[1].message
+    assert later in result.steps[1].message
+
+
+def test_each_error_of_a_mod_is_reported_by_one_step(game, tmp_path):
+    source = _first_test(tmp_path) % "observe"
+    source += "[[step]]\nadvance = 30\nexpect = [{ no_mod_errors = true }]\n"
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(LOADING))
+    result = _run(game, source)
+    assert [step.status for step in result.steps] == ["failed", "failed", "passed"]
+    assert not result.ok
+
+
+def test_new_error_is_shown_when_the_first_step_had_none(game, tmp_path):
+    game.log = []
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(LOADING))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert [step.status for step in result.steps] == ["passed", "failed"]
+
+
+def test_errors_are_shown_again_when_the_list_changed(game, tmp_path):
+    other = LOADING.replace("bad", "older")
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.insert(0, other))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert "older" in result.steps[1].message
+
+
+def test_errors_of_the_mods_while_a_script_runs(game, tmp_path, monkeypatch):
+    mod_folder = tmp_path / "user" / "mod" / "my_mod"
+    (mod_folder / "events").mkdir(parents=True)
+    (mod_folder / "events" / "a.txt").write_text("", encoding="utf-8")
+    (mod_folder.parent / "my_mod.mod").write_text('path="mod/my_mod"\n', encoding="utf-8")
+    source = (
+        'mods = ["mod/my_mod.mod"]\n[[step]]\nadvance = 1\nexpect = [{ no_mod_errors = true }]\n'
+    )
+    game.log = [
+        "[12:00:00][E][jomini_script_system.cpp:307]: Script system error!",
+        "  Error: add_gold effect [ Wrong scope ]",
+        "  Script location: file: events/a.txt line: 12 (a.1:option)",
+        "",
+    ]
+    failure = _run(game, source).failure
+    assert "1 error(s) in error.log: [12:00:00]" in failure
+    assert "Wrong scope ] Script location: file: events/a.txt line: 12" in failure
+
+    # The mod replaces a file of the game, and the error was only made further down.
+    game.log[2:] = [
+        "  Script location: file: common/b.txt line: 1 (b)",
+        "    file: events/a.txt line: 12 (a.1:option)",
+    ]
+    assert not _run(game, source).ok
+    exe = tmp_path / "CK3" / "binaries" / "ck3.exe"
+    (tmp_path / "CK3" / "game" / "events").mkdir(parents=True)
+    (tmp_path / "CK3" / "game" / "events" / "a.txt").write_text("", encoding="utf-8")
+    monkeypatch.setenv("CK3_EXE", str(exe))
+    assert _run(game, source).ok
 
 
 def test_the_real_game_accepts_the_same_calls():

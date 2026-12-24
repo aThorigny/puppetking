@@ -22,3 +22,9 @@ def test_mcp_command_without_the_extra_says_what_to_install(monkeypatch, capsys)
     monkeypatch.setitem(sys.modules, "puppetking.agent.server", None)
     assert cli.main(["mcp"]) == 1
     assert capsys.readouterr().err.startswith("error: ")
+
+
+def test_an_empty_user_folder_is_refused(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["mcp", "--save", "A", "--output", "x", "--user-dir", " "])
+    assert "the folder is empty" in capsys.readouterr().err

@@ -14,7 +14,6 @@ Measured facts `[T]` (CK3 1.21.1.1, Windows 11):
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import time
@@ -22,9 +21,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .debug_log import DebugLog
-from .game import PilotError, _missing_mods, find_exe, find_user_dir, is_game_running
+from .game import (
+    PilotError,
+    _missing_mods,
+    _protect,
+    _undo_launch,
+    _write_mod_list,
+    find_exe,
+    is_game_running,
+    launch_user_dir,
+    refuse_leftovers,
+)
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from .status import _append_log
 from .system_tool import system_tool
+from .user_folder import refuse_two_folders
 
 _HISTORY_DONE_MARKER = "Completed running through post-history."
 
@@ -49,24 +60,6 @@ class LoadCheckResult:
     def ok(self) -> bool:
         """Return True if the game exited with code 0, finished history, and loaded all mods."""
         return self.exit_code == 0 and self.history_done and not self.missing_mods
-
-
-def _write_dlc_load(user_dir: Path, mods: tuple[str, ...]) -> None:
-    """Write ``dlc_load.json`` with ``enabled_mods`` while preserving ``disabled_dlcs``."""
-    dlc_load = user_dir / "dlc_load.json"
-    disabled_dlcs: list = []
-    if dlc_load.is_file():
-        try:
-            existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
-            if isinstance(existing, dict) and isinstance(existing.get("disabled_dlcs"), list):
-                disabled_dlcs = list(existing["disabled_dlcs"])
-        except (OSError, json.JSONDecodeError):
-            pass
-    dlc_content = json.dumps(
-        {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
-        indent=2,
-    )
-    dlc_load.write_text(dlc_content, encoding="utf-8")
 
 
 def _written_since(path: Path, started: float) -> bool:
@@ -115,7 +108,14 @@ def _restore(guardian: Guardian, output: Path, dlc_created: Path | None) -> Repo
     """
     try:
         with guardian.locked():
-            if is_game_running():
+            try:
+                running = is_game_running()
+            except PilotError as exc:
+                raise PilotError(
+                    f"{exc}; player files not restored: close CK3, then follow the recovery "
+                    f"guide in docs/safety.md (backups in {guardian.backup_dir})."
+                ) from exc
+            if running:
                 raise PilotError(
                     "another CK3 instance is running, player files not restored: "
                     "close CK3, then follow the recovery guide in docs/safety.md "
@@ -127,7 +127,11 @@ def _restore(guardian: Guardian, output: Path, dlc_created: Path | None) -> Repo
                     dlc_created.unlink(missing_ok=True)
                 except OSError as exc:
                     report.anomalies.append(f"could not remove created {dlc_created.name}: {exc}")
-            if not report.anomalies:
+            if report.anomalies:
+                _append_log(
+                    output, f"restored with anomalies: the backup is kept in {guardian.backup_dir}"
+                )
+            else:
                 guardian.discard()
             return report
     except AlreadyRestored:
@@ -145,35 +149,38 @@ def check_load(
     options: tuple[str, ...] = (),
     timeout: float = 300,
     user_dir: str | Path | None = None,
+    temporary_user_dir: bool = False,
 ) -> LoadCheckResult:
     """Launch CK3 without a window, wait for it to finish history and exit, and report results.
 
     With ``user_dir``, the game runs with ``-userdir=<user_dir>/`` and that folder is used
-    instead of the player's one.
+    instead of the player's one. The launch is refused when the game and Puppet King would use
+    two different folders, or while an earlier run of that folder still has files to put back.
+
+    ``temporary_user_dir`` tells that ``user_dir`` was made for this launch only and holds no
+    file of the player: if it is stopped abruptly, it does not prevent the next launches.
     """
     options_tuple = tuple(options)
     for opt in options_tuple:
         if opt.lower().startswith("-loadsave"):
             raise ValueError(f"check_load never loads a save; refusing option {opt!r}")
-        if user_dir is not None and opt.lower().startswith("-userdir"):
-            raise ValueError(f"user_dir and option {opt!r} cannot be used together")
+    refuse_two_folders(user_dir, options_tuple)
     if is_game_running():
         raise PilotError(
             "CK3 is already running: refusing to start a second instance "
             "(active player session?)."
         )
     exe = find_exe()
-    if user_dir is None:
-        user_dir = find_user_dir()
-    else:
-        user_dir = Path(user_dir).resolve()
-        # The trailing slash is part of the measured form [T] (CK3 1.21.1.1).
-        options_tuple = (f"-userdir={user_dir.as_posix()}/", *options_tuple)
+    user_dir, options_tuple = launch_user_dir(user_dir, options_tuple)
+    if not temporary_user_dir:
+        refuse_leftovers(user_dir)
     output_path = Path(output).resolve()
     save_games_dir = (user_dir / "save games").resolve()
     if output_path == save_games_dir or save_games_dir in output_path.parents:
         raise PilotError(f"output directory cannot be inside 'save games': {output_path}")
-    guardian = Guardian(user_dir, output_path / "_guardian_backup")
+    guardian = Guardian(
+        user_dir, output_path / "_guardian_backup", temporary_user_dir=temporary_user_dir
+    )
     total_bytes = sum(path.stat().st_size for path in guardian.files_to_copy())
     probe_dir = output_path
     while not probe_dir.exists() and probe_dir != probe_dir.parent:
@@ -184,9 +191,8 @@ def check_load(
             f"insufficient disk space on {probe_dir}: "
             f"{free_bytes} bytes free, need at least {2 * total_bytes} bytes"
         )
-    guardian.protect()
+    _protect(guardian)
     dlc_load = user_dir / "dlc_load.json"
-    dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
     dlc_created = not dlc_load.exists()
     dlc_modified = False
     mods_tuple = tuple(mods)
@@ -203,7 +209,7 @@ def check_load(
     try:
         if mods_tuple:
             dlc_modified = True
-            _write_dlc_load(user_dir, mods_tuple)
+            _write_mod_list(dlc_load, mods_tuple)
         error_log.skip_existing()
         started = time.monotonic()
         started_wall = time.time()
@@ -213,13 +219,8 @@ def check_load(
             )
         except Exception as exc:
             raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
-    except BaseException:
-        if dlc_modified:
-            if dlc_copy.is_file():
-                shutil.copy2(dlc_copy, dlc_load)
-            elif dlc_load.exists():
-                dlc_load.unlink()
-        guardian.discard()
+    except BaseException as exc:
+        _undo_launch(guardian, exc)
         raise
 
     timed_out = False

@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..console_key import DEFAULT_CONSOLE_SCANCODE, check_console_scancode
 from ..console_rules import EXIT_COMMANDS, LOAD_COMMANDS, SAVE_COMMANDS
 
 
@@ -67,7 +68,8 @@ class Policy:
     idle_minutes: float = 15
     max_saves: int = 20
     call_seconds: float = 40
-    console_scancode: int = 0x29
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE
+    user_dir: Path | None = None
     _commands: frozenset[str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -87,6 +89,10 @@ class Policy:
         ):
             if not 0 < value < float("inf"):
                 raise PolicyError(f"{label} must be a number above 0")
+        try:
+            check_console_scancode(self.console_scancode)
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from None
         names = set()
         for command in self.commands:
             if not _COMMAND_WORD_RE.fullmatch(command):
@@ -96,6 +102,8 @@ class Policy:
                 raise PolicyError(f"the command {command!r} cannot be allowed: {reason}")
             names.add(command.casefold())
         object.__setattr__(self, "output", Path(self.output).resolve())
+        if self.user_dir is not None:
+            object.__setattr__(self, "user_dir", Path(self.user_dir).absolute())
         object.__setattr__(self, "_commands", frozenset(names))
 
     @property

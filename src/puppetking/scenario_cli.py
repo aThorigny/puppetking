@@ -10,11 +10,13 @@ import re
 import sys
 import time
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__
+from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .extras import missing_screen_modules
 from .report import RunInfo, StepTiming, TestRecord, format_duration, write_report
 from .scenario import (
@@ -26,6 +28,15 @@ from .scenario import (
     load_scenario,
 )
 from .scenario_run import ScenarioResult, run_scenario
+from .tiger import (
+    TigerCheck,
+    TigerError,
+    check_before_launch,
+    launch_lines,
+    launch_record,
+    stop_reasons,
+)
+from .trace import LogPlace, LogSilence, find_silences, read_commands
 
 if TYPE_CHECKING:
     from .game import Game
@@ -107,6 +118,11 @@ def run_files(
     series_name: str = DEFAULT_SERIES,
     check_only: bool = False,
     failure_save: bool = True,
+    user_dir: str | Path | None = None,
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    tiger: bool = True,
+    tiger_baseline: str | Path | None = None,
+    tiger_stop: bool = False,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -114,6 +130,11 @@ def run_files(
 
     Returns ``0`` when every scenario passed (or, with ``check_only``, is valid), ``1``
     when one failed, or ``2`` when a file was refused, in which case nothing was launched.
+
+    Before the first launch, ck3-tiger checks the mods of all the scenarios if it is installed
+    and ``tiger`` is true. ``tiger_baseline`` is a record of known remarks. With
+    ``tiger_stop``, nothing is launched (``2``) after a new ``error`` or ``fatal`` remark, or
+    when a mod could not be checked against the record.
     """
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -131,20 +152,47 @@ def run_files(
             out.write(f"OK {scenario.path}: {len(scenario.steps)} step(s)\n")
         return 0
 
-    from .game import Game, find_user_dir
+    from .game import Game, PilotError, launch_user_dir
 
-    user_dir = find_user_dir()
+    try:
+        record = launch_record(skip=not tiger, baseline=tiger_baseline, stop=tiger_stop)
+    except TigerError as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_INVALID
+    try:
+        folder_in_use, _ = launch_user_dir(user_dir, options)
+    except (PilotError, ValueError) as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_INVALID
     ready = True
     for scenario in scenarios:
         missing = missing_screen_modules() if scenario.screen_line is not None else []
         try:
-            check_setup(scenario, user_dir, save=save, missing_screen=missing)
+            check_setup(scenario, folder_in_use, save=save, missing_screen=missing)
         except ScenarioFileError as exc:
             err.write(f"{exc}\n")
             ready = False
     if not ready:
         err.write("The game was not launched.\n")
         return EXIT_INVALID
+
+    # Once for all the scenarios: a mistake is known before the first launch.
+    check = None
+    if tiger:
+        check = check_before_launch(
+            lambda: folder_in_use,
+            [mod for scenario in scenarios for mod in scenario.mods],
+            record=record,
+            say=lambda line: _write_line(out, line),
+        )
+    if check is not None:
+        for line in launch_lines(check, user_dir=user_dir):
+            _write_line(out, line)
+        reasons = stop_reasons(check) if tiger_stop else []
+        if reasons:
+            err.write(f"Stopped by --tiger-stop: {'; '.join(reasons)}\n")
+            err.write("The game was not launched.\n")
+            return EXIT_INVALID
 
     from .series import Series
 
@@ -156,7 +204,16 @@ def run_files(
         series_name, scenarios=names, output=root, printer=lambda line: _write_line(out, line)
     ) as series:
         for scenario, name, folder in zip(scenarios, names, folders, strict=True):
-            runner = _Runner(scenario, root / folder, save or scenario.save or "", options, out)
+            runner = _Runner(
+                scenario,
+                root / folder,
+                save or scenario.save or "",
+                options,
+                out,
+                user_dir,
+                console_scancode,
+                check.only(scenario.mods) if check is not None and scenario.mods else None,
+            )
             try:
                 with series.scenario(name):
                     runner.run(Game, series, failure_save=failure_save)
@@ -180,6 +237,25 @@ def _write_line(out: TextIO, line: str) -> None:
     out.flush()
 
 
+def _log_silences(game: Game) -> list[LogSilence]:
+    """The silences of ``debug.log``, by the steps of the scenario. Never raises."""
+    try:
+        game.debug_log.read()
+        spans = find_silences(game, *read_commands(game))
+        steps = [entry.step_path[0] if entry.step_path else None for entry in game.history]
+        found = []
+        for first, last in spans:
+            met = [name for name in steps[first : None if last is None else last + 1] if name]
+            if met:
+                end = None if last is None else LogPlace(met[-1])
+                found.append(LogSilence(LogPlace(met[0]), end))
+        return found
+    except Exception as exc:  # noqa: BLE001 - never hide the result of the scenario
+        with suppress(Exception):
+            game._log(f"report: silences of debug.log not read: {type(exc).__name__}: {exc}")
+        return []
+
+
 class _Runner:
     """One scenario: launch, steps, failure save, close, report."""
 
@@ -190,14 +266,23 @@ class _Runner:
         save: str,
         options: Sequence[str],
         out: TextIO,
+        user_dir: str | Path | None,
+        console_scancode: int,
+        tiger: TigerCheck | None,
     ) -> None:
         self.scenario = scenario
         self.output = output
         self.out = out
         self.save = save
         self.options = tuple(options)
+        self.user_dir = user_dir
+        self.console_scancode = console_scancode
         self.info = RunInfo(
-            puppetking_version=__version__, save=save, start_date=None, end_date=None
+            puppetking_version=__version__,
+            save=save,
+            start_date=None,
+            end_date=None,
+            tiger=tiger,
         )
         self.record = TestRecord(nodeid=scenario.path.name, outcome="error", duration=0.0)
 
@@ -215,6 +300,8 @@ class _Runner:
                     mods=self.scenario.mods,
                     options=self.options,
                     series=series,
+                    user_dir=self.user_dir,
+                    console_scancode=self.console_scancode,
                 )
             except Exception as exc:
                 self.info.launch_error = f"{type(exc).__name__}: {exc}"
@@ -268,6 +355,7 @@ class _Runner:
             raise _Stop from exc
         for anomaly in self.info.guardian.anomalies:
             _write_line(self.out, f"WARNING: player files: {anomaly}")
+        self.info.silences = _log_silences(game)
 
     def _collect(self, game: Game) -> None:
         """Copy the commands, captures and timings of the game into the report record."""

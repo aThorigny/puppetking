@@ -4,8 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..game import Game, PilotError, find_user_dir, is_game_running
-from .policy import Policy
+from ..game import (
+    Game,
+    PilotError,
+    is_another_game_running,
+    is_game_running,
+    launch_user_dir,
+)
+from ..guardian import Guardian
+from .policy import Policy, PolicyError
 from .session import Control
 
 
@@ -28,6 +35,10 @@ class AgentGame(Game):
         super().__init__(process, *args, **kwargs)
         self.control.game_started(process.pid)
 
+    @classmethod
+    def _start_watcher(cls, guardian: Guardian, output: Path) -> None:
+        """Do nothing: the session has its own process for that, the keeper."""
+
     def _ensure_alive(self) -> None:
         if self.control.cancelled():
             raise OperationCancelled("stopped on request")
@@ -43,15 +54,24 @@ class AgentGame(Game):
 
 
 class GameBackend:
-    """Launch and look for the real game."""
+    """Launch and look for the real game, in the user folder that ``policy`` asks for."""
 
     keeper_command: list[str] | None = None
 
+    def __init__(self, policy: Policy):
+        try:
+            self._user_dir, _ = launch_user_dir(policy.user_dir, policy.game_options)
+        except (PilotError, ValueError) as exc:
+            raise PolicyError(str(exc)) from None
+
     def user_dir(self) -> Path:
-        return find_user_dir()
+        return self._user_dir
 
     def is_running(self) -> bool:
         return is_game_running()
+
+    def is_another_running(self, pid: int) -> bool:
+        return is_another_game_running(pid)
 
     def launch(
         self,
@@ -73,4 +93,5 @@ class GameBackend:
             options=policy.game_options,
             mouse_policy=policy.mouse,
             console_scancode=policy.console_scancode,
+            user_dir=policy.user_dir,
         )

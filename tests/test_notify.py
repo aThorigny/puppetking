@@ -140,7 +140,7 @@ def test_events_for_a_passing_series(tmp_path, clock):
         ("series_end", None),
     ]
     assert all(e.series == "bench" and e.run == "20261217-100005" for e in events)
-    assert events[0].data["estimate"] == "no estimate for bench (never measured)"
+    assert events[0].data["estimate"] == "not known yet (needs a passed run)"
     assert events[0].data["scenarios"] == 2
     assert events[1].data == {"outcome": "passed", "seconds": 10.0}
     assert events[3].data == {"outcome": "passed", "seconds": 30.0, "done": 2, "failed": 0}
@@ -463,3 +463,25 @@ def test_address_never_written_anywhere(tmp_path, clock, sent, monkeypatch, caps
     assert "api/webhooks" not in written
     captured = capsys.readouterr()
     assert _TOKEN not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://discord.com/api/webhooks/1/abc",
+        "HTTPS://DiscordApp.com/api/v10/webhooks/1/abc?wait=true",
+        "https:\\/\\/discord.com\\/api\\/webhooks\\/1\\/abc",
+        "https://hooks.slack.com/services/T0/B0/abc",
+        "https://example.com/my-webhook/abc",
+        "discord.com/api/webhooks/1/abc",
+    ],
+)
+def test_hide_webhooks(address):
+    assert notify_mod.hide_webhooks(f'sent to "{address}" now') == (
+        f'sent to "{notify_mod.WEBHOOK_LABEL}" now'
+    )
+
+
+def test_hide_webhooks_keeps_other_addresses():
+    text = "see https://github.com/aThorigny/puppetking/issues, a webhook is optional"
+    assert notify_mod.hide_webhooks(text) == text

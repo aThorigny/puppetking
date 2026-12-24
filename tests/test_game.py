@@ -3,20 +3,26 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 import os
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from conftest import FakeWatcher
 
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
+from puppetking import load_check
 from puppetking import safe_move
-from puppetking.debug_log import DebugLog, LogTimeout
+from puppetking.__main__ import main
+from puppetking.debug_log import DebugLog, LogSilent, LogTimeout
 from puppetking.game import (
     Game,
     HistoryEntry,
@@ -27,7 +33,9 @@ from puppetking.game import (
 )
 from puppetking.guardian import Guardian, lock_path
 from puppetking.measured_versions import describe_version
+from puppetking.mouse import MouseRefused
 from puppetking.restore_lock import file_lock
+from puppetking.starting_save import read_header, save_kind
 from puppetking.system_tool import system_tool
 
 
@@ -87,8 +95,10 @@ def test_close_does_not_restore_if_ck3_running(tmp_path, monkeypatch):
     game = Game(
         _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
     )
+    game._watcher = watcher = FakeWatcher(None)
     with pytest.raises(PilotError):
         game.close()
+    assert watcher.events == []  # still on watch
     assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "run"
     assert backups.is_dir()
     assert (backups / "snapshot.json").is_file()
@@ -118,6 +128,65 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
     assert report.anomalies == []
     assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "player"
     assert not backups.exists()
+
+
+def test_close_restores_nothing_when_windows_cannot_tell_if_ck3_runs(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    _write(autosave, "being played")
+
+    def _tasklist_fails(cmd, **kwargs):
+        return type("R", (), {"stdout": "", "stderr": "ERROR", "returncode": 1})()
+
+    monkeypatch.setattr(game_mod.subprocess, "run", _tasklist_fails)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    with pytest.raises(PilotError, match="player files not restored"):
+        game.close()
+    assert autosave.read_text(encoding="utf-8") == "being played"
+    assert (guardian.backup_dir / "snapshot.json").is_file()
+
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    kept = tmp_path / "out" / "_replaced_by_restore" / "autosave.ck3"
+    assert kept.read_text(encoding="utf-8") == "being played"
+
+
+def _closed_after_the_player_played(tmp_path, monkeypatch, *, minutes):
+    """Close a run whose game ended ``minutes`` before the player's last autosave."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    _write(autosave, "played since")
+    ended = guardian_mod.latest_change(guardian.user_dir) - minutes * 60
+    monkeypatch.setattr(game_mod, "process_end", lambda process: ended)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    report = game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    assert report.restored == ["autosave.ck3"] and report.anomalies == []
+    return tmp_path / "out" / "_replaced_by_restore" / "autosave.ck3", report
+
+
+def test_close_keeps_what_the_player_did_after_the_game_had_ended(tmp_path, monkeypatch):
+    kept, report = _closed_after_the_player_played(tmp_path, monkeypatch, minutes=10)
+    assert kept.read_text(encoding="utf-8") == "played since"
+    assert report.kept == [kept]
+    assert "you may have played since" in (tmp_path / "out" / "pilot_log.txt").read_text("utf-8")
+
+
+def test_close_keeps_no_file_written_by_the_game_as_it_ended(tmp_path, monkeypatch):
+    kept, report = _closed_after_the_player_played(tmp_path, monkeypatch, minutes=1)
+    assert not kept.exists() and report.kept == []
 
 
 def test_close_changes_nothing_after_another_process_restored(tmp_path, monkeypatch):
@@ -163,6 +232,53 @@ def test_close_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
     assert game.close().restored == ["autosave.ck3"]
 
 
+@pytest.mark.parametrize("refusal", [None, "another CK3", "still open", "locked", "played"])
+def test_no_save_the_player_may_have_written_counts_as_one_of_the_run(
+    tmp_path, monkeypatch, refusal
+):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    typed = guardian.saves_dir / "Typed.ck3"
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    _write(typed, "written by the run")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
+    output = tmp_path / "out"
+    game = Game(_FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, output, None)
+    game.history.append(SimpleNamespace(command="save Typed"))
+
+    def _does_not_exit(*args, **kwargs):
+        raise PilotError("the game did not exit")
+
+    if refusal == "played":  # before the first close(), which then raises nothing
+        _write(typed, "written by the player since")
+        monkeypatch.setattr(game_mod, "process_end", lambda process: time.time() - 600)
+    elif refusal is not None:
+        with monkeypatch.context() as patch, ExitStack() as stack:
+            if refusal == "another CK3":
+                patch.setattr(game_mod, "is_game_running", lambda: True)
+            elif refusal == "still open":
+                patch.setattr(game, "_close", _does_not_exit)
+            else:
+                stack.enter_context(file_lock(lock_path(guardian.backup_dir), {"pid": 99}, 0))
+            with pytest.raises(PilotError):
+                game.close()
+        assert game.report is None
+        _write(typed, "written by the player since")
+    assert game.close().moved == [output / "Typed.ck3"]
+
+    # The next run writes a save of the same name.
+    second = Guardian(guardian.user_dir, tmp_path / "second")
+    second.protect()
+    _write(typed, "second run")
+    kept = second.restore(output, commands=["save Typed"]).kept
+    if refusal is None:
+        assert kept == []
+    else:
+        assert [p.read_text(encoding="utf-8") for p in kept] == ["written by the player since"]
+
+
 def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     backups = tmp_path / "backups"
@@ -181,6 +297,40 @@ def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
     assert report.anomalies == []
     assert not dlc_load.exists()
     assert not backups.exists()
+
+
+def _changed_run(tmp_path, monkeypatch, process):
+    """Return a run that changed the settings, and those settings."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    settings = guardian.user_dir / "pdx_settings.txt"
+    _write(settings, "before")
+    guardian.protect()
+    _write(settings, "changed by the run")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(process, DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None)
+    return game, settings
+
+
+def test_close_restores_nothing_under_a_game_that_does_not_exit(tmp_path, monkeypatch):
+    class Stuck(_FakeRunningProcess):
+        def wait(self, timeout):
+            raise game_mod.subprocess.TimeoutExpired("ck3.exe", timeout)
+
+    game, settings = _changed_run(tmp_path, monkeypatch, Stuck())
+    monkeypatch.setattr(game_mod.subprocess, "run", lambda *args, **kwargs: None)
+    with pytest.raises(PilotError, match="did not exit: restore skipped"):
+        game.close()
+    assert settings.read_text(encoding="utf-8") == "changed by the run"
+    assert (game.guardian.backup_dir / "snapshot.json").is_file()
+
+
+def test_close_says_that_the_backup_could_not_be_deleted(tmp_path, monkeypatch):
+    game, settings = _changed_run(tmp_path, monkeypatch, _FakeStoppedProcess())
+    monkeypatch.setattr(game.guardian, "discard", lambda: False)
+    assert game.close().anomalies == []
+    assert settings.read_text(encoding="utf-8") == "before"
+    assert "the backup stays in" in (tmp_path / "out" / "pilot_log.txt").read_text("utf-8")
 
 
 def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
@@ -202,7 +352,67 @@ def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def test_watch_ends_after_a_restore_with_anomalies(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guardian.saves_dir / "campaign.ck3", "player")
+    guardian.protect()
+    (guardian.saves_dir / "campaign.ck3").unlink()
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._watcher = watcher = FakeWatcher(None)
+    assert game.close().anomalies == ["missing save: campaign.ck3"]
+    assert watcher.events == ["released"]
+
+
 # --- Launch, backup, and mods ------------------------------------------------
+
+
+def test_launch_is_watched_before_any_player_file_changes(tmp_path, monkeypatch, watchers):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    _write(user_dir / "dlc_load.json", "{}")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    fake_start = game_mod.restore_watch.start
+    seen = []
+
+    def start(watch):
+        backup = output / "_guardian_backup" / "snapshot.json"
+        seen.append((backup.is_file(), (user_dir / "dlc_load.json").read_text(encoding="utf-8")))
+        return fake_start(watch)
+
+    def popen(*args, **kwargs):
+        assert watchers[0].events == []
+        raise OSError("executable not found (test)")
+
+    monkeypatch.setattr(game_mod.restore_watch, "start", start)
+    monkeypatch.setattr(game_mod.subprocess, "Popen", popen)
+    with pytest.raises(PilotError):
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    assert seen == [(True, "{}")]
+    assert Path(watchers[0].watch.output) == output
+    assert watchers[0].events == ["released"]  # nothing left to restore
+
+
+@pytest.mark.parametrize("problem", ["not started", "in a job"])
+def test_launch_goes_on_and_says_when_the_watch_is_missing_or_weak(
+    tmp_path, monkeypatch, problem
+):
+    user_dir, output = tmp_path / "ck3", (tmp_path / "output").resolve()
+    guardian = Guardian(user_dir, output / "_guardian_backup")
+    watcher = FakeWatcher(None)
+    watcher.in_job = True
+    answer = None if problem == "not started" else watcher
+    monkeypatch.setattr(game_mod.restore_watch, "start", lambda watch: answer)
+    assert Game._start_watcher(guardian, output) is answer
+    (line,) = (output / "pilot_log.txt").read_text(encoding="utf-8").splitlines()
+    expected = "puppetking restore" if answer is None else "together with this terminal"
+    assert expected in line
 
 
 def test_launch_backs_up_loaded_save_before_starting(tmp_path, monkeypatch):
@@ -210,7 +420,7 @@ def test_launch_backs_up_loaded_save_before_starting(tmp_path, monkeypatch):
     save = user_dir / "save games" / "my_save.ck3"
     _write(save, "meta_date=1066.9.15\n")
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     seen_copies: dict[str, str] = {}
@@ -239,7 +449,7 @@ def test_launch_refuses_if_previous_run_not_restored(tmp_path, monkeypatch):
     backups = output / "_guardian_backup"
     Guardian(user_dir, backups).protect()
     _write(user_dir / "save games" / "autosave.ck3", "run")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     popen_calls = []
@@ -249,11 +459,71 @@ def test_launch_refuses_if_previous_run_not_restored(tmp_path, monkeypatch):
         raise AssertionError("Popen must not be called")
 
     monkeypatch.setattr(game_mod.subprocess, "Popen", _fake_popen)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(PilotError, match="were not put back"):
         Game.launch("my_save", output=output)
     assert popen_calls == []
     assert (backups / "snapshot.json").is_file()
     assert (backups / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "player"
+
+
+@pytest.fixture
+def launch_save(tmp_path, monkeypatch):
+    """Call Game.launch for a save, and stop it when it starts the game."""
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "campaign.ck3", "meta_date=1066.9.15\n")
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    resumed = []
+
+    def _popen(*args, **kwargs):
+        # As the restore command, after a sudden stop.
+        guardian = Guardian.resume(user_dir, tmp_path / "output" / "_guardian_backup")
+        resumed.extend(str(path) for path in guardian._copies)
+        raise OSError("stopped here")
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+
+    def launch(save):
+        with pytest.raises(PilotError, match="stopped here"):
+            Game.launch(str(save), output=tmp_path / "output")
+        return resumed
+
+    launch.user_dir = user_dir
+    return launch
+
+
+@pytest.mark.parametrize("save", ["../../other/name", "../other", "old/../../other", "absolute"])
+def test_launch_refuses_a_save_outside_save_games(tmp_path, launch_save, save):
+    for path in ("other/name.ck3", "ck3/other.ck3"):
+        _write(tmp_path / path, "meta_date=1066.9.15\n")
+    if save == "absolute":
+        save = str(tmp_path / "other" / "name")
+    with pytest.raises(PilotError, match="is not inside"):
+        Game.launch(save, output=tmp_path / "output")
+    assert not (tmp_path / "output" / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("save", ["campaign", "old/campaign", "old/../campaign", "absolute"])
+def test_launch_accepts_a_save_that_restore_can_put_back(launch_save, save):
+    saves = launch_save.user_dir / "save games"
+    _write(saves / "old" / "campaign.ck3", "meta_date=1066.9.15\n")
+    if save == "absolute":
+        save = str(saves / "old" / "campaign")
+        expected = saves / "old" / "campaign.ck3"
+    else:
+        expected = Path(os.path.abspath(saves / f"{save}.ck3"))
+    assert str(expected) in launch_save(save)
+
+
+def test_launch_accepts_a_save_of_a_linked_subfolder(tmp_path, launch_save):
+    _write(tmp_path / "drive" / "campaign.ck3", "meta_date=1066.9.15\n")
+    link = launch_save.user_dir / "save games" / "linked"
+    try:
+        link.symlink_to(tmp_path / "drive", target_is_directory=True)
+    except OSError:
+        pytest.skip("links are not allowed here")
+    assert str(link / "campaign.ck3") in launch_save("linked/campaign")
 
 
 def test_launch_mods_writes_dlc_load_after_backup(tmp_path, monkeypatch):
@@ -262,7 +532,7 @@ def test_launch_mods_writes_dlc_load_after_backup(tmp_path, monkeypatch):
     dlc_orig = {"enabled_mods": [], "disabled_dlcs": ["dlc/dlc001.dlc"]}
     _write(user_dir / "dlc_load.json", json.dumps(dlc_orig, indent=2))
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -298,7 +568,7 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
     )
     _write(user_dir / "dlc_load.json", dlc_orig_text)
     output = (tmp_path / "output").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -312,6 +582,103 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
     assert isinstance(exc_info.value.__cause__, OSError)
     assert (user_dir / "dlc_load.json").read_text(encoding="utf-8") == dlc_orig_text
     assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("mod_list", ['{"enabled_mods": ["mod/mine.mod"]}', None, "\xe9"])
+@pytest.mark.parametrize("step", ["write", "log", "ctrl_c"])
+def test_launch_that_fails_before_the_game_puts_the_mod_list_back(
+    tmp_path, monkeypatch, mod_list, step
+):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    dlc_load = user_dir / "dlc_load.json"
+    if mod_list is not None:
+        dlc_load.write_text(mod_list, encoding="latin-1")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    error = KeyboardInterrupt() if step == "ctrl_c" else OSError(errno.ENOSPC, "disk full")
+
+    def _fail(*args, **kwargs):
+        raise error
+
+    if step == "write":
+        real_write = Path.write_text
+
+        def _half_written(self, text, *args, **kwargs):
+            if self == dlc_load:
+                real_write(self, text[:10], *args, **kwargs)
+                raise error
+            return real_write(self, text, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", _half_written)
+    elif step == "log":
+        monkeypatch.setattr(game_mod.error_log_probe.ErrorLog, "skip_existing", _fail)
+    else:
+        monkeypatch.setattr(game_mod.subprocess, "Popen", _fail)
+
+    with pytest.raises(type(error)):
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    after = dlc_load.read_text(encoding="latin-1") if dlc_load.exists() else None
+    assert after == mod_list
+    assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("launch", ["game", "check_load"])
+@pytest.mark.parametrize("known", [True, False])
+def test_ctrl_c_just_after_the_game_started_keeps_the_backup(
+    tmp_path, monkeypatch, launch, known
+):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    started = []
+
+    def _running():
+        if started and not known:
+            raise PilotError("cannot tell whether Crusader Kings III is running")
+        return bool(started)
+
+    def _popen(*args, **kwargs):
+        started.append(True)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(game_mod, "is_game_running", _running)
+    monkeypatch.setattr(load_check, "is_game_running", _running)
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+    with pytest.raises(KeyboardInterrupt) as exc_info:
+        if launch == "game":
+            Game.launch("my_save", output=output, mods=("mod/x.mod",))
+        else:
+            load_check.check_load(output=output, mods=("mod/x.mod",))
+    assert "puppetking restore" in exc_info.value.__notes__[0]
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
+
+
+def test_launch_keeps_the_backup_when_the_mod_list_cannot_be_put_back(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    _write(user_dir / "dlc_load.json", "{}")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    def _fail(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "disk full")
+
+    def _popen(*args, **kwargs):
+        monkeypatch.setattr(guardian_mod.shutil, "copy2", _fail)
+        _fail()
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+    with pytest.raises(PilotError) as exc_info:
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    assert "puppetking restore" in exc_info.value.__notes__[0]
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
 
 
 def test_missing_mods_confirmed():
@@ -375,7 +742,7 @@ def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypa
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -415,7 +782,9 @@ def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypa
     assert not (output / "_guardian_backup").exists()
 
 
-def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, monkeypatch):
+def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(
+    tmp_path, monkeypatch, watchers
+):
     from puppetking import keys as keys_mod
 
     user_dir = tmp_path / "ck3"
@@ -424,7 +793,7 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, m
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -456,7 +825,9 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, m
     assert game.save_date == "1066.9.15"
     assert game._dlc_load_created == dlc_load
     assert dlc_load.is_file()
+    assert watchers[0].events == [4242]
     game.close()
+    assert watchers[0].events == [4242, "released"]
     assert not dlc_load.exists()
     assert not (output / "_guardian_backup").exists()
 
@@ -514,6 +885,236 @@ def _ck3_like_history(hist: Path, typed: list[str], mtime: list[int]):
         os.utime(hist, ns=(mtime[0], mtime[0]))
 
     return _on_enter
+
+
+_LINE_CHECK = 'effect debug_log = "puppetking line 1"'
+
+
+class _ConsoleLine:
+    """A console whose line keeps what is typed until Backspace or Enter, as in CK3.
+
+    The console key adds a character when it opens the console and when it closes it.
+    ``receive`` says what the game makes of a line: ``None`` when Enter is lost.
+    """
+
+    def __init__(self, hist: Path):
+        self.hist = hist
+        self.line = ""
+        self.sent: list[str] = []
+        self.backspaces: list[int] = []
+        self.receive = lambda line: line
+        self._count = 0
+        self._mtime = 1_700_000_000_000_000_000
+
+    def key(self, sc: int) -> None:
+        if sc == game_mod.keys.SC_BACKSPACE:
+            self.line = self.line[:-1]
+            self._count += 1
+        elif sc == game_mod.keys.SC_ENTER:
+            self.sent.append(self.line)
+            received = self.receive(self.line)
+            if received is not None:
+                self.line = ""
+                self._write(received)
+        else:
+            self.line += "²"
+
+    def text(self, s: str) -> None:
+        self.backspaces.append(self._count)
+        self._count = 0
+        self.line += s
+
+    def _write(self, line: str) -> None:
+        with self.hist.open("a", encoding="utf-8") as f:
+            f.write(f"{line}\n")
+        self._mtime += 1_000_000_000
+        os.utime(self.hist, ns=(self._mtime, self._mtime))
+
+
+def _game_with_console_line(tmp_path, monkeypatch) -> tuple[Game, _ConsoleLine]:
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "console_history.txt", "")
+    _write(tmp_path / "debug.log", "")
+    orig_sleep = time.sleep
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.001)))
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    console = _ConsoleLine(user_dir / "console_history.txt")
+    game._keys = console
+    return game, console
+
+
+def test_few_backspaces_after_a_confirmed_command(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.line = "x" * 60  # nobody knows what is there before the first command
+    for days in (1, 2, 3):
+        game.run(f"tick_day {days}")
+    assert console.sent == ["tick_day 1", "tick_day 2", "tick_day 3"]
+    assert console.backspaces == [80, 4, 4]
+
+
+def test_backspaces_cover_every_command_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.receive = lambda line: None
+    commands = [f'effect debug_log = "{n}{"x" * 178}"' for n in range(2)]
+    assert all(len(command) == 200 for command in commands)
+    for command in commands:
+        with pytest.raises(PilotError, match="nothing in console_history.txt"):
+            game.run(command, timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 2")
+    game.run("tick_day 3")
+    assert console.sent == ["tick_day 1", *commands, "tick_day 2", "tick_day 3"]
+    assert console.backspaces == [80, 4, 203, 405, 4]
+
+
+def test_at_least_80_backspaces_after_a_short_command_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 2")
+    assert console.backspaces == [80, 4, 80]
+
+
+def test_command_interrupted_while_typed_is_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    type_text = console.text
+
+    def _interrupted(s: str) -> None:
+        type_text(s[:5])
+        raise KeyboardInterrupt
+
+    console.text = _interrupted
+    with pytest.raises(KeyboardInterrupt):
+        game.run("observe")
+    console.text = type_text
+    with pytest.raises(PilotError, match="did not confirm 'observe'"):
+        game.run("save after")
+    game.run("tick_day 2")
+    assert console.sent == ["tick_day 1", "tick_day 2"]
+    assert console.backspaces == [80, 4, 80]
+
+
+def test_full_clearing_when_somebody_else_may_have_typed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.line += "typed by hand"
+    game._forget_console_line()
+    game.run("tick_day 2")
+    assert console.sent == ["tick_day 1", "tick_day 2"]
+    assert console.backspaces == [80, 80]
+
+
+@pytest.mark.parametrize("save", ["save after", "SAVE after"])
+def test_run_refuses_save_until_another_command_is_confirmed(tmp_path, monkeypatch, save):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    console.receive = lambda line: line
+    with pytest.raises(PilotError, match="not sent: the game did not confirm 'observe'"):
+        game.run(save)
+    assert console.sent == ["observe"]
+    game.run("tick_day 1")
+    game.run(save)
+    assert console.sent == ["observe", "tick_day 1", save]
+    assert console.backspaces == [80, 89, 80]  # all of them before a save, whatever is known
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_save_first_proves_that_the_line_is_empty(tmp_path, monkeypatch, answers):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    if answers:
+        console.receive = lambda line: line
+    else:
+        clock = [time.time()]
+        monkeypatch.setattr(game_mod.time, "time", lambda: clock.append(clock[-1] + 5) or clock[-1])
+    with pytest.raises(PilotError) as failure:
+        game.save("after", timeout=0.02)
+    if answers:  # this fake game writes no save
+        assert "not written" in str(failure.value)
+        assert console.sent == ["observe", _LINE_CHECK, "save after"]
+        assert game.history[0].probe
+    else:
+        assert "not received" in str(failure.value)
+        assert console.sent == ["observe", _LINE_CHECK]
+
+
+def test_late_first_copy_is_not_taken_for_the_second_one(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 1", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 1")
+    assert console.sent == ["tick_day 1", _LINE_CHECK, "tick_day 1"]
+
+
+def test_command_not_typed_twice_when_the_game_stays_silent(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 1", timeout=0.02)
+    with pytest.raises(PilotError, match="'tick_day 1' not sent again: the game does not answer"):
+        game.run("tick_day 1", timeout=0.02)
+    assert console.sent == ["tick_day 1", _LINE_CHECK]
+
+
+def test_days_of_an_advance_confirmed_too_late_also_get_their_time(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 10", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("observe")  # proves that tick_day was read before
+    assert game._days_end is not None
+    assert game._days_end - time.monotonic() > 4
+
+
+def test_next_command_leaves_time_for_the_days_of_a_short_advance(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    now = [100.0]
+    slept: list[float] = []
+    monkeypatch.setattr(game_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(game_mod.time, "sleep", slept.append)
+    longest = {}
+    short = ("tick_day 10", "tick_day 1", "tick_day 30", "AI.Enabled", "observe")
+    for command in (*short, "tick_day 2", "debug_mode"):
+        slept.clear()
+        game.run(command)
+        longest[command] = max(slept)
+    # The wait comes before the command that follows tick_day; opening the console takes 0.5 s.
+    assert longest == {
+        "tick_day 10": 0.5,
+        "tick_day 1": 5.0,
+        "tick_day 30": 1.0,
+        "AI.Enabled": 5.0,
+        "observe": 0.5,
+        "tick_day 2": 0.5,
+        "debug_mode": 1.0,
+    }
+
+
+def test_altered_command_is_reported_and_not_sent_again(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: line.replace("gold", "god")
+    with pytest.raises(PilotError) as failure:
+        game.run("effect add_gold = 100", timeout=0.02)
+    message = str(failure.value)
+    assert "command not received by the game: effect add_gold = 100" in message
+    assert "it received 'effect add_god = 100' instead; it was not sent again" in message
+    assert console.sent == ["effect add_gold = 100"]
+    assert game.history == []
 
 
 def test_run_duplicate_sends_separator_first(tmp_path, monkeypatch):
@@ -926,6 +1527,231 @@ def test_response_times_out_after_single_probe_when_reply_never_arrives(tmp_path
     assert "even after one 'effect debug_log_date = yes' probe" in msg
 
 
+class _ConsoleLog:
+    """What a paused CK3 writes to debug.log: the last reply is held back [T]."""
+
+    def __init__(self) -> None:
+        self.silent = False
+        self.silent_after_line = False  # stop between the line of a command and its reply
+        self.replies: dict[str, str] = {}
+        self.held: list[str] = []
+        self.errors = ""  # still written to debug.log during a silence [T]
+        self.delay = 0.0  # seconds before the lines reach the file: a slow computer
+        self.late: list[tuple[float, str]] = []
+
+    def __call__(self, cmd: str, log_path: Path) -> None:
+        with io.StringIO() as f:
+            if not self.silent:
+                f.writelines(self.held)
+                f.write(f"[21:04:12][D][console.cpp:94]: Running console command: {cmd}\n")
+                reply = self.replies.get(cmd, "ok")
+                self.held = [f"[21:04:12][D][console.cpp:94]: console_success: {reply}\n"]
+                if self.silent_after_line:
+                    self.silent, self.held = True, []
+            f.write(self.errors)
+            self.late.append((time.monotonic() + self.delay, f.getvalue()))
+        self.write(log_path)
+
+    def write(self, log_path: Path) -> None:
+        with log_path.open("a", encoding="utf-8") as file:
+            while self.late and self.late[0][0] <= time.monotonic():
+                file.write(self.late.pop(0)[1])
+
+
+@pytest.fixture
+def console(tmp_path, monkeypatch) -> tuple[Game, _ConsoleLog, list[str]]:
+    log = _ConsoleLog()
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch, on_command=log)
+    game.error_log = DebugLog(tmp_path / "error.log")
+    read = game.debug_log.read
+    monkeypatch.setattr(game.debug_log, "read", lambda: (log.write(game.debug_log.path), read())[1])
+    return game, log, typed
+
+
+def _silent_response(game: Game, command: str, timeout: float = 60) -> float:
+    """Expect ``LogSilent`` and return the seconds it took."""
+    started = time.monotonic()
+    with pytest.raises(LogSilent, match="debug.log is silent.*launch the game again"):
+        game.response(command, timeout=timeout)
+    return time.monotonic() - started
+
+
+def test_response_names_a_log_silent_before_the_command(console):
+    game, log, typed = console
+    game.run("tick_day 1")
+    log.silent = True
+    game.run("AI.Enabled")
+    assert _silent_response(game, "AI.Enabled") >= 60
+    assert len(typed) == 3  # one probe
+
+
+@pytest.mark.parametrize("errors", ["", "[21:04:13][E][war.cpp:9]: bad war\n  Error: x ]: y\n"])
+def test_response_names_a_log_silent_before_the_reply(console, errors):
+    game, log, _ = console
+    log.silent_after_line = True
+    log.errors = errors  # an error of the game is not the reply
+    game.run("AI.Enabled")
+    assert _silent_response(game, "AI.Enabled") >= 60
+
+
+@pytest.mark.parametrize("mark", ["PUPPETKING|1a2b3c4d|1|is=yes", "PUPPETKING_DATE|1a2b|end=yes"])
+def test_response_never_takes_a_line_of_puppet_king_for_the_reply(console, mark):
+    game, log, _ = console
+    log.errors = f"[21:04:12][E][jomini_effect_impl.cpp:444]: file: run/x.txt line: 9: {mark}\n"
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Enabled"
+
+
+def test_response_fails_sooner_once_the_silence_is_known(console):
+    game, log, typed = console
+    log.silent = True
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    game.run("tick_day 1")
+    sent = len(typed)
+    assert _silent_response(game, "tick_day 1") < 15
+    assert len(typed) == sent + 1
+
+
+def test_response_works_again_when_the_log_comes_back(console):
+    game, log, _ = console
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Enabled"
+    log.silent, log.held = True, []
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    log.silent = False
+    log.replies["AI.Enabled"] = "Disabled"
+    game.run("AI.Enabled")  # its lines are fewer than its runs
+    assert game.response("AI.Enabled") == "Disabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Disabled"
+
+
+def test_response_never_gives_the_reply_of_an_earlier_run(console):
+    game, log, _ = console
+    log.silent = True
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    log.silent = False
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "ok"
+    log.silent, log.held = True, []
+    game.run("AI.Enabled")
+    log.silent = False
+    with pytest.raises(LogTimeout) as lost:  # the log is written again: not a silence
+        game.response("AI.Enabled")
+    assert not isinstance(lost.value, LogSilent)
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "ok"
+
+
+def test_response_to_a_command_sent_before_the_silence(console):
+    game, log, _ = console
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    game.run("tick_day 1")
+    log.silent = True
+    game.run("observe")
+    _silent_response(game, "observe")
+    assert game.response("AI.Enabled") == "Enabled"
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_response_does_not_call_a_short_wait_a_silence(console, silent):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    if silent:
+        _silent_response(game, "observe")
+    with pytest.raises(LogTimeout) as short:
+        game.response("observe", timeout=4)
+    assert not isinstance(short.value, LogSilent)
+
+
+@pytest.mark.parametrize("delay", [0, 1, 4, 6, 15, 40])
+def test_response_does_not_call_a_slow_game_silent(console, delay):
+    game, log, _ = console
+    log.delay = delay
+    log.replies = {"AI.Enabled": "Enabled", "tick_day 1": "Game ticked 1 days."}
+    for command in ("AI.Enabled", "tick_day 1", "AI.Enabled"):
+        game.run(command)
+        assert game.response(command) == log.replies[command]
+    game.run("observe")
+    try:  # the wait can be too short, but this is not a silence
+        assert game.response("observe", timeout=12) == "ok"
+    except LogTimeout as late:
+        assert not isinstance(late, LogSilent)
+    assert game._silent_from is None
+
+
+def test_response_waits_again_after_a_log_that_was_only_late(console):
+    game, log, _ = console
+    log.replies = {"AI.Enabled": "Enabled"}
+    log.delay = 90  # later than any wait: taken for a silence
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    time.sleep(90)
+    log.delay = 10
+    log.replies = {"AI.Enabled": "Disabled"}
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Disabled"  # not the first reply either
+    log.silent, log.held = True, []
+    game.run("observe")
+    assert _silent_response(game, "observe") >= 60
+    assert _silent_response(game, "observe") < 15
+
+
+def test_response_to_a_command_never_sent_is_not_a_silence(console):
+    game, log, _ = console
+    log.silent = True
+    with pytest.raises(LogTimeout) as never:
+        game.response("observe", timeout=20)
+    assert not isinstance(never.value, LogSilent)
+
+
+def test_response_of_a_closed_or_blocked_game_is_not_a_silence(console, monkeypatch):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    monkeypatch.setattr(time, "time", time.monotonic)  # the clock moved by the fake sleep
+    monkeypatch.setattr(game, "_type_command", lambda command: None)  # keys not received
+    with pytest.raises(PilotError, match="not received"):
+        game.response("observe")
+    monkeypatch.setattr(game.process, "poll", lambda: 1, raising=False)
+    with pytest.raises(PilotError):
+        game.response("observe")
+
+
+def test_response_keeps_an_error_line_as_the_reply(console):
+    game, log, typed = console
+    log.replies["run x.txt"] = "Executing effect"
+    log.errors = "[21:04:13][E][x.cpp:9]: File 'run/x.txt' should be in utf8-bom encoding\n"
+    game.run("run x.txt")
+    log.errors = ""
+    assert "utf8-bom" in game.response("run x.txt")
+
+
+def test_response_never_takes_the_next_command_for_the_reply(console):
+    game, log, _ = console
+    log.silent_after_line = True
+    game.run("AI.Enabled")
+    log.silent = log.silent_after_line = False  # the reply was lost, then the log came back
+    with pytest.raises(LogTimeout, match="no reply line") as lost:
+        game.response("AI.Enabled")
+    assert not isinstance(lost.value, LogSilent)
+
+
+def test_a_silence_found_by_an_advance_is_known_to_response(console):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    game._note_silence()
+    assert _silent_response(game, "observe") < 15
+
+
 def test_response_repeated_command_returns_second_reply_after_probe(tmp_path, monkeypatch):
     pending: list[str] = []
     replies = iter(["Enabled", "Disabled"])
@@ -1143,7 +1969,7 @@ def test_console_scancode_override(tmp_path, monkeypatch):
 def test_console_scancode_rejects_out_of_range(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1155,12 +1981,54 @@ def test_console_scancode_rejects_out_of_range(tmp_path, monkeypatch):
 # --- Launch safety guards (Section 4.5) --------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("asked", "saves", "expected"),
+    [
+        ("MySave_1066_9", ["MySave_1066_09", "autosave"], "; did you mean: MySave_1066_09"),
+        ("mysave", ["MySave_1", "MySave_2", "MySave_3", "MySave_4"], "; did you mean: "),
+        ("Something", ["autosave"], ""),
+        ("Something", [], ""),
+        ("Something", None, ""),
+        ("folder/autosave", ["autosave"], "; did you mean: autosave"),
+        ("autosave.ck3", ["autosave"], "; give the name without .ck3 at the end: autosave"),
+        ("AUTOSAVE.CK3", ["autosave"], "; give the name without .ck3 at the end: autosave"),
+        (
+            "autosav.ck3",
+            ["autosave"],
+            "; give the name without .ck3 at the end; did you mean: autosave",
+        ),
+        ("Something.ck3", [], "; give the name without .ck3 at the end"),
+    ],
+)
+def test_launch_suggests_a_save_name(tmp_path, monkeypatch, asked, saves, expected):
+    folder = tmp_path / "ck3" / "save games"
+    folder.parent.mkdir()
+    for name in saves or ():
+        _write(folder / f"{name}.ck3", "meta_date=1066.9.15\n")
+    if saves == []:
+        folder.mkdir()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: folder.parent)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    with pytest.raises(PilotError) as caught:
+        Game.launch(asked, output=tmp_path / "output")
+    start = f"save file not found: {folder / f'{asked}.ck3'}"
+    message = str(caught.value)
+    if saves and len(saves) == 4:  # three names at most
+        assert message.startswith(start + expected)
+        assert message.count("MySave_") == 3
+    else:
+        assert message == start + expected
+    assert not (tmp_path / "output").exists()
+
+
 def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     save = user_dir / "save games" / "ironman_save.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"SAV01030123456700000100\n\x00\x01\xff\xfePK\x03\x04binary_ironman")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1173,7 +2041,7 @@ def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
 def test_launch_refuses_output_inside_save_games(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1187,7 +2055,7 @@ def test_launch_refuses_low_disk_space(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     save = user_dir / "save games" / "my_save.ck3"
     _write(save, "meta_date=1066.9.15\n" + ("x" * 1000))
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1219,7 +2087,7 @@ class _FakeAliveProcessWithWait:
 def test_launch_unknown_mouse_policy_does_not_launch(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -1242,7 +2110,7 @@ def test_background_restores_foreground(tmp_path, monkeypatch, background):
     output = (tmp_path / f"output_{background}").resolve()
     debug_log_path = user_dir / "logs" / "debug.log"
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -1752,7 +2620,7 @@ def test_launch_skips_preexisting_error_log(tmp_path, monkeypatch):
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -3053,6 +3921,33 @@ def test_reload_stops_when_the_mouse_is_refused(tmp_path, monkeypatch, refused_a
     assert game.date == "1067.3.1"
 
 
+@pytest.mark.parametrize("refusal", ["in use", "pause"])
+@pytest.mark.parametrize("menus_closed", [True, False])
+def test_reload_second_try_keeps_the_type_of_a_refused_loan(
+    tmp_path, monkeypatch, refusal, menus_closed
+):
+    game, _ = _game_with_panels(
+        tmp_path,
+        monkeypatch,
+        _DARK,
+        ["Filename: pk_lab", "Load"],
+        close_reads=_CLOSED * 2 if menus_closed else [*_CLOSED, ["Load Game"]],
+    )
+    borrow, asked = game.mouse.borrow, []
+
+    def _borrow(reason, *args, **kwargs):
+        asked.append(reason)
+        if len(asked) == 3:
+            raise MouseRefused(f"mouse loan refused: {reason}", refusal)
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(PilotError, match="both tries failed") as exc_info:
+        game.reload()
+    assert isinstance(exc_info.value, MouseRefused) is menus_closed
+    assert (exc_info.value if menus_closed else exc_info.value.__cause__).refusal == refusal
+
+
 def test_reload_second_try_keeps_the_type_of_an_unexpected_error(tmp_path, monkeypatch):
     game, marks = _game_with_panels(tmp_path, monkeypatch, _DARK, _DARK)
     find, calls = game._find_save_entry, []
@@ -3231,6 +4126,59 @@ def test_reload_refused_loan_for_load_closes_menus(
     assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE] * escapes
     assert len(game.mouse.clicks) == 2
     assert game.date == "1067.3.1", "nothing was loaded"
+
+
+@pytest.mark.parametrize("refusal", ["in use", "pause"])
+@pytest.mark.parametrize("refused_at", [1, 2, 3])
+def test_reload_keeps_the_type_of_a_refused_loan(tmp_path, monkeypatch, refused_at, refusal):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, close_reads=[["Load Game"], []])
+    borrow, asked = game.mouse.borrow, []
+
+    def _borrow(reason, *args, **kwargs):
+        asked.append(reason)
+        if len(asked) == refused_at:
+            raise MouseRefused(f"mouse loan refused: {reason}", refusal)
+        return borrow(reason, *args, **kwargs)
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(MouseRefused) as exc_info:
+        game.reload()
+    assert exc_info.value.refusal == refusal
+    assert len(asked) == refused_at
+    assert game.date == "1067.3.1", "nothing was loaded"
+
+
+def test_reload_refused_with_menus_left_open_is_not_a_mere_refusal(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch, close_reads=[["Load Game"]])
+
+    def _refuse(reason, *_args, **_kwargs):
+        raise MouseRefused(f"mouse loan refused: {reason}", "pause")
+
+    monkeypatch.setattr(game.mouse, "borrow", _refuse)
+    with pytest.raises(PilotError, match="menu may still be open") as exc_info:
+        game.reload()
+    assert not isinstance(exc_info.value, MouseRefused)
+    assert exc_info.value.__cause__.refusal == "pause", "an experiment reads it"
+
+
+def test_reload_stops_when_pause_is_pressed_after_the_click_on_load(tmp_path, monkeypatch):
+    game, _ = _game_for_reload(tmp_path, monkeypatch)
+    borrow = game.mouse.borrow
+
+    @contextmanager
+    def _borrow(reason, *args, **kwargs):
+        with borrow(reason, *args, **kwargs) as loan:
+            yield loan
+        if reason == "reload: click Load":
+            raise MouseRefused("mouse loan cut by Pause key", "pause")
+
+    monkeypatch.setattr(game.mouse, "borrow", _borrow)
+    with pytest.raises(MouseRefused) as exc_info:
+        game.reload()
+    assert exc_info.value.refusal == "pause"
+    assert len(game.mouse.clicks) == 3
+    assert game._keys.scancodes == [game_mod.keys.SC_ESCAPE], "the save may be loading"
+    assert game.date is None
 
 
 def test_reload_failure_after_load_click_skips_cleanup(tmp_path, monkeypatch):
@@ -3567,7 +4515,7 @@ def test_timing_launch_success_and_missing_mod(tmp_path, monkeypatch):
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "out_ok").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -3621,7 +4569,7 @@ def test_timing_launch_success_and_missing_mod(tmp_path, monkeypatch):
     _write(user_dir_fail / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     debug_log_fail = user_dir_fail / "logs" / "debug.log"
     output_fail = (tmp_path / "out_fail").resolve()
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir_fail))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir_fail)
 
     sleep_calls_fail = {"n": 0}
 
@@ -3779,7 +4727,7 @@ def test_timing_save_field_strips_subfolders_for_launch_and_reload(tmp_path, mon
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "out_sub").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -3860,7 +4808,7 @@ def test_timing_launch_closes_game_if_timing_setup_raises(tmp_path, monkeypatch)
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
     output = (tmp_path / "out_setup_err").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
@@ -4436,7 +5384,7 @@ def _setup_simulated_launch(
     debug_log_path = user_dir / "logs" / "debug.log"
     output = (tmp_path / "output").resolve()
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
@@ -4488,7 +5436,7 @@ def test_save_kind_parses_header_lines(tmp_path):
     for i, (data, expected) in enumerate(cases):
         path = tmp_path / f"case_{i}.ck3"
         path.write_bytes(data)
-        assert game_mod._save_kind(path) == expected
+        assert save_kind(read_header(path)) == expected
 
 
 def test_launch_kind_01_binary_save_probes_starting_date(tmp_path, monkeypatch):
@@ -4537,6 +5485,34 @@ def test_launch_kind_01_probe_failure_closes_game_and_restores_guardian(tmp_path
     assert not (output / "_guardian_backup").exists()
 
 
+def test_ctrl_c_again_while_a_launch_is_cancelled_still_closes_the_game(tmp_path, monkeypatch):
+    user_dir, output, _, run_calls = _setup_simulated_launch(
+        tmp_path,
+        monkeypatch,
+        save_name="save_00",
+        save_bytes=b"SAV01000123456700000020\nmeta_data={\n\tmeta_date=1066.9.15\n}\n",
+        probe_date=None,
+    )
+    close, presses = Game._close, [KeyboardInterrupt("third"), KeyboardInterrupt("second")]
+
+    def interrupted_close(game):
+        if presses:
+            raise presses.pop()
+        return close(game)
+
+    def cancel(game, started):
+        raise KeyboardInterrupt("first")
+
+    monkeypatch.setattr(Game, "_close", interrupted_close)
+    monkeypatch.setattr(Game, "_wait_for_new_log", cancel)
+    with pytest.raises(KeyboardInterrupt, match="first"):
+        Game.launch("save_00", output=output, background=False)
+    assert not presses
+    assert any(cmd[0] == system_tool("taskkill") for cmd in run_calls)
+    assert (user_dir / "console_history.txt").read_text(encoding="utf-8") == "observe\n"
+    assert not (output / "_guardian_backup").exists()
+
+
 @pytest.mark.parametrize(
     ("kind", "payload"),
     [
@@ -4571,7 +5547,7 @@ def test_launch_kinds_00_and_02_without_meta_date_refused(tmp_path, monkeypatch,
     save = user_dir / "save games" / f"bad_{kind}.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(f"SAV01{kind}0123456700000010\nmeta_data={{}}\n".encode("ascii"))
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -4586,7 +5562,7 @@ def test_launch_refuses_unsupported_save_kind_05(tmp_path, monkeypatch):
     save = user_dir / "save games" / "kind05.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"SAV01050123456700000000\nPK\x03\x04\x00\xff")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -4601,7 +5577,7 @@ def test_launch_refuses_non_ck3_file_without_header_or_meta_date(tmp_path, monke
     save = user_dir / "save games" / "not_a_save.ck3"
     save.parent.mkdir(parents=True, exist_ok=True)
     save.write_bytes(b"\x00\x01\xff\xfenot_a_ck3_save_payload")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
 
@@ -4955,7 +5931,7 @@ def _old_run(output: Path, monkeypatch, *names: str) -> None:
 def _prepare_launch(tmp_path, monkeypatch) -> Path:
     user_dir = tmp_path / "ck3"
     _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "missing_ck3.exe"))
     monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
     return (tmp_path / "out").resolve()
@@ -5012,3 +5988,145 @@ def test_launch_with_cleanup_and_no_output_yet(tmp_path, monkeypatch):
     output = _prepare_launch(tmp_path, monkeypatch)
     with pytest.raises(PilotError, match="failed to launch"):
         Game.launch("my_save", output=output, cleanup=CleanupPolicy(max_runs=1))
+
+
+# --- One user folder for the game and for Puppet King ------------------------
+
+
+@pytest.fixture
+def two_folders(tmp_path, monkeypatch):
+    """The usual folder and another one, with the same names of files; the game never starts."""
+    folders = tmp_path / "usual", tmp_path / "other user"
+    for folder in folders:
+        _write(folder / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+        _write(folder / "save games" / "autosave.ck3", folder.name)
+        _write(folder / "dlc_load.json", "{}")
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: folders[0])
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(game_mod.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    return SimpleNamespace(usual=folders[0], other=folders[1], calls=calls)
+
+
+@pytest.mark.parametrize("way", ["user_dir", "option and variable"])
+def test_game_guardian_and_restore_use_the_same_folder(two_folders, tmp_path, monkeypatch, way):
+    other, output = two_folders.other, tmp_path / "out"
+    option = f"-userdir={other.as_posix()}/"
+    kwargs = {"user_dir": other} if way == "user_dir" else {"options": (option,)}
+    if way != "user_dir":
+        monkeypatch.setenv("CK3_USER_DIR", str(other))
+
+    class Killed(BaseException):
+        """Python stops while the game runs: nothing is restored."""
+
+    def popen(args, **_):
+        two_folders.calls.append(args)
+        assert json.loads((other / "dlc_load.json").read_text())["enabled_mods"] == ["mod/a.mod"]
+        _write(other / "save games" / "autosave.ck3", "run")
+        raise Killed
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: bool(two_folders.calls))
+    with pytest.raises(Killed):
+        Game.launch("my_save", output=output, mods=("mod/a.mod",), **kwargs)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    assert [arg for arg in two_folders.calls[0] if "userdir" in arg] == [option]
+    monkeypatch.delenv("CK3_USER_DIR", raising=False)
+    snapshot = output / "_guardian_backup" / "snapshot.json"
+    data = json.loads(snapshot.read_text(encoding="utf-8"))
+    assert data["user_dir"] == str(other)
+    data["session"] = None  # that Python is this one, still alive
+    snapshot.write_text(json.dumps(data), encoding="utf-8")
+
+    command = ["restore", str(output), "--apply"]
+    assert main(command) == 1  # not the usual folder: it has to be named
+    assert main([*command, "--user-dir", str(two_folders.usual)]) == 1
+    assert (other / "save games" / "autosave.ck3").read_text() == "run"
+    assert main([*command, "--user-dir", str(other)]) == 0
+    assert (other / "save games" / "autosave.ck3").read_text() == other.name
+    assert (other / "dlc_load.json").read_text() == "{}"
+    assert (two_folders.usual / "save games" / "autosave.ck3").read_text() == "usual"
+    assert (two_folders.usual / "dlc_load.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("variable", [False, True])
+def test_launch_refuses_a_folder_the_game_would_not_use(
+    two_folders, tmp_path, monkeypatch, variable
+):
+    options = () if variable else (f"-userdir={two_folders.other}/",)
+    if variable:
+        monkeypatch.setenv("CK3_USER_DIR", str(two_folders.other))
+    with pytest.raises(PilotError) as caught:
+        Game.launch("my_save", output=tmp_path / "out", options=options)
+    message = str(caught.value)
+    assert str(two_folders.other) in message and str(two_folders.usual) in message
+    assert "user_dir" in message
+    assert two_folders.calls == [] and not (tmp_path / "out").exists()
+
+
+def test_launch_refuses_two_choices_and_a_missing_folder(two_folders, tmp_path):
+    other = two_folders.other
+    with pytest.raises(ValueError, match="cannot be used together"):
+        Game.launch("my_save", output=tmp_path, user_dir=other, options=(f"-userdir={other}/",))
+    with pytest.raises(PilotError, match="not found"):
+        Game.launch("my_save", output=tmp_path, user_dir=other / "missing")
+    assert two_folders.calls == [] and not (other / "missing").exists()
+
+
+# --- Files left by an earlier run ----------------------------------------------
+
+
+def _earlier_run(tmp_path, output: Path) -> Guardian:
+    """A run into another folder that ended without restoring the files."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "earlier" / "_guardian_backup")
+    guardian.protect()
+    _write(tmp_path / "ck3" / "dlc_load.json", "mods of the earlier run")
+    assert guardian.backup_dir.parent != output
+    return guardian
+
+
+def test_launch_refuses_while_another_folder_has_files_to_put_back(tmp_path, monkeypatch):
+    from puppetking.cleanup import CleanupPolicy
+
+    output = _prepare_launch(tmp_path, monkeypatch)
+    _old_run(output, monkeypatch, "a.ck3", "b.ck3")
+    earlier = _earlier_run(tmp_path, output)
+    for save in ("my_save", "lost_with_the_earlier_run"):
+        with pytest.raises(PilotError, match="were not put back") as exc_info:
+            Game.launch(save, output=output, cleanup=CleanupPolicy(max_runs=1))
+        assert str(earlier.backup_dir) in str(exc_info.value)
+    assert (output / "a.ck3").is_file() and not (output / "_guardian_backup").exists()
+
+    assert earlier.restore(earlier.backup_dir.parent).unrestored == []
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output)
+
+
+def test_launch_refuses_a_run_stopped_since_the_first_look(tmp_path, monkeypatch):
+    output = _prepare_launch(tmp_path, monkeypatch)
+    monkeypatch.setattr(game_mod, "refuse_leftovers", lambda user_dir: None)
+    _earlier_run(tmp_path, output)
+    with pytest.raises(PilotError, match="were not put back"):
+        Game.launch("my_save", output=output)
+    assert not (output / "_guardian_backup").exists()
+
+
+def test_launch_goes_on_after_another_save_was_modified(tmp_path, monkeypatch):
+    output = _prepare_launch(tmp_path, monkeypatch)
+    campaign = tmp_path / "ck3" / "save games" / "campaign.ck3"
+    _write(campaign, "campaign")
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), _earlier_run(tmp_path, output),
+        tmp_path / "earlier", "1066.9.15",
+    )
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: None)
+    _write(campaign, "modified")
+    report = game.close()
+    assert report.anomalies == ["save modified without backup: campaign.ck3"]
+    log = (tmp_path / "earlier" / "pilot_log.txt").read_text(encoding="utf-8")
+    assert f"the backup is kept in {game.guardian.backup_dir}" in log
+    with pytest.raises(PilotError, match="failed to launch"):
+        Game.launch("my_save", output=output)
+    with pytest.raises(FileExistsError, match="move or delete that folder"):
+        Game.launch("my_save", output=tmp_path / "earlier")

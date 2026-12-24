@@ -10,7 +10,7 @@ See also [Testing a Mod Without Writing Code](scenarios.md) (the file format), [
 
 ## Record
 
-1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](getting-started.md#which-saves-work)), and close the game.
+1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](saves.md#which-saves-work)), and close the game.
 2. Start the recording:
 
    ```bash
@@ -30,7 +30,9 @@ Close the console before Ctrl+C. If it is still open, Puppet King presses the co
 | `--mod mod/NAME.mod` | Mod to enable. Repeat it for several mods. |
 | `--ai` | Let the AI characters act, and write `ai = true` in the file. |
 | `--output FOLDER` | Folder for the saves you make while recording. Default: `puppetking-results`. |
-| `--option=OPTION` | Extra option for the game, for example to use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--option=OPTION` | Extra option for the game. |
+| `--user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, for example with [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). A Python script keeps it, a scenario file does not. |
+| `--console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. A Python script keeps it, a scenario file does not. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--overwrite` | Replace the file if it already exists. |
 
 End the file name with `.py` to get a Python script instead of a scenario.
@@ -77,7 +79,9 @@ Then:
 - **Saves made from the game menu.** Use the `save` command.
 - **Loading another save.** A `CHECK` line shows where it happened. The commands after it are still written, but they no longer start from the right place.
 
-A `CHECK` line also appears when the game refused a command, when a scenario may not type it (it stays in the file as a comment), when `debug.log` has no trace of a command (an open event window can [silence it](measured-facts.md#launch-console-time-and-saves-t)), or when the end could not be checked.
+A `CHECK` line also appears when the game refused a command, when a scenario may not type it (it stays in the file as a comment), when `debug.log` has no trace of a command or of its reply, or when the end could not be checked.
+
+When the line says that `debug.log` was silent, the game had [stopped writing its console lines](measured-facts.md#launch-console-time-and-saves-t), as it can after a long advance or with event windows open. The commands are still recorded, without their replies. To get the replies, launch the game again and make a new recording.
 
 ## What Is Measured and What Is Assumed
 

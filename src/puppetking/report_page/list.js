@@ -347,6 +347,7 @@ const renderList = () => {
   } else if (!tests.length) {
     list.append(h("p", null, TEXT.noTestRecorded));
   }
+  if (run.log_silence) list.append(h("p", "log-silence", TEXT.logSilence(run.log_silence)));
   const items = inListOrder().map((test) =>
     ({ test, node: testItem(test), text: searchedText(test) }));
   const withControls = items.length > 0 && !run.launch_error;

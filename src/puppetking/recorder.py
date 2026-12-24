@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__, dates
+from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .debug_log import LogTimeout
 from .recording import (
     HistoryFollower,
@@ -137,12 +138,14 @@ class Recorder:
         kept = without_probes(history, self._launch_probes, at_end=False)
         shift = len(history) - len(kept)
         log = without_probes(self._log.events, self._launch_probes, at_end=False)
-        log = without_probes(log, self._final_probes, at_end=True)
+        typed = without_probes(log, self._final_probes, at_end=True)
+        end_logged = len(typed) < len(log) if self._final_probes else None
         return merge(
             kept,
-            log,
+            typed,
             last_before=None if shift else self.history.last_before,
             saved_dates={index - shift: date for index, date in self._saved_dates.items()},
+            end_logged=end_logged,
         )
 
     # --- end of the recording ---------------------------------------------------------
@@ -197,6 +200,7 @@ class Recorder:
     def _probe(self) -> str:
         from .game import PilotError
 
+        self.game._forget_console_line()  # the person types there too
         try:
             return self.game._probe_date()
         except PilotError as exc:
@@ -309,6 +313,8 @@ def record(
     options: Sequence[str] = (),
     output: str | Path = DEFAULT_OUTPUT,
     overwrite: bool = False,
+    user_dir: str | Path | None = None,
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -325,10 +331,14 @@ def record(
         err.write(f"{refusal}\nThe game was not launched.\n")
         return EXIT_REFUSED
 
-    from .game import Game, find_user_dir, save_date
+    from .game import Game, PilotError, launch_user_dir, save_date
 
-    user_dir = find_user_dir()
-    problems = _setup_problems(save, mods, user_dir)
+    try:
+        folder_in_use, _ = launch_user_dir(user_dir, options)
+    except (PilotError, ValueError) as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_REFUSED
+    problems = _setup_problems(save, mods, folder_in_use)
     if problems:
         err.write("\n".join(problems) + "\nThe game was not launched.\n")
         return EXIT_REFUSED
@@ -343,9 +353,11 @@ def record(
         version=__version__,
         day=time.strftime("%Y-%m-%d"),
         finished=False,
+        user_dir=None if user_dir is None else folder_in_use.as_posix(),
+        console_scancode=console_scancode,
     )
     _say(out, "Starting the game. Wait for the message that says you can type.")
-    history = HistoryFollower(user_dir / "console_history.txt")
+    history = HistoryFollower(folder_in_use / "console_history.txt")
     with _ctrl_c() as stop:
         try:
             game = Game.launch(
@@ -355,6 +367,8 @@ def record(
                 mods=header.mods,
                 options=tuple(options),
                 background=False,
+                user_dir=user_dir,
+                console_scancode=console_scancode,
             )
         except Exception as exc:  # noqa: BLE001 - shown to the person, nothing to record
             err.write(f"The game did not start: {exc}\n")

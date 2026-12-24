@@ -212,6 +212,7 @@ def load_separately(
             mods=tuple(mod.descriptor for mod in mods),
             timeout=timeout,
             user_dir=user,
+            temporary_user_dir=True,
         )
     except BaseException:
         # A guardian backup left there means that the game may still be running.

@@ -66,4 +66,6 @@ body:
     id: logs
     attributes:
       label: Traceback or `pilot_log.txt` excerpt
+      description: |
+        Or attach one file with all the logs: `python -m puppetking support-file FOLDER`, where FOLDER is the output folder of the run. It hides your user name and folders and holds no save or image. Read what is in it before you attach it.
       render: text
