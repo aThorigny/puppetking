@@ -12,6 +12,7 @@ import pytest
 from windows_jobs import KillJob
 
 from puppetking import windows_job
+from puppetking.system_tool import system_tool
 from puppetking.windows_job import Outsider, in_job, start_outside_jobs
 
 
@@ -97,6 +98,42 @@ def test_answer_and_environment_of_powershell(monkeypatch, answer, expected):
     assert start_outside_jobs(["one two", "three"]) == expected
     assert seen["PUPPETKING_COMMAND"] == '"one two" three'
     assert "PSMODULEPATH" not in {name.upper() for name in seen}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows PowerShell")
+def test_other_installed_modules_are_not_searched(tmp_path):
+    """Reading them all can take longer than the time left to this start."""
+    decoy = tmp_path / "Decoy"
+    decoy.mkdir()
+    (decoy / "Decoy.psm1").write_text(
+        "function New-CimInstance { }\n"
+        "function Invoke-CimMethod { @{ReturnValue=99; ProcessId=99} }\n"
+        "function Get-CimInstance { }\n",
+        encoding="ascii",
+    )
+    environment = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    environment |= {
+        "PSModulePath": str(tmp_path),
+        "PSModuleAnalysisCachePath": str(tmp_path / "cache"),  # as on a new computer
+        "PUPPETKING_COMMAND": subprocess.list2cmdline([sys.executable, "-c", "pass"]),
+    }
+    done = subprocess.run(  # noqa: S603  fixed argument list, no shell
+        [
+            system_tool(r"WindowsPowerShell\v1.0\powershell"),
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            windows_job._START_SCRIPT,
+        ],
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert done.stdout.split()[0] == "0", done.stderr
 
 
 @pytest.mark.skipif(os.name != "nt", reason="needs the start flags of Windows")
