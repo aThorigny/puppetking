@@ -118,7 +118,7 @@ Everything written by the session is collected inside your `output` directory (f
 - **`results/pilot_log.txt`**: timestamped log of operational events (version of the game, foreground restoration, OCR service restarts, and mouse loans).
 - **`results/puppetking-files.jsonl`**: list of the files written by each run, used to recognise them when you [clean old runs](disk-space.md).
 - **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
-- **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
+- **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, a second process restores your files once you quit the game; if it could not, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
 
 ## 5. Test an Effect File
 

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import FakeWatcher
+
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
@@ -87,8 +89,10 @@ def test_close_does_not_restore_if_ck3_running(tmp_path, monkeypatch):
     game = Game(
         _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
     )
+    game._watcher = watcher = FakeWatcher(None)
     with pytest.raises(PilotError):
         game.close()
+    assert watcher.events == []  # still on watch
     assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "run"
     assert backups.is_dir()
     assert (backups / "snapshot.json").is_file()
@@ -202,7 +206,67 @@ def test_close_keeps_dlc_load_when_not_created(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def test_watch_ends_after_a_restore_with_anomalies(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guardian.saves_dir / "campaign.ck3", "player")
+    guardian.protect()
+    (guardian.saves_dir / "campaign.ck3").unlink()
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    game._watcher = watcher = FakeWatcher(None)
+    assert game.close().anomalies == ["missing save: campaign.ck3"]
+    assert watcher.events == ["released"]
+
+
 # --- Launch, backup, and mods ------------------------------------------------
+
+
+def test_launch_is_watched_before_any_player_file_changes(tmp_path, monkeypatch, watchers):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    _write(user_dir / "dlc_load.json", "{}")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    fake_start = game_mod.restore_watch.start
+    seen = []
+
+    def start(watch):
+        backup = output / "_guardian_backup" / "snapshot.json"
+        seen.append((backup.is_file(), (user_dir / "dlc_load.json").read_text(encoding="utf-8")))
+        return fake_start(watch)
+
+    def popen(*args, **kwargs):
+        assert watchers[0].events == []
+        raise OSError("executable not found (test)")
+
+    monkeypatch.setattr(game_mod.restore_watch, "start", start)
+    monkeypatch.setattr(game_mod.subprocess, "Popen", popen)
+    with pytest.raises(PilotError):
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    assert seen == [(True, "{}")]
+    assert Path(watchers[0].watch.output) == output
+    assert watchers[0].events == ["released"]  # nothing left to restore
+
+
+@pytest.mark.parametrize("problem", ["not started", "in a job"])
+def test_launch_goes_on_and_says_when_the_watch_is_missing_or_weak(
+    tmp_path, monkeypatch, problem
+):
+    user_dir, output = tmp_path / "ck3", (tmp_path / "output").resolve()
+    guardian = Guardian(user_dir, output / "_guardian_backup")
+    watcher = FakeWatcher(None)
+    watcher.in_job = True
+    answer = None if problem == "not started" else watcher
+    monkeypatch.setattr(game_mod.restore_watch, "start", lambda watch: answer)
+    assert Game._start_watcher(guardian, output) is answer
+    (line,) = (output / "pilot_log.txt").read_text(encoding="utf-8").splitlines()
+    expected = "puppetking restore" if answer is None else "together with this terminal"
+    assert expected in line
 
 
 def test_launch_backs_up_loaded_save_before_starting(tmp_path, monkeypatch):
@@ -415,7 +479,9 @@ def test_launch_missing_mod_closes_game_and_restores_dlc_load(tmp_path, monkeypa
     assert not (output / "_guardian_backup").exists()
 
 
-def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, monkeypatch):
+def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(
+    tmp_path, monkeypatch, watchers
+):
     from puppetking import keys as keys_mod
 
     user_dir = tmp_path / "ck3"
@@ -456,7 +522,9 @@ def test_launch_confirmed_mod_without_dlc_load_removes_file_on_close(tmp_path, m
     assert game.save_date == "1066.9.15"
     assert game._dlc_load_created == dlc_load
     assert dlc_load.is_file()
+    assert watchers[0].events == [4242]
     game.close()
+    assert watchers[0].events == [4242, "released"]
     assert not dlc_load.exists()
     assert not (output / "_guardian_backup").exists()
 

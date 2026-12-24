@@ -83,7 +83,7 @@ A question took 6.7 s, the time of one console command, with one condition as wi
 
 ## What It Touches
 
-- One file `run/puppetking_q_<random>.txt` in the CK3 user directory for each question, deleted as soon as the answer is read. An existing file is never replaced. If your script is killed in the middle of a question, that file can stay: it is safe to delete.
+- One file `run/puppetking_q_<random>.txt` in the CK3 user directory for each question, deleted as soon as the answer is read. An existing file is never replaced. If your script is killed in the middle of a question, that file stays until your files are restored: it is safe to delete.
 - For numbers, a global variable `puppetking_<random>_<n>`, removed in the same file.
 - A question cannot change the game: your text is only written inside a condition or a value, and text that would leave that place is refused.
 - `game.errors()` and the pytest report leave out the `error.log` lines caused by questions. The questions and their answers are in `pilot_log.txt`.

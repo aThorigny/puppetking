@@ -6,16 +6,18 @@ import os
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 
 from puppetking import guardian as guardian_mod
 from puppetking import restore_watch
-from puppetking.guardian import Guardian
-from puppetking.restore_watch import Watch
+from puppetking.guardian import Guardian, ProcessId, backup_id
+from puppetking.restore_watch import Ending, Watch
 
-GAME = 222
+GAME = ProcessId(222, 2.0)
+start = restore_watch.start  # conftest.py replaces it during the tests
 
 
 class World:
@@ -32,24 +34,30 @@ class World:
         self.protect()
         self.settings.write_text("changed by the game", encoding="utf-8")
         (self.saves / "looking_around.ck3").write_text("new", encoding="utf-8")
-        self.alive = {GAME: 2.0}
+        self.alive = {GAME.pid: GAME.start}
         self.script: list = []
+        self.slept = 0.0
         self.other_game = False
-        self.watch = Watch(GAME, 2.0, str(self.user), str(self.backup), str(self.output))
+        self.watch = Watch(str(self.user), str(self.backup), str(self.output))
         monkeypatch.setattr(guardian_mod, "_process_start", self.alive.get)
 
     def protect(self) -> None:
         Guardian(self.user, self.backup).protect()
 
-    def sleep(self, _seconds: float) -> None:
+    def sleep(self, seconds: float) -> None:
+        self.slept += seconds
         if self.script:
             self.script.pop(0)()
 
-    def run(self, *script, released=lambda: False) -> str | None:
+    def log(self) -> str:
+        path = self.output / "pilot_log.txt"
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def run(self, *script, end=lambda: Ending(False, GAME)) -> str | None:
         """``script``: what happens at each pause once the owner is gone."""
         self.script = list(script)
         outcome = restore_watch.run(
-            self.watch, released, lambda: self.other_game, sleep=self.sleep
+            self.watch, end, lambda: self.other_game, sleep=self.sleep
         )
         assert not self.script
         return outcome
@@ -67,11 +75,9 @@ def world(tmp_path, monkeypatch) -> World:
 def test_restores_once_the_owner_and_then_the_game_are_gone(world):
     def game_still_open():
         assert not world.restored
-        assert "restored when the game closes" in (world.output / "pilot_log.txt").read_text(
-            encoding="utf-8"
-        )
+        assert "restored when the game closes" in world.log()
 
-    outcome = world.run(game_still_open, lambda: world.alive.pop(GAME))
+    outcome = world.run(game_still_open, lambda: world.alive.pop(GAME.pid))
     assert outcome.startswith("player files restored")
     assert world.restored
     assert (world.output / "looking_around.ck3").is_file()
@@ -81,41 +87,109 @@ def test_restores_once_the_owner_and_then_the_game_are_gone(world):
 
 def test_does_nothing_when_released(world):
     # The backup is still there when the restore met anomalies: it is not done twice.
-    assert world.run(released=lambda: True) is None
+    assert world.run(end=lambda: Ending(True, GAME)) is None
     assert not world.restored
-    assert not (world.output / "pilot_log.txt").exists()
+    assert world.log() == ""
 
 
 def test_does_nothing_when_the_owner_died_just_after_the_restore(world):
-    def released():
+    def killed():
         (world.backup / "snapshot.json").unlink()
-        return False
+        return Ending(False, GAME)
 
-    assert world.run(released=released) is None
-    assert not (world.output / "pilot_log.txt").exists()
+    assert world.run(end=killed) is None
+    assert world.log() == ""
 
 
 def test_leaves_the_backup_of_a_later_run_alone(world):
-    def released():
+    def killed():
         (world.backup / "snapshot.json").unlink()
         world.protect()
-        return False
+        return Ending(False, GAME)
 
-    assert world.run(released=released) is None
+    assert world.run(end=killed) is None
     assert (world.backup / "snapshot.json").is_file()
 
 
 def test_never_restores_while_another_game_runs(world):
     world.alive.clear()
     world.other_game = True
-    assert "another CK3 is running" in world.run()
+    outcome = world.run()
+    assert "player files not restored" in outcome
+    assert f'puppetking restore "{world.output}"' in outcome
     assert not world.restored
     assert (world.backup / "snapshot.json").is_file()
 
 
+def test_never_restores_when_another_game_starts_during_the_wait_for_the_lock(world, monkeypatch):
+    world.alive.clear()
+    answers = [False, True]
+    outcome = restore_watch.run(
+        world.watch, lambda: Ending(False, GAME), lambda: answers.pop(0), sleep=world.sleep
+    )
+    assert "player files not restored" in outcome
+    assert not world.restored and backup_id(world.backup) is not None
+
+
+def test_unknown_game_restores_after_a_quiet_time(world):
+    assert world.run(end=lambda: Ending(False)).startswith("player files restored")
+    assert world.slept == restore_watch.UNKNOWN_GAME_SECONDS
+
+
+def test_unknown_game_that_shows_up_is_never_taken_for_the_one_of_the_run(world):
+    def appears():
+        world.other_game = True
+
+    outcome = world.run(lambda: None, appears, end=lambda: Ending(False))
+    assert "player files not restored" in outcome
+    assert not world.restored and backup_id(world.backup) is not None
+
+
+def test_a_game_that_had_already_exited_is_not_waited_for(world):
+    world.alive[GAME.pid] = 60.0  # its number is used again
+    outcome = world.run(end=lambda: Ending(False, ProcessId(GAME.pid, None)))
+    assert outcome.startswith("player files restored") and world.slept == 0
+
+
 def test_a_reused_process_id_is_not_the_same_process(world):
-    world.alive[GAME] = 60.0
+    world.alive[GAME.pid] = 60.0
     assert world.run().startswith("player files restored")
+
+
+def test_never_undoes_a_game_played_since_the_one_of_the_run(world):
+    """The script stayed open for long after its game had ended, and was then killed."""
+    world.alive.clear()
+    long_ago = time.time() - 3600
+    outcome = world.run(end=lambda: Ending(False, GAME, long_ago))
+    assert "you may have played since" in outcome
+    assert f'puppetking restore "{world.output}"' in outcome
+    assert not world.restored and backup_id(world.backup) is not None
+    assert "will be restored" not in world.log()
+
+
+def test_restores_when_nothing_changed_since_the_game_ended(world):
+    world.alive.clear()
+    outcome = world.run(end=lambda: Ending(False, GAME, time.time() - 5))
+    assert outcome.startswith("player files restored") and world.restored
+
+
+def test_the_end_of_the_game_is_noted_while_the_owner_lives(monkeypatch):
+    monkeypatch.setattr(restore_watch, "POLL_SECONDS", 0.01)
+    alive = {GAME.pid: GAME.start}
+    monkeypatch.setattr(guardian_mod, "_process_start", alive.get)
+    named = b"game [222, 2.0]\n"
+
+    def owner(game_ends):
+        yield named
+        if game_ends:
+            alive.clear()
+        time.sleep(0.5)
+
+    assert restore_watch._wait_for_owner(owner(False)) == Ending(False, GAME)
+    ending = restore_watch._wait_for_owner(owner(True))
+    assert ending.game == GAME and abs(time.time() - ending.game_ended) < 10
+    assert restore_watch._wait_for_owner([named, b"released\n"]).released
+    assert restore_watch._wait_for_owner([]) == Ending(False)
 
 
 def test_keeps_the_backup_when_something_is_wrong(world):
@@ -149,12 +223,47 @@ def test_start_says_no_when_the_process_cannot_start(world, monkeypatch):
         raise OSError("no")
 
     monkeypatch.setattr(restore_watch.subprocess, "Popen", refuse)
-    assert restore_watch.start(world.watch) is None
+    assert start(world.watch) is None
 
 
 def test_start_says_no_when_the_process_is_not_ready(world, monkeypatch):
     monkeypatch.setattr(restore_watch, "_CODE", "import sys; sys.exit(1)")
-    assert restore_watch.start(world.watch) is None
+    assert start(world.watch) is None
+
+
+def test_start_says_no_when_the_process_never_answers(world, monkeypatch):
+    monkeypatch.setattr(restore_watch, "_CODE", "import sys; sys.stdin.read()")
+    monkeypatch.setattr(restore_watch, "_READY_SECONDS", 0.2)
+    assert start(world.watch) is None
+
+
+def test_start_stays_in_the_job_when_it_cannot_leave(world, monkeypatch):
+    """Windows refuses the first try: the second one says that it belongs to the job."""
+    tries = []
+    real = subprocess.Popen
+
+    def popen(*args, creationflags, **kwargs):
+        tries.append(creationflags)
+        if creationflags & restore_watch.CREATE_BREAKAWAY_FROM_JOB:
+            raise PermissionError("access denied")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(restore_watch, "_CODE", "print('ready', flush=True); input(); input()")
+    monkeypatch.setattr(restore_watch, "in_job", lambda pid: True)
+    monkeypatch.setattr(restore_watch, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(restore_watch.subprocess, "Popen", popen)
+    watcher = start(world.watch)
+    monkeypatch.undo()
+    assert len(tries) == 2 and watcher.in_job and watcher.is_alive()
+    watcher.release()
+    assert not watcher.is_alive()
+    watcher.release()  # harmless
+
+
+def test_the_game_is_named_with_its_start_time():
+    line = f"game [{os.getpid()}, 12.5]\n".encode()
+    assert restore_watch._read_game(line) == ProcessId(os.getpid(), 12.5)
+    assert restore_watch._read_game(b"released\n") is None
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the game module needs Windows")
@@ -174,16 +283,15 @@ def test_real_processes(tmp_path, released):
     )
     game.stdout.readline()
     owner_code = (
-        "import os, sys, time\n"
+        "import sys, time\n"
         "sys.path.insert(0, sys.argv[1])\n"
         "from puppetking import restore_watch as w\n"
-        "game = int(sys.argv[2])\n"
-        "from puppetking.status import _process_start\n"
-        "process = w.start(w.Watch(game, _process_start(game), *sys.argv[3:6]))\n"
-        "print(process is not None, flush=True)\n"
+        "watcher = w.start(w.Watch(*sys.argv[3:6]))\n"
+        "watcher.game_started(int(sys.argv[2]))\n"  # before the word that gets it killed
+        "print(watcher is not None, flush=True)\n"
         "if sys.argv[6] == 'True':\n"
-        "    w.release(process)\n"
-        "    print(process.returncode, flush=True)\n"
+        "    watcher.release()\n"
+        "    print(watcher.process.returncode, flush=True)\n"
         "time.sleep(60)\n"
     )
     src = Path(restore_watch.__file__).resolve().parents[1]

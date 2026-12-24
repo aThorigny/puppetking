@@ -31,12 +31,13 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
-from . import dates, keys, output_files, timing
+from . import dates, keys, output_files, restore_watch, timing
 from .debug_log import DebugLog, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .measured_versions import describe_version
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
+from .status import _append_log
 from .system_tool import system_tool
 
 if TYPE_CHECKING:
@@ -325,6 +326,27 @@ def is_game_running() -> bool:
     return "ck3.exe" in result.stdout.lower()
 
 
+def game_may_be_running() -> bool:
+    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer.
+
+    For the processes that restore the player files with nobody in front of the screen.
+    """
+    for _ in range(3):
+        with suppress(OSError):
+            result = subprocess.run(  # noqa: S603  fixed argument list, no shell
+                [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
+                check=False,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                errors="replace",
+            )
+            if result.returncode == 0:
+                return "ck3.exe" in result.stdout.lower()
+        time.sleep(1)
+    return True
+
+
 def save_date(path: Path) -> str | None:
     """Extract ``meta_date`` from the plaintext header of a non-Ironman save."""
     with open(path, "rb") as f:
@@ -426,6 +448,8 @@ class Game:
         self._error_probe = error_log_probe.ErrorLogProbe(self)
         self._marks_failed = 0  # reloads in a row that could not mark the game
         self.report: Report | None = None
+        # Restores the player files if this process is killed (see restore_watch)
+        self._watcher: restore_watch.Watcher | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
@@ -642,6 +666,7 @@ class Game:
             detect_ocr_language(user_dir) if ocr_language == "auto" else ocr_language
         )
         guardian.protect(loaded_save=save_file)
+        watcher = cls._start_watcher(guardian, output_path)
         dlc_load = user_dir / "dlc_load.json"
         dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
         dlc_created = not dlc_load.exists()
@@ -684,7 +709,11 @@ class Game:
                 elif dlc_load.exists():
                     dlc_load.unlink()
             guardian.discard()
+            if watcher is not None:
+                watcher.release()
             raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+        if watcher is not None:
+            watcher.game_started(proc.pid)
         game = cls(
             proc,
             debug_log,
@@ -694,6 +723,7 @@ class Game:
             console_scancode=console_scancode,
             error_log=error_log,
         )
+        game._watcher = watcher
         game.save_name = save
         game.save_date = initial_date
         game.game_version = installed_version(exe)
@@ -772,6 +802,31 @@ class Game:
             game.close()
             raise
         return game
+
+    @classmethod
+    def _start_watcher(cls, guardian: Guardian, output: Path) -> restore_watch.Watcher | None:
+        """Start the process that restores the player files if this one is killed."""
+        watcher = restore_watch.start(
+            restore_watch.Watch(
+                user_dir=str(guardian.user_dir.resolve()),
+                backup_dir=str(guardian.backup_dir.resolve()),
+                output=str(output),
+            )
+        )
+        if watcher is None:
+            _append_log(
+                output,
+                "the process that restores the player files after a sudden stop did not start: "
+                "if this run is killed, close CK3, then run: "
+                f'python -m puppetking restore "{output}"',
+            )
+        elif watcher.in_job:
+            _append_log(
+                output,
+                "Windows may end the process that restores the player files after a sudden stop "
+                "together with this terminal",
+            )
+        return watcher
 
     def _log(self, msg: str) -> None:
         self.output.mkdir(parents=True, exist_ok=True)
@@ -1984,10 +2039,12 @@ class Game:
     # --- shutdown ------------------------------------------------------------
     def close(self) -> Report:
         """Terminate CK3 and restore all player files through the guardian."""
-        if self.report is not None:
-            return self.report
-        with self._timed("close", "close"):
-            return self._close()
+        if self.report is None:
+            with self._timed("close", "close"):
+                self._close()  # raises when nothing was restored: then the watch goes on
+        if self._watcher is not None:
+            self._watcher.release()
+        return self.report
 
     def _close(self) -> Report:
         if self.mouse is not None:

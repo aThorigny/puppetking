@@ -32,3 +32,21 @@ def test_tasklist_is_started_with_its_full_path(monkeypatch):
     monkeypatch.setattr(game.subprocess, "run", run)
     assert game.is_game_running()
     assert calls[0][0] == system_tool("tasklist")
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        ([(0, "INFO: No tasks are running")], False),
+        ([(0, "ck3.exe   4242 Console")], True),
+        ([(1, ""), (0, "")], False),
+        ([(1, "")] * 3, True),
+    ],
+)
+def test_no_answer_from_windows_may_be_a_running_game(monkeypatch, answers, expected):
+    """A restoration that nobody asked for must be sure that no game is running."""
+    left = [subprocess.CompletedProcess([], code, stdout=text) for code, text in answers]
+    monkeypatch.setattr(game.subprocess, "run", lambda *args, **kwargs: left.pop(0))
+    monkeypatch.setattr(game.time, "sleep", lambda _: None)
+    assert game.game_may_be_running() is expected
+    assert left == []

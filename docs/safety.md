@@ -52,20 +52,32 @@ Only one process restores a backup at a time. It holds a lock, the file `<output
 
 [Live questions](live-questions.md), reloads, and advances while `debug.log` is silent also write a temporary `run/puppetking_q_<random>.txt` or `run/puppetking_date_<token>.txt` file in the user directory, and delete it once answered. They never replace an existing file. The files left there by a run that was stopped are deleted when your files are restored; every other file of `run` is left alone.
 
-## When the Game Is Left Open
+## When Python Is Killed
 
-With [`--ck3-keep-open`](pytest.md#look-around-after-a-failure---ck3-keep-open), the game stays open after a failed test, and your files are restored only when it closes. Closing the terminal at that moment kills Python at once, so Puppet King first starts a second, invisible Python process that does not belong to the terminal:
+Closing a terminal window kills Python at once, so `game.close()` never runs. For that reason, `Game.launch()` starts a second, invisible Python process right after the backup, before it changes any of your files. It does nothing as long as your script is alive:
 
-- If the run ends normally, this process ends with it and does nothing.
-- If the run is killed (terminal closed, stop button of an editor, Task Manager), it waits until you quit the game, then does the same restore as `game.close()`. The result is written to `pilot_log.txt` in the output folder.
-- It restores nothing while another CK3 is running, as `game.close()` does. The backup is then kept: follow the recovery steps below.
-- If this process cannot start, the game is not left open.
+- If the session ends normally, or with Ctrl+C, `game.close()` restores your files and this process ends too.
+- If the script is killed (terminal closed, stop button of an editor, Task Manager), the game stays open: this process never closes it. Once you quit the game, it waits 2 seconds and does the same restore as `game.close()`. Saves you made in the meantime are moved to the output folder too. The result is written to `pilot_log.txt` there.
+- If your script stayed open after its game had ended, and a save or a settings file was changed more than 2 minutes after that end, you may have played since. This process then restores nothing: the backup is kept, and `pilot_log.txt` gives the command that shows what a restoration would change.
+- If the script was killed at the very moment the game was starting, this process may not know which game is yours. It then restores only after 30 seconds without any CK3.
+- It restores nothing while another CK3 is running, as `game.close()` does, or when Windows does not say whether one is. The backup is then kept, `pilot_log.txt` gives the command to run once CK3 is closed, and this process ends.
 
-If Windows shuts down or you sign out while the game is open, this process ends too. The backup is then kept, and the recovery steps below apply.
+[`--ck3-keep-open`](pytest.md#look-around-after-a-failure---ck3-keep-open), which leaves the game open after a failed test, relies on the same process: if it is not running, the game is not left open.
+
+What is not automatic. In these cases, follow the recovery steps below:
+
+- Windows shuts down, you sign out, or the computer stops.
+- Both Python processes are killed.
+- The second process could not start. The session goes on, and `pilot_log.txt` says so.
+- The program that hosts your terminal ends everything it started. Puppet King asks Windows to keep the second process out of that group; when Windows refuses, `pilot_log.txt` says that it may be stopped together with the terminal. Whether this happens with Windows Terminal or the terminal of an editor is not measured `[?]`.
+
+In the real game, this was only tried with `--ck3-keep-open`, once: Python killed while the game was open, files restored after the game closed `[T]` (23 December 2026, CK3 1.21.2). Python killed during a script or an advance is not measured yet `[?]`.
+
+`check_load`, which opens no window and ends by itself, has no such process. The [MCP server](mcp.md) has its own.
 
 ## Recovery After a Crash or Interrupted Script
 
-If your Python script was killed before `game.close()` ran (or if `close()` refused to restore because another CK3 window was open), your backups remain intact in `<output>/_guardian_backup`.
+If your files were restored neither by `game.close()` nor by the [second process](#when-python-is-killed), your backups remain intact in `<output>/_guardian_backup`.
 
 1. Make sure Crusader Kings III is completely closed, and that no other Puppet King script is running, even with another output folder.
 2. See what would be put back. Nothing is changed:
