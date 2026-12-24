@@ -173,7 +173,7 @@ class AgentSession:
             self._queue.put(None)
         if op is not None:
             op.finished.wait(timeout)
-        # Nothing to do for the keeper after a clean close; otherwise it takes over.
+        # There is no keeper left after a clean close; otherwise it takes over.
         if self.keeper is not None:
             self.keeper.abandon()
             self.keeper = None
@@ -266,6 +266,8 @@ class AgentSession:
         for item in found:
             if item.status == "restored":
                 continue
+            if item.status == "restoring":
+                raise SessionError(f"{item.folder.name}: {item.detail}; try again in a moment")
             if item.status == "active":
                 raise SessionError(
                     f"{item.folder.name}: {item.detail}; try again in "
@@ -306,13 +308,20 @@ class AgentSession:
         except BaseException:
             self._end_keeper(folder)
             self.folder = None
-            if [path.name for path in folder.iterdir()] == [keeper_mod.RECORD_NAME]:
+            own = {keeper_mod.RECORD_NAME, keeper_mod.ORDERS_NAME}
+            if {path.name for path in folder.iterdir()} <= own:
                 shutil.rmtree(folder, ignore_errors=True)  # refused before anything happened
             raise
         with self._lock:
             self.game = game
             self._opened = time.monotonic()
-        return {"session": folder.name, "save": save, "date": game.date}
+        result = {"session": folder.name, "save": save, "date": game.date}
+        if self.keeper is not None and self.keeper.tied:
+            result["warning"] = (
+                "if this client or the server stops before close_game, the player's files come "
+                "back only at the next start of the server: tell the person"
+            )
+        return result
 
     def _end_keeper(self, folder: Path) -> None:
         """Dismiss the keeper if the files are restored; otherwise let it do the work."""

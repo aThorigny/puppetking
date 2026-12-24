@@ -57,6 +57,27 @@ def test_launch_then_close_restores_the_player_files(session, user_dir):
         session.close("again")
 
 
+def test_launch_says_when_the_keeper_can_be_stopped_with_the_client(session, monkeypatch):
+    monkeypatch.setattr(keeper.Keeper, "tied", True)
+    assert "next start of the server" in launch(session)["warning"]
+
+
+def test_no_keeper_is_left_after_a_normal_close(session):
+    assert "warning" not in launch(session)
+    folder, process = session.folder, session.keeper._process
+    assert process.is_alive()
+    finish(session.close("test"))
+    assert not process.is_alive() and not list(folder.glob("agent_keeper*"))
+
+
+def test_launch_during_a_restoration_asks_for_a_moment(session, monkeypatch):
+    folder = session.policy.output / "session-1"
+    found = keeper.Leftover(folder, "restoring", "the files are being restored")
+    monkeypatch.setattr(keeper, "recover_all", lambda output, is_running: [found])
+    with pytest.raises(SessionError, match="being restored; try again in a moment"):
+        launch(session)
+
+
 def test_one_operation_at_a_time(session):
     launch(session)
     with pytest.raises(SessionError, match="already running"):
