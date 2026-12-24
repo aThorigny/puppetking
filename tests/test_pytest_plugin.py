@@ -1774,7 +1774,7 @@ def test_collect_only_prints_estimate_and_launches_nothing(pytester, run, fake_g
     pytester.makepyfile(TWO_GAME_TESTS)
     result = run("--run-game", "--ck3-save", "s", "--ck3-series", "bench", "--collect-only")
     result.stdout.fnmatch_lines(
-        ["*[[]bench[]] estimated duration: no estimate for bench (never measured)*"]
+        ["*[[]bench[]] estimated duration: not known yet (needs a passed run)*"]
     )
     assert fake_game == []
     assert not (pytester.path / "puppetking-results").exists()

@@ -394,7 +394,7 @@
           ]
         },
         "no_mod_errors": {
-          "description": "error.log has no line about a file of the mods of this scenario since the game was launched.",
+          "description": "error.log has no line about a file of the mods of this scenario since the game was launched, apart from those that an earlier check of this scenario reported.",
           "type": "boolean",
           "enum": [
             true

@@ -46,8 +46,7 @@ mods = {mods}
 name = "The mod loads without errors"
 expect = [{{ no_mod_errors = true }}]
 
-# "no_mod_errors" looks at everything since the game started: an error made while loading is
-# shown by both steps.
+# Only the errors that were not already shown by the step above count here.
 [[step]]
 name = "30 days pass without errors"
 advance = 30

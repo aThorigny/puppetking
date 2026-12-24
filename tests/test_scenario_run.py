@@ -281,6 +281,74 @@ def test_errors_of_the_mods_only(game, tmp_path):
     assert "1 error(s) in error.log: Unknown effect" in _run(game, source).failure
 
 
+def _first_test(tmp_path) -> str:
+    """The two checks of the file written by ``init``, for a mod with one file."""
+    mod_folder = tmp_path / "user" / "mod" / "my_mod"
+    (mod_folder / "events").mkdir(parents=True)
+    (mod_folder / "events" / "a.txt").write_text("", encoding="utf-8")
+    (mod_folder.parent / "my_mod.mod").write_text('path="mod/my_mod"\n', encoding="utf-8")
+    check = "expect = [{ no_mod_errors = true }]\n"
+    return f'mods = ["mod/my_mod.mod"]\n[[step]]\n{check}[[step]]\nrun = "%s"\n{check}'
+
+
+LOADING = '[12:00:00][E][a.cpp:1]: Unknown effect "bad" in file: "events/a.txt" near line: 2'
+
+
+def test_loading_error_of_a_mod_counts_once(game, tmp_path):
+    source = _first_test(tmp_path) % "observe"
+    game.log = [LOADING]
+    result = _run(game, source)
+    assert result.failure.startswith("1 of 2 checks failed:")
+    assert result.failure.count("Unknown effect") == 1
+    assert [step.status for step in result.steps] == ["failed", "passed"]
+    # Another scenario in the same game says it again: each result stands on its own.
+    assert _run(game, source).failure == result.failure
+
+
+@pytest.mark.parametrize(
+    "later",
+    [LOADING, LOADING.replace("12:00:00", "12:05:00"), LOADING.replace("bad", "worse")],
+    ids=["same line", "same mistake later", "other mistake"],
+)
+def test_new_error_of_a_mod_is_never_hidden(game, tmp_path, later):
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(later))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert result.failure.startswith("2 of 2 checks failed:")
+    assert [step.status for step in result.steps] == ["failed", "failed"]
+    assert "1 error(s) in error.log" in result.steps[1].message
+    assert later in result.steps[1].message
+
+
+def test_each_error_of_a_mod_is_reported_by_one_step(game, tmp_path):
+    source = _first_test(tmp_path) % "observe"
+    source += "[[step]]\nadvance = 30\nexpect = [{ no_mod_errors = true }]\n"
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(LOADING))
+    result = _run(game, source)
+    assert [step.status for step in result.steps] == ["failed", "failed", "passed"]
+    assert not result.ok
+
+
+def test_new_error_is_shown_when_the_first_step_had_none(game, tmp_path):
+    game.log = []
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.append(LOADING))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert [step.status for step in result.steps] == ["passed", "failed"]
+
+
+def test_errors_are_shown_again_when_the_list_changed(game, tmp_path):
+    other = LOADING.replace("bad", "older")
+    game.log = [LOADING]
+    run = game.run
+    game.run = lambda command, **options: (run(command, **options), game.log.insert(0, other))
+    result = _run(game, _first_test(tmp_path) % "observe")
+    assert "older" in result.steps[1].message
+
+
 def test_errors_of_the_mods_while_a_script_runs(game, tmp_path, monkeypatch):
     mod_folder = tmp_path / "user" / "mod" / "my_mod"
     (mod_folder / "events").mkdir(parents=True)

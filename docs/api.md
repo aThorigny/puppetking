@@ -392,7 +392,7 @@ Run one named scenario inside `with Series(...)`. Nested scenarios raise `Runtim
 def estimate(self) -> SeriesEstimate
 ```
 
-Estimate the duration of this series from past runs in its journal, without launching the game. The result has `seconds` (total), `lower_bound` (true when a scenario was never measured), `overhead` (median time outside scenarios, or `None`), `scenarios` (one `ScenarioEstimate` each: `name`, `seconds`, `measurements`, `message`), `message` (for example `about 42 min` or `at least 12 min`) and `lines()`. Rules: [Estimating a Series](timing.md#estimating-a-series).
+Estimate the duration of this series from past runs in its journal, without launching the game. The result has `seconds` (total), `lower_bound` (true when a scenario was never measured), `overhead` (median time outside scenarios, or `None`), `scenarios` (one `ScenarioEstimate` each: `name`, `seconds`, `measurements`, `message`), `message` (for example `about 42 min`, `at least 12 min`, or `not known yet (needs a passed run)` when no scenario was measured) and `lines()`. Rules: [Estimating a Series](timing.md#estimating-a-series).
 
 ### `read_status`
 

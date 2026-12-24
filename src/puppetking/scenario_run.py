@@ -135,6 +135,7 @@ class _Run:
         self.checks = _FileChecks(scenario.path.name)
         self.result = ScenarioResult(scenario)
         self.errors_before = len(game.errors())
+        self.mod_errors_reported: list[str] = []  # by the last no_mod_errors check
         self.reply: str | None = None
 
     def act(self, step: Step) -> None:
@@ -219,7 +220,7 @@ class _Run:
                 folders = [mod_dir(user_dir, mod) for mod in self.scenario.mods]
             except ModDescriptorError as exc:
                 raise _Unreadable(str(exc)) from exc
-            lines = mod_errors(lines, folders, game_files())
+            lines = self._not_reported(mod_errors(lines, folders, game_files()))
         if lines:
             shown = " | ".join(lines[:_MAX_LOG_LINES])
             what = "line(s)" if item.kind == "no_new_errors" else "error(s)"
@@ -228,6 +229,20 @@ class _Run:
             self.checks._failures[-1] = replace(failure, expected="expected none")
         else:
             self.checks.true(True, item.label)
+
+    def _not_reported(self, errors: list[str]) -> list[str]:
+        """Leave out the errors that an earlier check of this scenario already reported.
+
+        ``error.log`` only grows, so an error is known by its place in the list as well as by
+        its text: the same mistake made again later is a new error. If the start of the list is
+        not the same any more, what changed is reported again rather than hidden.
+        """
+        before, self.mod_errors_reported = self.mod_errors_reported, errors
+        return [
+            error
+            for place, error in enumerate(errors)
+            if place >= len(before) or error != before[place]
+        ]
 
     def _open(self, name: str, saves: dict[str, Save]) -> Save:
         if name not in saves:
