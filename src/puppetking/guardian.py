@@ -192,14 +192,19 @@ def record_watcher(backup_dir: Path) -> None:
 
 
 def latest_change(user_dir: Path) -> float:
-    """Return the latest modification time among the files the guardian looks after."""
+    """Return the latest modification time among the files the guardian looks after.
+
+    That of ``save games`` itself counts too: it changes when a save is copied there, renamed,
+    or deleted, which leaves the time of the save as it was.
+    """
     latest = 0.0
-    paths = [user_dir / name for name in ROOT_FILES]
+    saves_dir = user_dir / "save games"
+    paths = [saves_dir, *(user_dir / name for name in ROOT_FILES)]
     with suppress(OSError):
-        paths += list((user_dir / "save games").iterdir())
+        paths += list(saves_dir.iterdir())
     for path in paths:
         with suppress(OSError):
-            if path.is_file():
+            if path == saves_dir or path.is_file():
                 latest = max(latest, path.stat().st_mtime)
     return latest
 
