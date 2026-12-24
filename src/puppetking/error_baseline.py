@@ -114,6 +114,14 @@ def write_baseline(
         "mods": list(mods),
         "errors": [{"signature": group.signature, "count": group.count} for group in groups],
     }
+    try:
+        write_json(target, data)
+    except OSError as exc:
+        raise BaselineError(f"cannot write the baseline {target}: {exc.strerror or exc}") from exc
+
+
+def write_json(target: Path, data: object) -> None:
+    """Write ``data`` in one step: an interrupted write leaves an earlier file as it was."""
     text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
     temporary: str | None = None
     try:
@@ -122,7 +130,7 @@ def write_baseline(
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         os.replace(temporary, target)
-    except OSError as exc:
+    except BaseException:
         if temporary is not None:
             Path(temporary).unlink(missing_ok=True)
-        raise BaselineError(f"cannot write the baseline {target}: {exc.strerror or exc}") from exc
+        raise

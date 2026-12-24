@@ -29,6 +29,7 @@ from . import (
     saves_cli,
     selfcheck,
     support_file,
+    tiger_cli,
 )
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
@@ -451,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     mod_cli.add_commands(subparsers)
     mod_events.add_command(subparsers)
+    tiger_cli.add_command(subparsers)
     args = parser.parse_args(args_in)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
@@ -485,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
         return mod_cli.run_command(args)
     if args.command == "events":
         return mod_events.run_command(args)
+    if args.command == "tiger":
+        return tiger_cli.run_command(args)
     parser.print_help()
     return 0
 

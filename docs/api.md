@@ -1722,6 +1722,12 @@ python -m puppetking events --mod MOD [--json] [--user-dir FOLDER]
 List the events of a mod from its files, without launching the game: identifier, file and line, type, hidden or not, and scope when it is not a character. Returns `0`, `1` when a file could not be read to its end (the others are listed), or `2` when the mod was not found. See [Listing the Events of a Mod](mods.md#listing-the-events-of-a-mod).
 
 ```bash
+python -m puppetking tiger --mod MOD [--mod MOD ...] [--baseline FILE | --save-baseline FILE] [--overwrite] [--all] [--timeout SECONDS] [--user-dir FOLDER]
+```
+
+Check the files of mods with ck3-tiger, a separate program that you install yourself, without launching the game; with `--baseline`, show only the remarks that are not in the record. The program is found through the `PUPPETKING_TIGER` environment variable (its full path), then in `PATH`. Returns `0` when the check ran, `1` when `--baseline` is given and a new remark is an `error` or a `fatal`, `2` when the check could not run, or `130` after Ctrl+C. See [Checking the Mod Files with ck3-tiger](mods.md#checking-the-mod-files-with-ck3-tiger).
+
+```bash
 python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]
 ```
 
