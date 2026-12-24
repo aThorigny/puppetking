@@ -28,6 +28,14 @@ from .scenario import (
     load_scenario,
 )
 from .scenario_run import ScenarioResult, run_scenario
+from .tiger import (
+    TigerCheck,
+    TigerError,
+    check_before_launch,
+    launch_lines,
+    launch_record,
+    stop_reasons,
+)
 from .trace import LogPlace, LogSilence, find_silences, read_commands
 
 if TYPE_CHECKING:
@@ -112,6 +120,9 @@ def run_files(
     failure_save: bool = True,
     user_dir: str | Path | None = None,
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    tiger: bool = True,
+    tiger_baseline: str | Path | None = None,
+    tiger_stop: bool = False,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -119,6 +130,11 @@ def run_files(
 
     Returns ``0`` when every scenario passed (or, with ``check_only``, is valid), ``1``
     when one failed, or ``2`` when a file was refused, in which case nothing was launched.
+
+    Before the first launch, ck3-tiger checks the mods of all the scenarios if it is installed
+    and ``tiger`` is true. ``tiger_baseline`` is a record of known remarks. With
+    ``tiger_stop``, nothing is launched (``2``) after a new ``error`` or ``fatal`` remark, or
+    when a mod could not be checked against the record.
     """
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -139,6 +155,11 @@ def run_files(
     from .game import Game, PilotError, launch_user_dir
 
     try:
+        record = launch_record(skip=not tiger, baseline=tiger_baseline, stop=tiger_stop)
+    except TigerError as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_INVALID
+    try:
         folder_in_use, _ = launch_user_dir(user_dir, options)
     except (PilotError, ValueError) as exc:
         err.write(f"{exc}\nThe game was not launched.\n")
@@ -154,6 +175,24 @@ def run_files(
     if not ready:
         err.write("The game was not launched.\n")
         return EXIT_INVALID
+
+    # Once for all the scenarios: a mistake is known before the first launch.
+    check = None
+    if tiger:
+        check = check_before_launch(
+            lambda: folder_in_use,
+            [mod for scenario in scenarios for mod in scenario.mods],
+            record=record,
+            say=lambda line: _write_line(out, line),
+        )
+    if check is not None:
+        for line in launch_lines(check, user_dir=user_dir):
+            _write_line(out, line)
+        reasons = stop_reasons(check) if tiger_stop else []
+        if reasons:
+            err.write(f"Stopped by --tiger-stop: {'; '.join(reasons)}\n")
+            err.write("The game was not launched.\n")
+            return EXIT_INVALID
 
     from .series import Series
 
@@ -173,6 +212,7 @@ def run_files(
                 out,
                 user_dir,
                 console_scancode,
+                check.only(scenario.mods) if check is not None and scenario.mods else None,
             )
             try:
                 with series.scenario(name):
@@ -228,6 +268,7 @@ class _Runner:
         out: TextIO,
         user_dir: str | Path | None,
         console_scancode: int,
+        tiger: TigerCheck | None,
     ) -> None:
         self.scenario = scenario
         self.output = output
@@ -237,7 +278,11 @@ class _Runner:
         self.user_dir = user_dir
         self.console_scancode = console_scancode
         self.info = RunInfo(
-            puppetking_version=__version__, save=save, start_date=None, end_date=None
+            puppetking_version=__version__,
+            save=save,
+            start_date=None,
+            end_date=None,
+            tiger=tiger,
         )
         self.record = TestRecord(nodeid=scenario.path.name, outcome="error", duration=0.0)
 

@@ -1518,6 +1518,9 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
 | `--ck3-fail-on-errors` | Fail a test that adds lines to the game's `error.log`. |
 | `--ck3-fail-on-mod-loading-errors` | Fail the run (exit code 1) when `error.log` lines written while loading name a file of a mod given with `--ck3-mods`. See [Testing a Mod with pytest](pytest.md#game-errors). |
+| `--ck3-no-tiger` | Do not check the mod files with ck3-tiger, if it is installed, before the launch. See [Checking Before Each Launch](mods.md#checking-before-each-launch). |
+| `--ck3-tiger-baseline FILE` | Show only the ck3-tiger remarks that are not in this record, saved by `python -m puppetking tiger`. |
+| `--ck3-tiger-stop` | Do not launch the game when ck3-tiger has a new `error` or `fatal` remark, or could not check. Needs `--ck3-tiger-baseline`. |
 | `--ck3-isolation {none,reload}` | `reload` reloads the starting save before every test that uses `game`, as if each one were marked [`fresh_save`](#starting-a-test-from-the-starting-save-fresh_save). Default `none`: only marked tests are reloaded. |
 | `--ck3-retries N` | Try a failed game test again, up to `N` times, each time from the starting save (needs the screen extra). A test that then passes is flaky, and the run still fails. Default: `0`. See [Testing a Mod with pytest](pytest.md#try-a-failed-test-again---ck3-retries). |
 | `--ck3-allow-flaky` | Do not fail the run because of flaky tests. |
@@ -1680,10 +1683,10 @@ python -m puppetking support-file FOLDER [--user-dir FOLDER]
 Write `puppetking-support.zip` in the current folder (`puppetking-support-2.zip` if it exists, and so on) with the text files that explain a problem, from the output folder of a run and the logs of the game. User name, computer name, folders and webhook addresses are hidden; no save or image is included, and nothing is sent. Returns `0` when the file was written, or `1` otherwise, for example while the run is still going on. See [How do I report a problem?](faq.md#how-do-i-report-a-problem).
 
 ```bash
-python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save]
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save] [--no-tiger] [--tiger-baseline FILE] [--tiger-stop]
 ```
 
-Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
+Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. If ck3-tiger is installed, it then checks the files of the mods: see [Checking Before Each Launch](mods.md#checking-before-each-launch). Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
 python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--overwrite]

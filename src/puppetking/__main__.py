@@ -298,6 +298,25 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="do not save the game when a scenario fails",
     )
+    run.add_argument(
+        "--no-tiger",
+        action="store_true",
+        help="do not check the mod files with ck3-tiger before the launch",
+    )
+    run.add_argument(
+        "--tiger-baseline",
+        default=None,
+        metavar="FILE",
+        help="only show the ck3-tiger remarks that are not in FILE, saved by the tiger command",
+    )
+    run.add_argument(
+        "--tiger-stop",
+        action="store_true",
+        help=(
+            "do not launch the game when ck3-tiger has a new remark that is an error or a "
+            "fatal, or could not check (needs --tiger-baseline)"
+        ),
+    )
 
 
 def run_scenarios(args: argparse.Namespace) -> int:
@@ -315,6 +334,9 @@ def run_scenarios(args: argparse.Namespace) -> int:
             failure_save=not args.no_failure_save,
             user_dir=args.user_dir,
             console_scancode=args.console_scancode,
+            tiger=not args.no_tiger,
+            tiger_baseline=args.tiger_baseline,
+            tiger_stop=args.tiger_stop,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")

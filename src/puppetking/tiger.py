@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -95,13 +95,17 @@ class ModCheck:
 
 @dataclass(frozen=True)
 class TigerCheck:
-    """What ck3-tiger said of some mods. ``problem`` is set when none could be checked."""
+    """What ck3-tiger said of some mods. ``problem`` is set when none could be checked.
+
+    ``installed`` is ``False`` when ck3-tiger was not found on this computer.
+    """
 
     mods: tuple[ModCheck, ...] = ()
     tiger_version: str | None = None
     game_version: str | None = None
     notes: tuple[str, ...] = ()
     problem: str | None = None
+    installed: bool = True
 
     def only(self, descriptors: Iterable[str]) -> TigerCheck:
         """The same check, with only the mods of ``descriptors``."""
@@ -552,3 +556,92 @@ def describe(check: TigerCheck, limit: int | None = SHOWN) -> list[str]:
     if left:
         lines += ["", f"... and {left} more."]
     return lines
+
+
+# --- Before a launch of the game ---------------------------------------------------------
+
+
+def launch_record(
+    *, skip: bool, baseline: str | Path | None, stop: bool, prefix: str = "--"
+) -> Record | None:
+    """Read the record of a launch. Raises :class:`TigerError` for options that cannot work.
+
+    ``prefix`` starts the names of the options in the messages: ``--`` or ``--ck3-``.
+    """
+    if stop and skip:
+        raise TigerError(f"{prefix}tiger-stop and {prefix}no-tiger cannot be used together")
+    if stop and not baseline:
+        raise TigerError(
+            f"{prefix}tiger-stop needs {prefix}tiger-baseline FILE, a record saved with: "
+            "python -m puppetking tiger --save-baseline FILE"
+        )
+    return read_record(baseline) if baseline and not skip else None
+
+
+def check_before_launch(
+    user_dir: Callable[[], Path],
+    descriptors: Iterable[str],
+    *,
+    record: Record | None,
+    say: Callable[[str], None],
+) -> TigerCheck | None:
+    """Check the mods of a launch, or return ``None`` without any mod.
+
+    Never prevents the launch: whatever goes wrong is in ``problem``, of the check or of a
+    mod. Only Ctrl+C goes through. ``say`` receives a line before a check that takes time.
+    """
+    mods = list(descriptors)
+    if not mods:
+        return None
+    try:
+        program = find_program()
+        if program is None:
+            return TigerCheck(problem=NOT_FOUND, installed=False)
+        say("Checking the mod files with ck3-tiger...")
+        return check_mods(program, user_dir(), mods, record=record)
+    except TigerError as exc:
+        return TigerCheck(problem=str(exc))
+    except Exception as exc:  # noqa: BLE001 - an optional check never breaks a launch
+        return TigerCheck(problem=f"{type(exc).__name__}: {exc}")
+
+
+def _quoted(text: str) -> str:
+    return f'"{text}"' if re.search(r"[^\w./\\:-]", text) else text
+
+
+def launch_lines(
+    check: TigerCheck, *, user_dir: str | Path | None, prefix: str = "--"
+) -> list[str]:
+    """Lines for the terminal: the check, and how to see only the new remarks next time."""
+    if not check.installed:
+        return [f"Mod files not checked: {check.problem} ({prefix}no-tiger hides this line)"]
+    lines = describe(check)
+    if check.problem is not None:
+        return [f"WARNING: {lines[0]}"]
+    unknown = [mod.descriptor for mod in check.mods if mod.problem is None and not mod.in_record]
+    if unknown and all(mod.in_record is None for mod in check.mods):
+        named = "".join(f" --mod {_quoted(name)}" for name in unknown)
+        folder = f" --user-dir {_quoted(str(user_dir))}" if user_dir is not None else ""
+        lines += [
+            "",
+            "To see only the new remarks next time, save these once, then add "
+            f"{prefix}tiger-baseline tiger-record.json:",
+            f"  python -m puppetking tiger{named}{folder} --save-baseline tiger-record.json",
+        ]
+    return [*lines, ""]
+
+
+def stop_reasons(check: TigerCheck) -> list[str]:
+    """Why the game must not be launched, for a user who asked to stop on new mistakes."""
+    if check.problem is not None:
+        return [check.problem]
+    reasons = []
+    for mod in check.mods:
+        if mod.problem is not None:
+            reasons.append(f"{mod.descriptor} was not checked: {_one_line(mod.problem)}")
+        elif not mod.in_record:
+            reasons.append(f"{mod.descriptor} is not in the record")
+        elif mod.new_serious:
+            noun = "remark" if mod.new_serious == 1 else "remarks"
+            reasons.append(f"{mod.descriptor} has {mod.new_serious} new {noun} (error or fatal)")
+    return reasons

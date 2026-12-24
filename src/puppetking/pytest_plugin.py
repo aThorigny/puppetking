@@ -36,6 +36,14 @@ It adds the ``game`` and ``fresh_save`` markers, a ``game`` fixture and these op
 ``--ck3-fail-on-mod-loading-errors``
     Fail the run when ``error.log`` lines written while loading name a file of a
     mod given with ``--ck3-mods``.
+``--ck3-no-tiger``
+    Do not check the mod files with ck3-tiger, if it is installed, before the launch.
+``--ck3-tiger-baseline FILE``
+    Only show the ck3-tiger remarks that are not in this record, saved by
+    ``python -m puppetking tiger``.
+``--ck3-tiger-stop``
+    Do not launch the game when ck3-tiger has a new remark that is an error or a fatal,
+    or could not check the mods.
 ``--ck3-isolation {none,reload}``
     ``reload`` reloads the starting save before every game test, as if each one
     were marked ``fresh_save``. ``none`` (default) reloads only marked tests.
@@ -119,6 +127,15 @@ from puppetking.report import (
 )
 from puppetking.report_html import write_html_report
 from puppetking.run_results import RESULTS_FILE, error_line, write_results
+from puppetking.tiger import (
+    Record,
+    TigerCheck,
+    TigerError,
+    check_before_launch,
+    launch_lines,
+    launch_record,
+    stop_reasons,
+)
 from puppetking.trace import LogPlace, LogSilence, StepCamera, StepCollector
 from puppetking.user_folder import folder_argument
 
@@ -183,6 +200,8 @@ class _SessionState:
     ended: set[str] = field(default_factory=set)  # attempts not cut short by Ctrl+C
     kept_open: keep_open.KeptOpen | None = None
     earlier_reports: list[tuple[str, int, pytest.TestReport]] = field(default_factory=list)
+    tiger_record: Record | None = None
+    tiger: TigerCheck | None = None
 
 
 _STATE_KEY: pytest.StashKey[_SessionState] = pytest.StashKey()
@@ -1055,6 +1074,7 @@ class _RunCollector:
             run_info.isolation = session.config.getoption("--ck3-isolation")
             run_info.kept_open = state.kept_open
             run_info.mods = list(state.mods)
+            run_info.tiger = state.tiger
             run_info.stopped = _run_was_stopped(session, state)
             run_info.retries = session.config.getoption("--ck3-retries")
             run_info.reload_count = len(reloads)
@@ -1393,6 +1413,30 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     group.addoption(
+        "--ck3-no-tiger",
+        action="store_true",
+        default=False,
+        help="do not check the mod files with ck3-tiger before the launch",
+    )
+    group.addoption(
+        "--ck3-tiger-baseline",
+        default=None,
+        metavar="FILE",
+        help=(
+            "only show the ck3-tiger remarks that are not in FILE, saved by "
+            "'python -m puppetking tiger', relative to the rootdir"
+        ),
+    )
+    group.addoption(
+        "--ck3-tiger-stop",
+        action="store_true",
+        default=False,
+        help=(
+            "do not launch the game when ck3-tiger has a new remark that is an error or a "
+            "fatal, or could not check (needs --ck3-tiger-baseline)"
+        ),
+    )
+    group.addoption(
         "--ck3-isolation",
         choices=ISOLATION_MODES,
         default="none",
@@ -1518,7 +1562,9 @@ def pytest_configure(config: pytest.Config) -> None:
         if _results_path(config).is_dir():
             raise pytest.UsageError("--ck3-results takes a file, not a folder")
         config.stash[_STATE_KEY] = _SessionState(
-            save=save, mods=tuple(config.getoption("--ck3-mods"))
+            save=save,
+            mods=tuple(config.getoption("--ck3-mods")),
+            tiger_record=_tiger_record(config),
         )
         if not hasattr(config, "workerinput") and not getattr(config.option, "collectonly", False):
             collector = _RunCollector(config)
@@ -1527,6 +1573,20 @@ def pytest_configure(config: pytest.Config) -> None:
             if needed and not config.getoption("setuponly", False):
                 config.pluginmanager.register(_AttemptRunner(collector), name="puppetking-attempts")
         _warn_about_reruns(config)
+
+
+def _tiger_record(config: pytest.Config) -> Record | None:
+    """The record of ``--ck3-tiger-baseline``; a usage error before any launch if it is wrong."""
+    baseline = config.getoption("--ck3-tiger-baseline")
+    try:
+        return launch_record(
+            skip=config.getoption("--ck3-no-tiger"),
+            baseline=config.rootpath / baseline if baseline else None,
+            stop=config.getoption("--ck3-tiger-stop"),
+            prefix="--ck3-",
+        )
+    except TigerError as exc:
+        raise pytest.UsageError(str(exc)) from None
 
 
 def pytest_report_header(config: pytest.Config) -> str | None:
@@ -1780,6 +1840,43 @@ def _record_junit_properties(request: pytest.FixtureRequest, state: _SessionStat
         record("ck3_save", re.split(r"[\\/]", state.save or "")[-1])
 
 
+def _check_mod_files(
+    config: pytest.Config,
+    state: _SessionState,
+    mods: tuple[str, ...],
+    user_dir: Path | None,
+    options: tuple[str, ...],
+) -> None:
+    """Check the mods with ck3-tiger; may end the session with ``--ck3-tiger-stop``."""
+    if config.getoption("--ck3-no-tiger"):
+        return
+
+    def folder_in_use() -> Path:
+        from puppetking.game import launch_user_dir
+
+        return launch_user_dir(user_dir, options)[0]
+
+    state.tiger = check_before_launch(
+        folder_in_use,
+        mods,
+        record=state.tiger_record,
+        say=lambda line: _write_line(config, f"\n{line}"),
+    )
+    if state.tiger is None:
+        return
+    for line in launch_lines(state.tiger, user_dir=user_dir, prefix="--ck3-"):
+        _write_line(config, line)
+    reasons = stop_reasons(state.tiger) if config.getoption("--ck3-tiger-stop") else []
+    if reasons:
+        state.launch_error = f"stopped by --ck3-tiger-stop: {'; '.join(reasons)}"
+        state.guardian_unavailable = "the game did not start"
+        state.game_version = _installed_version()
+        pytest.exit(
+            f"Stopped by --ck3-tiger-stop: {'; '.join(reasons)}. The game was not launched.",
+            returncode=2,
+        )
+
+
 @pytest.fixture(scope="session")
 def game(
     request: pytest.FixtureRequest,
@@ -1812,6 +1909,7 @@ def game(
     scancode = pytestconfig.getoption("--ck3-console-scancode")
     if scancode != DEFAULT_CONSOLE_SCANCODE:
         extra["console_scancode"] = scancode
+    _check_mod_files(pytestconfig, state, state.mods, ck3_user_dir, tuple(ck3_options))
     try:
         running = Game.launch(
             ck3_save, output=ck3_output, mods=ck3_mods, options=ck3_options, **extra
