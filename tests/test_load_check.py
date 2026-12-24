@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 import puppetking
+from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
+from puppetking import leftovers
 from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
 from puppetking.guardian import Report, lock_path
@@ -39,7 +41,7 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, P
     _write(exe, "")
     output = tmp_path / "out"
     monkeypatch.setattr(load_check_mod, "find_exe", lambda: exe)
-    monkeypatch.setattr(load_check_mod, "find_user_dir", lambda: user_dir)
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setattr(load_check_mod, "is_game_running", lambda: False)
     clock = [0.0]  # fake clock: sleeping advances it, so polling loops end at once
 
@@ -280,6 +282,30 @@ def test_check_load_another_instance_after_launch_skips_restore(tmp_path, monkey
 
     assert settings.read_text(encoding="utf-8") == "modified-during-run"
     assert (output / "_guardian_backup").exists()
+
+
+def test_check_load_restores_nothing_when_windows_cannot_tell_if_ck3_runs(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    settings = user_dir / "pdx_settings.txt"
+    _write(settings, "original-settings")
+    answers = iter([False])
+
+    def running():
+        for answer in answers:
+            return answer
+        raise PilotError("cannot tell whether Crusader Kings III is running")
+
+    monkeypatch.setattr(load_check_mod, "is_game_running", running)
+    _patch_popen(
+        monkeypatch,
+        user_dir=user_dir,
+        debug_text=_HISTORY_OK_LOG,
+        on_wait=lambda: _write(settings, "modified-during-run"),
+    )
+    with pytest.raises(PilotError, match="cannot tell .* player files not restored"):
+        check_load(output=output)
+    assert settings.read_text(encoding="utf-8") == "modified-during-run"
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
 
 
 def test_check_load_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
@@ -629,3 +655,57 @@ def test_check_load_timeout_has_its_own_error(tmp_path, monkeypatch):
     _patch_popen(monkeypatch, user_dir=user_dir, timeout_once=True)
     with pytest.raises(load_check_mod.LoadTimeout, match="player files restored"):
         check_load(output=output, timeout=1)
+
+
+@pytest.mark.parametrize("variable", [False, True])
+def test_check_load_refuses_a_folder_the_game_would_not_use(tmp_path, monkeypatch, variable):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+    other = tmp_path / "other"
+    other.mkdir()
+    if variable:
+        monkeypatch.setenv("CK3_USER_DIR", str(other))
+    options = () if variable else (f"-userdir={other}/",)
+    with pytest.raises(PilotError) as caught:
+        check_load(output=output, options=options)
+    assert str(other) in str(caught.value) and str(user_dir) in str(caught.value)
+    assert calls == [] and not output.exists()
+
+
+def test_check_load_refuses_a_missing_user_dir(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+    with pytest.raises(PilotError, match="not found"):
+        check_load(output=output, user_dir=tmp_path / "missing")
+    assert calls == [] and not (tmp_path / "missing").exists()
+
+
+def test_check_load_refuses_while_another_run_has_files_to_put_back(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG)
+    earlier = guardian_mod.Guardian(user_dir, tmp_path / "earlier" / "_guardian_backup")
+    earlier.protect()
+    with pytest.raises(PilotError, match="were not put back"):
+        check_load(output=output)
+    assert calls == [] and not output.exists()
+
+    # A folder made for one launch holds no file of the player.
+    assert check_load(output=output, temporary_user_dir=True).history_done
+    assert len(list(leftovers.folder().glob("*.json"))) == 1
+    earlier.restore(earlier.backup_dir.parent)
+    assert check_load(output=output).history_done
+    assert list(leftovers.folder().glob("*.json")) == []
+
+
+def test_check_load_says_where_a_kept_backup_is(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    campaign = user_dir / "save games" / "campaign.ck3"
+    _write(campaign, "campaign")
+    _patch_popen(
+        monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG, on_wait=campaign.unlink
+    )
+    report = check_load(output=output).report
+    assert report.anomalies == ["missing save: campaign.ck3"] and report.unrestored == []
+    backup = output.resolve() / "_guardian_backup"
+    log = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert f"the backup is kept in {backup}" in log

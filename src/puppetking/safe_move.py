@@ -29,12 +29,24 @@ def fingerprint(path: Path) -> tuple[int, int]:
     return (st.st_size, st.st_mtime_ns)
 
 
+def name_taken(path: Path) -> bool:
+    """True when something has this name, even a broken link.
+
+    Unlike ``os.path.lexists``, raises ``OSError`` when that cannot be known.
+    """
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def free_name(path: Path) -> Path:
     """Return the first ``<stem>_kept<N><suffix>`` next to ``path`` that does not exist."""
     n = 1
     while True:
         candidate = path.with_name(f"{path.stem}_kept{n}{path.suffix}")
-        if not os.path.lexists(candidate):
+        if not name_taken(candidate):
             return candidate
         n += 1
 
@@ -43,7 +55,7 @@ def _read_record(folder: Path) -> dict[str, tuple[int, int]]:
     try:
         data = json.loads((folder / SAVES_RECORD).read_text(encoding="utf-8"))
         return {str(name): (int(size), int(mtime)) for name, (size, mtime) in data.items()}
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
         return {}
 
 
@@ -107,7 +119,7 @@ def move_file(src: Path, dest: Path) -> Path | None:
     place, a kept file gets its name back, and the call can be repeated.
     """
     kept: Path | None = None
-    if os.path.lexists(dest) and not is_run_save(dest):
+    if name_taken(dest) and not is_run_save(dest):
         kept = free_name(dest)
         os.rename(dest, kept)
     try:
@@ -118,8 +130,8 @@ def move_file(src: Path, dest: Path) -> Path | None:
                 raise
             _copy_to_other_drive(src, dest)
     except BaseException:
-        if kept is not None and not os.path.lexists(dest):
-            with suppress(OSError):
+        with suppress(OSError):
+            if kept is not None and not name_taken(dest):
                 os.rename(kept, dest)
         raise
     return kept

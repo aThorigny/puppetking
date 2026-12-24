@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import stat
+import threading
 import time
 from pathlib import Path
 
@@ -57,6 +60,25 @@ def test_guardian_reports_modified_player_save(tmp_path):
 
     report = guardian.restore(tmp_path / "output")
     assert report.anomalies == ["save modified without backup: my_campaign.ck3"]
+
+
+def test_guardian_refuses_a_save_folder_on_a_missing_drive(tmp_path):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "pdx_settings.txt", "settings")
+    drive = tmp_path / "drive"
+    try:
+        (user_dir / "save games").symlink_to(drive, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account may not create links")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    with pytest.raises(NotADirectoryError, match="cannot be opened"):
+        guardian.protect()
+    assert not (tmp_path / "backups").exists()
+
+    _write(drive / "campaign.ck3", "player")  # the drive is back
+    guardian.protect()
+    assert guardian.restore(tmp_path / "output").moved == []
+    assert (drive / "campaign.ck3").read_text(encoding="utf-8") == "player"
 
 
 def test_guardian_resumes_from_snapshot(tmp_path):
@@ -249,6 +271,28 @@ def test_guardian_replaces_a_save_typed_by_an_earlier_run(tmp_path):
     assert [p.name for p in output.glob("*.ck3")] == ["Typed.ck3"]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_a_save_made_after_the_run_is_not_taken_for_one_of_its_saves(tmp_path, late):
+    user_dir, output = tmp_path / "ck3", tmp_path / "output"
+    typed = user_dir / "save games" / "Typed.ck3"
+    guardian = Guardian(user_dir, tmp_path / "backups_first")
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    _write(typed, "first")
+    guardian.keep_replaced = late  # the player may have written it since
+    assert guardian.restore(output, commands=["save Typed"]).moved == [output / "Typed.ck3"]
+    guardian.discard()
+
+    guardian = Guardian(user_dir, tmp_path / "backups_second")
+    guardian.protect()
+    _write(typed, "second")
+    report = guardian.restore(output, commands=["save Typed"])
+    assert (output / "Typed.ck3").read_text(encoding="utf-8") == "second"
+    assert report.kept == ([output / "Typed_kept1.ck3"] if late else [])
+    if late:
+        assert report.kept[0].read_text(encoding="utf-8") == "first"
+
+
 def test_guardian_restores_the_rest_when_a_new_save_cannot_be_moved(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     autosave = user_dir / "save games" / "autosave.ck3"
@@ -359,6 +403,17 @@ def test_a_run_may_write_its_own_save_again(protected):
 
 
 # --- restoring after the player has played again --------------------------------
+def test_a_save_with_almost_the_name_of_a_copied_one_is_refused(tmp_path):
+    saves = tmp_path / "ck3" / "save games"
+    for name in ("strasse", "stra\u00dfe", "autosave"):
+        _write(saves / f"{name}.ck3", "player")
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect(saves / "strasse.ck3")
+    assert guardian.why_not_save("save strasse") is None
+    assert guardian.why_not_save("save autosave") is None
+    assert "no backup" in guardian.why_not_save("save stra\u00dfe")
+
+
 def test_resume_keeps_what_the_player_did_since_the_crash(tmp_path):
     user_dir = tmp_path / "ck3"
     output = tmp_path / "output"
@@ -445,6 +500,82 @@ def test_a_file_that_cannot_be_restored_does_not_stop_the_others(tmp_path, monke
     assert "could not restore autosave_1.ck3" in report.anomalies[0]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_a_file_that_cannot_be_looked_at_does_not_stop_the_others(tmp_path, monkeypatch, late):
+    user_dir = tmp_path / "ck3"
+    saves = user_dir / "save games"
+    names = ("autosave_1.ck3", "autosave_2.ck3")
+    for name in (*names, "campaign.ck3"):
+        _write(saves / name, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    for name in (*names, "new_1.ck3", "new_2.ck3"):
+        _write(saves / name, "written by the run")
+    refused = ("autosave_1.ck3", "campaign.ck3", "new_1.ck3")
+
+    def _refusing(real):
+        def look(self, **kwargs):
+            if self.parent == saves and self.name in refused:
+                raise PermissionError(13, "access denied")
+            return real(self, **kwargs)
+
+        return look
+
+    if late:
+        guardian = Guardian.resume(user_dir, tmp_path / "backups")
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", _refusing(Path.stat))
+        for method in ("exists", "is_file"):  # as from Python 3.14 on: no error, only False
+            real = getattr(Path, method)
+            patch.setattr(
+                Path,
+                method,
+                lambda self, real=real: self.name not in refused and real(self),
+            )
+        planned = guardian.preview().anomalies
+        report = guardian.restore(tmp_path / "output")
+    assert (saves / "autosave_2.ck3").read_text(encoding="utf-8") == "player"
+    assert [path.name for path in report.moved] == ["new_2.ck3"]
+    assert report.restored == ["autosave_2.ck3"]
+    assert planned == report.anomalies and len(planned) == 3
+    assert all("access denied" in text for text in planned)
+    assert all(any(name in text for text in planned) for name in refused)
+    report = guardian.restore(tmp_path / "output")  # the file can be read again
+    assert report.anomalies == []
+    assert (saves / "autosave_1.ck3").read_text(encoding="utf-8") == "player"
+
+
+def test_a_file_that_cannot_be_looked_at_stops_the_backup(tmp_path, monkeypatch):
+    saves = tmp_path / "ck3" / "save games"
+    _write(saves / "campaign.ck3", "player")
+    real = os.stat
+
+    def _stat(path, *args, **kwargs):
+        if os.fspath(path) == str(saves / "campaign.ck3"):
+            raise PermissionError(13, "access denied")
+        return real(path, *args, **kwargs)
+
+    # Left out of the snapshot, it would be taken for a save of the run afterwards.
+    monkeypatch.setattr(os, "stat", _stat)
+    with pytest.raises(PermissionError):
+        Guardian(tmp_path / "ck3", tmp_path / "backups").protect()
+
+
+def test_a_damaged_list_of_run_saves_does_not_stop_the_restoration(tmp_path):
+    user_dir, output = tmp_path / "ck3", tmp_path / "output"
+    autosave = user_dir / "save games" / "autosave.ck3"
+    _write(autosave, "player")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect()
+    _write(autosave, "written by the run")
+    _write(user_dir / "save games" / "new.ck3", "new")
+    _write(output / "new.ck3", "older")
+    _write(output / "puppetking-saves.json", '{"new.ck3": [1e999, 1]}')
+    report = guardian.restore(output)
+    assert report.anomalies == [] and report.kept == [output / "new_kept1.ck3"]
+    assert autosave.read_text(encoding="utf-8") == "player"
+
+
 # --- a save of a subfolder ------------------------------------------------------
 @pytest.mark.parametrize("resumed", [False, True])
 @pytest.mark.parametrize("changed", [(), ("top",), ("sub",), ("top", "sub")])
@@ -476,6 +607,25 @@ def test_a_save_of_a_subfolder_and_an_autosave_both_come_back(tmp_path, name, ch
     assert sorted(kept) == ([f"{k} written by the run" for k in sorted(changed)] if resumed else [])
 
 
+def test_find_save_accepts_only_what_resume_can_put_back(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    saves = guardian.saves_dir
+    _write(saves / "old" / "campaign.ck3", "player")
+    _write(tmp_path / "drive" / "campaign.ck3", "player")
+    names = ["old/campaign", "old/../old/campaign", str(saves / "old" / "campaign")]
+    with contextlib.suppress(OSError):  # this account may not create links
+        (saves / "linked").symlink_to(tmp_path / "drive", target_is_directory=True)
+        names.append("linked/campaign")
+    for name in names:
+        found = guardian.find_save(name)
+        assert found is not None and found.name == "campaign.ck3" and found.parent.parent == saves
+        guardian.protect(loaded_save=found)
+        assert found in Guardian.resume(guardian.user_dir, guardian.backup_dir)._copies
+        guardian.discard()
+    for name in ("../campaign", "old/../../campaign", str(tmp_path / "drive" / "campaign")):
+        assert guardian.find_save(name) is None
+
+
 def test_only_a_save_of_a_subfolder_has_its_copy_elsewhere(tmp_path):
     user_dir = tmp_path / "ck3"
     saves = user_dir / "save games"
@@ -486,8 +636,9 @@ def test_only_a_save_of_a_subfolder_has_its_copy_elsewhere(tmp_path):
     def copies(name: str) -> set[str]:
         guardian = Guardian(user_dir, tmp_path / f"backups {name.replace('/', ' ')}")
         guardian.protect(loaded_save=saves / f"{name}.ck3")
-        found = guardian.backup_dir.rglob("*")
-        return {p.relative_to(guardian.backup_dir).as_posix() for p in found if p.is_file()}
+        found = [p for p in guardian.backup_dir.rglob("*") if p.is_file()]
+        guardian.discard()
+        return {p.relative_to(guardian.backup_dir).as_posix() for p in found}
 
     usual = {"snapshot.json", "root/pdx_settings.txt", "save games/autosave.ck3"}
     assert copies("campaign") == usual | {"save games/campaign.ck3"}
@@ -540,6 +691,28 @@ def test_protect_waits_for_the_deletion_of_an_earlier_backup(tmp_path, monkeypat
     guardian.protect()
 
 
+def test_the_backup_of_a_read_only_file_is_deleted(tmp_path, monkeypatch):
+    settings = tmp_path / "ck3" / "pdx_settings.txt"
+    _write(settings, "settings")
+    settings.chmod(stat.S_IREAD)
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    guardian.protect()
+    copy = tmp_path / "backups" / "root" / "pdx_settings.txt"
+    seen = []
+    real_rmtree = guardian_mod.shutil.rmtree
+
+    def _rmtree(path, **kwargs):  # only Windows needs the copy to be writable
+        seen.append(bool(copy.stat().st_mode & stat.S_IWRITE))
+        real_rmtree(path, **kwargs)
+
+    monkeypatch.setattr(guardian_mod.shutil, "rmtree", _rmtree)
+    guardian.restore(tmp_path / "output")
+    assert guardian.discard()
+    assert seen == [True] and not (tmp_path / "backups").exists()
+    assert not settings.stat().st_mode & stat.S_IWRITE  # the player's file stays as it was
+    settings.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
 def test_discard_deletes_the_snapshot_first(tmp_path, monkeypatch):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     _write(tmp_path / "ck3" / "pdx_settings.txt", "mine")
@@ -579,6 +752,43 @@ def test_discard_tries_again_while_the_snapshot_is_being_read(tmp_path, monkeypa
     assert not guardian.backup_dir.exists()
 
 
+def test_a_save_is_refused_when_windows_cannot_tell_two_names_apart(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "stra\u00dfe.ck3", "my campaign")
+    _write(user_dir / "save games" / "strasse.ck3", "loaded")
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    guardian.protect(user_dir / "save games" / "strasse.ck3")
+    assert guardian.why_not_save("save strasse") is None
+
+    def refused(one, other):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(guardian_mod.os.path, "samefile", refused)
+    assert "has no backup" in guardian.why_not_save("save strasse")
+
+
+@pytest.mark.parametrize("name", ["save games", "dlc_load.json"])
+def test_the_other_files_come_back_when_windows_refuses_to_look_at_one(tmp_path, monkeypatch, name):
+    user_dir, output = tmp_path / "ck3", tmp_path / "out"
+    _write(user_dir / "pdx_settings.txt", "before")
+    _write(user_dir / "save games" / "mine.ck3", "mine")
+    guardian = Guardian(user_dir, output / "backup")
+    guardian.protect()
+    _write(user_dir / "pdx_settings.txt", "changed by the run")
+    look = guardian_mod._mode
+
+    def refuses_one(path):
+        if path == user_dir / name:
+            raise PermissionError("access denied")
+        return look(path)
+
+    monkeypatch.setattr(guardian_mod, "_mode", refuses_one)
+    report = guardian.restore(output)
+    assert report.restored == ["pdx_settings.txt"]
+    assert len(report.anomalies) == 1 and "access denied" in report.anomalies[0]
+    assert (user_dir / "save games" / "mine.ck3").read_text(encoding="utf-8") == "mine"
+
+
 def test_a_replaced_file_never_leaves_the_output_folder(tmp_path):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "out" / "backups")
     settings = tmp_path / "ck3" / "pdx_settings.txt"
@@ -610,3 +820,28 @@ def _date_prefix() -> str:
     """Read in the source: the module needs Windows."""
     source = Path(guardian_mod.__file__).with_name("error_log_probe.py")
     return re.search(r'^FILE_PREFIX = "(.+)"$', source.read_text(encoding="utf-8"), re.M).group(1)
+
+
+def test_a_failed_launch_waits_for_the_process_that_watches_over_the_backup(tmp_path, monkeypatch):
+    """Otherwise ``record_watcher`` could write ``snapshot.json`` again in a deleted backup."""
+    guard = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guard.user_dir / "dlc_load.json", "{}")
+    guard.protect()
+    began, still_there = threading.Event(), []
+    write = guardian_mod._write_snapshot
+
+    def slowly(backup_dir, data):
+        if threading.current_thread() is watcher:
+            began.set()
+            time.sleep(0.3)
+            still_there.append((backup_dir / "snapshot.json").is_file())
+        write(backup_dir, data)
+
+    monkeypatch.setattr(guardian_mod, "_write_snapshot", slowly)
+    watcher = threading.Thread(target=guardian_mod.record_watcher, args=(guard.backup_dir,))
+    watcher.start()
+    assert began.wait(10)
+    assert guard.undo_mod_list() is None
+    watcher.join(10)
+    assert still_there and all(still_there), "deleted by the failed launch"
+    assert not guard.backup_dir.exists()

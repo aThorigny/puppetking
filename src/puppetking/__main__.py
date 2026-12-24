@@ -1,24 +1,41 @@
 """Command-line entry point for Puppet King.
 
 These commands launch the game: ``run``, once for each scenario file, ``record``, once
-to record a new one, ``errors`` and ``find-mod``, to load mods, and ``mcp``, when the
-connected AI agent asks for it.
+to record a new one, ``selfcheck``, once to check that everything works, ``errors`` and
+``find-mod``, to load mods, and ``mcp``, when the connected AI agent asks for it.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import platform
 import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__, cleanup_cli, compare_runs, game, mod_cli, restore_cli
+from . import (
+    __version__,
+    cleanup_cli,
+    compare_runs,
+    game,
+    init_cli,
+    leftovers,
+    mod_cli,
+    mod_events,
+    restore_cli,
+    saves_cli,
+    selfcheck,
+    support_file,
+)
+from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
+from .guardian import same_folder
 from .measured_versions import describe_version, version_notice
+from .user_folder import folder_argument
 
 if TYPE_CHECKING:
     from .timing import StepRecord
@@ -36,11 +53,22 @@ def _keyboard_layout_name() -> str:
     return "unknown"
 
 
-def run_doctor(out: TextIO | None = None) -> int:
+def _saves_line(user_dir: Path) -> tuple[str, str, str]:
+    try:
+        saves = saves_cli.list_saves(user_dir)
+    except OSError as exc:
+        return "NOTICE", "saves", f"cannot be listed ({exc.strerror or type(exc).__name__})"
+    usable = saves_cli.usable_count(saves)
+    detail = f"{usable} usable out of {len(saves)} (python -m puppetking saves lists them)"
+    return "OK" if usable else "NOTICE", "saves", detail
+
+
+def run_doctor(out: TextIO | None = None, user_dir: Path | None = None) -> int:
     """Print environment diagnostics without launching CK3.
 
     Returns ``0`` when ``ck3.exe`` and the user directory exist (even if
-    optional screen/OCR dependencies are absent), or ``1`` otherwise.
+    optional screen/OCR dependencies are absent), or ``1`` otherwise. ``user_dir`` is
+    looked at instead of the usual user directory.
     """
     stream = sys.stdout if out is None else out
     missing_required = False
@@ -61,10 +89,12 @@ def run_doctor(out: TextIO | None = None) -> int:
             missing_required = True
             emit("MISSING", "ck3.exe", f"{exe} (set CK3_EXE to override)")
 
-    user_dir = game.find_user_dir()
+    chosen = user_dir is not None
+    user_dir = user_dir or game.find_user_dir()
     try:
         user_dir_ok = user_dir.is_dir()
     except OSError as exc:
+        user_dir_ok = False
         missing_required = True
         emit("MISSING", "user directory", f"{user_dir} (access denied: {exc})")
     else:
@@ -72,7 +102,19 @@ def run_doctor(out: TextIO | None = None) -> int:
             emit("OK", "user directory", str(user_dir))
         else:
             missing_required = True
-            emit("MISSING", "user directory", f"{user_dir} (set CK3_USER_DIR to override)")
+            emit("MISSING", "user directory", f"{user_dir} (start the game once to create it)")
+    if os.environ.get("CK3_USER_DIR") and not chosen:
+        usual = game.default_user_dir()
+        if not same_folder(user_dir, usual):
+            emit(
+                "NOTICE",
+                "CK3_USER_DIR",
+                f"names {user_dir}, but the game uses {usual} by default: a launch needs "
+                "--user-dir (user_dir in Python, --ck3-user-dir with pytest) as well",
+            )
+
+    if user_dir_ok:
+        emit(*_saves_line(user_dir))
 
     shortcuts_path = exe.parent.parent / "game" / "gui" / "shortcuts.shortcuts"
     try:
@@ -88,8 +130,16 @@ def run_doctor(out: TextIO | None = None) -> int:
     version = game.installed_version(exe)
     emit("NOTICE" if version_notice(version) else "INFO", "CK3 version", describe_version(version))
 
-    running = game.is_game_running()
-    emit("INFO", "ck3.exe running", "yes" if running else "no")
+    try:
+        emit("INFO", "ck3.exe running", "yes" if game.is_game_running() else "no")
+    except game.PilotError as exc:
+        emit("NOTICE", "ck3.exe running", f"unknown: {exc}")
+    stopped = leftovers.find().leftovers
+    for item in stopped:
+        status = "NOTICE" if item.process is None else "INFO"
+        emit(status, "files to put back", item.problem)
+    if not stopped:
+        emit("INFO", "files to put back", "none")
     emit("INFO", "keyboard layout", _keyboard_layout_name())
 
     for dist_name, module_name in _OPTIONAL_DEPS:
@@ -184,6 +234,23 @@ def run_status(folder: str, out: TextIO | None = None, err: TextIO | None = None
     return 0
 
 
+def _add_launch_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--user-dir",
+        type=folder_argument,
+        default=None,
+        metavar="FOLDER",
+        help="existing CK3 user folder to use instead of the one in Documents",
+    )
+    parser.add_argument(
+        "--console-scancode",
+        type=scancode_argument,
+        default=DEFAULT_CONSOLE_SCANCODE,
+        metavar="CODE",
+        help=SCANCODE_HELP,
+    )
+
+
 def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
     from .scenario_cli import DEFAULT_OUTPUT, DEFAULT_SERIES
 
@@ -216,11 +283,9 @@ def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="OPTION",
-        help=(
-            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
-            "(repeat for several)"
-        ),
+        help="extra game option, written with '=' (repeat for several)",
     )
+    _add_launch_options(run)
     run.add_argument(
         "--series",
         default=DEFAULT_SERIES,
@@ -247,6 +312,8 @@ def run_scenarios(args: argparse.Namespace) -> int:
             series_name=args.series,
             check_only=args.check,
             failure_save=not args.no_failure_save,
+            user_dir=args.user_dir,
+            console_scancode=args.console_scancode,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")
@@ -283,11 +350,9 @@ def _add_record_parser(subparsers: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="OPTION",
-        help=(
-            "extra game option, written with '=', e.g. --option=-userdir=C:/ck3-test/user/ "
-            "(repeat for several)"
-        ),
+        help="extra game option, written with '=' (repeat for several)",
     )
+    _add_launch_options(rec)
     rec.add_argument("--overwrite", action="store_true", help="replace the file if it exists")
 
 
@@ -304,6 +369,8 @@ def run_record(args: argparse.Namespace) -> int:
             options=args.option,
             output=args.output,
             overwrite=args.overwrite,
+            user_dir=args.user_dir,
+            console_scancode=args.console_scancode,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")
@@ -339,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             "Check CK3 paths, keyboard layout, and optional dependencies without launching the game"
         ),
     )
+    _add_launch_options(selfcheck.add_command(subparsers))
     est = subparsers.add_parser(
         "estimate",
         help="Estimate a series duration from past runs (never launches the game)",
@@ -369,22 +437,32 @@ def main(argv: list[str] | None = None) -> int:
         help="Show the progress of a running series from its output folder",
     )
     sta.add_argument("folder", metavar="FOLDER", help="series output folder (holds status.json)")
+    saves_cli.add_command(subparsers)
+    init_cli.add_command(subparsers)
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
     compare_runs.add_command(subparsers)
     cleanup_cli.add_commands(subparsers)
     restore_cli.add_commands(subparsers)
+    support_file.add_command(subparsers)
     subparsers.add_parser(
         "mcp",
         help="Let an AI agent drive a session through the Model Context Protocol (stdio)",
     )
     mod_cli.add_commands(subparsers)
+    mod_events.add_command(subparsers)
     args = parser.parse_args(args_in)
     for stream in (sys.stdout, sys.stderr):
         with suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
     if args.command == "doctor":
         return run_doctor()
+    if args.command == "saves":
+        return saves_cli.run_command(args)
+    if args.command == "init":
+        return init_cli.run_command(args)
+    if args.command == "selfcheck":
+        return selfcheck.run_command(args)
     if args.command == "estimate":
         return run_estimate(args.series, args.scenario, args.journal)
     if args.command == "status":
@@ -401,8 +479,12 @@ def main(argv: list[str] | None = None) -> int:
         return cleanup_cli.run_command(args)
     if args.command == "restore":
         return restore_cli.run_command(args)
+    if args.command == "support-file":
+        return support_file.run_command(args, run_doctor)
     if args.command in ("errors", "find-mod"):
         return mod_cli.run_command(args)
+    if args.command == "events":
+        return mod_events.run_command(args)
     parser.print_help()
     return 0
 

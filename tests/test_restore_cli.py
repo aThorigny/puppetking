@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from puppetking import guardian as guardian_mod
-from puppetking import restore_cli
+from puppetking import leftovers, restore_cli
 from puppetking.guardian import Guardian, lock_path, record_watcher
 from puppetking.restore_lock import file_lock
 
@@ -145,6 +145,11 @@ def test_anomalies_keep_the_backup(stopped):
     assert stopped.snapshot.is_file()
     assert stopped.text("save games/autosave.ck3") == "player"
 
+    # Once is enough: a second time would undo what the player did since.
+    stopped.write("save games/autosave.ck3", "played since")
+    for options in ((), ("--apply",)):
+        stopped.assert_refused(*options, match="already put back")
+
 
 def test_a_missing_copy_is_an_anomaly_and_the_other_files_come_back(stopped):
     stopped.write("pdx_settings.txt", "changed by the run")
@@ -161,6 +166,14 @@ def test_a_missing_copy_is_an_anomaly_and_the_other_files_come_back(stopped):
 def test_refused_while_the_game_runs(stopped, options):
     stopped.game_running = True
     stopped.assert_refused(*options, match="Crusader Kings III is running")
+
+
+def test_refused_when_windows_cannot_tell_if_the_game_runs(stopped, monkeypatch):
+    def unknown(_self):
+        raise RuntimeError("cannot tell whether Crusader Kings III is running")
+
+    monkeypatch.setattr(Stopped, "game_running", property(unknown), raising=False)
+    stopped.assert_refused("--apply", match="cannot tell")
 
 
 def test_refused_when_the_game_starts_just_before_the_restoration(stopped, monkeypatch):
@@ -201,6 +214,61 @@ def test_refused_while_the_owner_or_its_watcher_is_alive(stopped, alive, role, w
     # The same number, given later to another program.
     stopped.edit(**{role: {"pid": alive.pid, "start": start - 100}})
     assert stopped.command("--apply")[0] == 0
+
+
+def _other_session(stopped: Stopped, tmp_path: Path, process) -> Guardian:
+    """A session with another output folder, driven by ``process``."""
+    records = leftovers.folder()
+    own = {path: path.read_bytes() for path in records.glob("*.json")}
+    for path in own:
+        path.unlink()  # a session cannot start otherwise
+    other = Guardian(stopped.user, tmp_path / "other" / "_guardian_backup")
+    other.protect()
+    (record,) = records.glob("*.json")
+    start = guardian_mod._process_start(process.pid)
+    data = json.loads(record.read_text(encoding="utf-8"))
+    data["session"] = {"pid": process.pid, "start": start}
+    record.write_text(json.dumps(data), encoding="utf-8")
+    for path, content in own.items():
+        path.write_bytes(content)
+    return other
+
+
+@pytest.mark.parametrize("options", [(), ("--apply",)])
+def test_refused_while_a_session_with_another_output_is_alive(stopped, tmp_path, alive, options):
+    _other_session(stopped, tmp_path, alive)
+    stopped.assert_refused(*options, match=f"process {alive.pid}")
+    stopped.assert_refused(*options, match=str(tmp_path / "other"))
+    alive.kill()
+    alive.wait()
+    assert stopped.command(*options)[0] == 0
+
+
+def test_refused_when_another_session_starts_just_before(stopped, tmp_path, alive, monkeypatch):
+    resume = Guardian.resume
+
+    def session_starts(*args):
+        monkeypatch.setattr(restore_cli.Guardian, "resume", resume)
+        _other_session(stopped, tmp_path, alive)
+        return resume(*args)
+
+    monkeypatch.setattr(restore_cli.Guardian, "resume", session_starts)
+    stopped.assert_refused("--apply", match=f"process {alive.pid}")
+
+
+def test_refused_while_a_session_is_starting(stopped):
+    with leftovers.locked(0):
+        stopped.assert_refused("--apply", match="try again in a moment")
+    assert stopped.command("--apply")[0] == 0
+
+
+def test_refused_when_the_record_of_a_session_cannot_be_read(stopped):
+    path = leftovers.folder() / "damaged.json"
+    path.write_text("{", encoding="utf-8")
+    stopped.assert_refused("--apply", match=str(path))
+    path.unlink()
+    assert stopped.command("--apply")[0] == 0
+    assert list(leftovers.folder().glob("*.json")) == []
 
 
 def test_protect_and_record_watcher_write_who_they_are(tmp_path):

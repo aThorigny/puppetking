@@ -203,3 +203,15 @@ def test_script_encoding_cannot_be_changed_by_a_name(tmp_path):
 )
 def test_suffix_of(name, suffix):
     assert suffix_of(Path(name)) == suffix
+
+
+def test_a_script_keeps_the_folder_and_the_key_of_this_computer_but_a_scenario_does_not():
+    header = Header("gold", "MySave", user_dir="C:/my tests/user", console_scancode=0x2B)
+    script = render(Path("gold.py"), header, [Entry("observe")])
+    assert "user_dir='C:/my tests/user', console_scancode=0x2b) as game:" in script
+    compile(script, "gold.py", "exec")
+    scenario = render(TOML, header, [Entry("observe")])
+    assert "user" not in scenario.split("[[step]]")[0].split("name =")[1]
+    assert "scancode" not in scenario
+    usual = render(Path("gold.py"), Header("gold", "MySave"), [Entry("observe")])
+    assert "scancode" not in usual and "user_dir" not in usual

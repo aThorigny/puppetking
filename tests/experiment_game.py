@@ -14,6 +14,33 @@ from puppetking import dates
 START = "1066.9.15"
 
 
+class Refused(RuntimeError):
+    """Stands for ``MouseRefused``, which can only be imported on Windows."""
+
+    def __init__(self, refusal: str) -> None:
+        super().__init__(f"mouse loan refused: {refusal}")
+        self.refusal = refusal
+
+
+class FakeMouse:
+    """Each item of ``waits`` is what one wait gives: free or not, or an error."""
+
+    policy = "shared"
+
+    def __init__(self) -> None:
+        self.waits: list[bool | BaseException] = []
+        self.asked: list[tuple[float, float]] = []
+
+    def wait_until_free(
+        self, timeout: float, idle: float, *, stop: Callable[[], object] | None = None
+    ) -> bool:
+        self.asked.append((timeout, idle))
+        answer = self.waits.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer and not (stop is not None and stop())
+
+
 class FakeGame:
     """Gold grows by a random amount each day.
 
@@ -32,6 +59,7 @@ class FakeGame:
         self.reloads = 0
         self.fail_on_reload: dict[int, BaseException] = {}
         self.exited = False
+        self.mouse = FakeMouse()
         self.process = SimpleNamespace(
             args=["ck3.exe", "-disable_ai"], poll=lambda: 1 if self.exited else None
         )

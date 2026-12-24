@@ -4,13 +4,14 @@ name: Release
 # - Pull request: build and check only, nothing is published.
 # - Published GitHub release: upload to PyPI (environment "pypi").
 # - Manual run: upload to TestPyPI (environment "testpypi").
+# - Nothing is published before the unit tests pass on the same commit, whatever its branch.
 # - On a published release, the build fails if the tag does not match the package version.
 # - On a published release, the wheel and the sdist are also signed with Sigstore and attached to the GitHub release with their .sigstore.json bundles.
 # Uploads use trusted publishing (OIDC): no token is stored in the repository.
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
   release:
     types: [published]
   workflow_dispatch:
@@ -19,6 +20,31 @@ permissions:
   contents: read
 
 jobs:
+  # The CI workflow already tests pull requests, main and release/**. A release can be made from
+  # any tag, so its commit is tested here again, on the oldest and the newest Python.
+  test:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.14"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev dependencies
+        run: python -m pip install -e .[dev]
+
+      - name: Run unit tests
+        run: python -m pytest -q
+
   build:
     runs-on: ubuntu-latest
 
@@ -37,7 +63,7 @@ jobs:
           python -m pip install --only-binary :all: --require-hashes -r requirements/release.txt
 
       - name: Build sdist and wheel
-        run: python -m build
+        run: python -m build --no-isolation
 
       - name: Check release tag matches package version
         if: github.event_name == 'release'
@@ -95,7 +121,7 @@ jobs:
 
   publish-testpypi:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'aThorigny/puppetking'
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -118,7 +144,7 @@ jobs:
 
   publish-pypi:
     if: github.event_name == 'release' && github.repository == 'aThorigny/puppetking'
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     environment:
       name: pypi

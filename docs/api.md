@@ -31,6 +31,7 @@ def launch(
     ocr_language: str = "auto",
     series: Series | None = None,
     cleanup: CleanupPolicy | None = None,
+    user_dir: str | Path | None = None,
 ) -> Game
 ```
 
@@ -38,7 +39,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `save` | *(required)* | Save filename inside `save games`, without `.ck3`. Kinds `00` (text) and `02` (zipped text, pause-menu saves) are read directly; kind `01` (binary autosave of a game run without `-debug_mode`) is accepted and its starting date is read with a date probe after loading; kind `03` (Ironman) and unmeasured kinds are refused (`[T]` CK3 1.21.1.1, 20 December 2026). See [docs/measured-facts.md](measured-facts.md#save-files-t) (Save Files). |
+| `save` | *(required)* | Save filename inside `save games`, without `.ck3`; it can be in a subfolder, or be a full path inside `save games`. A save elsewhere is refused with `PilotError`. Kinds `00` (text) and `02` (zipped text, pause-menu saves) are read directly; kind `01` (binary autosave of a game run without `-debug_mode`) is accepted and its starting date is read with a date probe after loading; kind `03` (Ironman) and unmeasured kinds are refused (`[T]` CK3 1.21.1.1, 20 December 2026). See [docs/measured-facts.md](measured-facts.md#save-files-t) (Save Files). |
 | `output` | *(required)* | Output directory for produced saves, `pilot_log.txt`, and `captures/`. Must not be inside `save games`. |
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). |
@@ -50,8 +51,11 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 | `cleanup` | `None` | A [`CleanupPolicy`](#cleanup): delete or compress files of old runs in `output` before the launch. A cleanup that fails is written to `pilot_log.txt` and never stops the run. |
+| `user_dir` | `None` | Existing CK3 user folder to use instead of the one in Documents. The game is launched with `-userdir=<user_dir>/` (`[T]` CK3 1.21.1.1), and the starting save, logs, mods, and guardian backups come from that folder. Cannot be combined with a `-userdir=` option. |
 
-Raises `ValueError` for an unknown `mouse_policy` or invalid `console_scancode`, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
+The launch is refused when the game and Puppet King would not use the same user folder: a `-userdir=` option that names another folder than the one in use, or `CK3_USER_DIR` set to another folder than the default one without `user_dir` or `-userdir=`. Links are followed and case is ignored.
+
+Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists although the files of that run were put back, or was made by an earlier version, or `PilotError` if a pre-launch safety check fails (including [files left by an earlier run](safety.md#files-left-by-an-earlier-run), and kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
 ### `Game` Attributes
 
@@ -99,9 +103,11 @@ def run(self, command: str, timeout: float = 15) -> None
 
 Type a command into the console and wait for confirmation.
 
-Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` with `probe=True` (and therefore appears in `report.md` marked `(probe)`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 6 s each `[T]`). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
+Confirmation always comes from `console_history.txt` (flushed immediately). If `command` matches the last non-empty line already in the history, CK3 does not rewrite `console_history.txt`: Puppet King first sends a neutral separator (`effect debug_log_date = yes`, or `effect debug_log_date=yes` when repeating that probe) so the command is confirmed through `console_history.txt` like any other. The separator is also recorded in `history` with `probe=True` (and therefore appears in `report.md` marked `(probe)`). A repeated command therefore waits up to twice `timeout` and costs two console commands (about 3 s each for 70 characters `[T]`, less for a shorter one). The separator has only been measured in a loaded game (`[?]` outside a loaded game, to be verified, issue #97).
 
 Raises `ValueError` if `command` is empty or contains a character that the console cannot take (line break, tab, other control or invisible character, emoji), or `PilotError` on timeout or process exit.
+
+When a command does not arrive exactly as written, `PilotError` says what the game received, and the command is not sent a second time. Before the next command, Puppet King clears everything that may be left on the console line. `run("save ...")` is refused until another command is confirmed, because what is left could change the name of the save; [`Game.save`](#gamesave) first sends a harmless command by itself. Before `save`, the line is always cleared in full, in case somebody typed in the console.
 
 A command that could overwrite one of your own saves raises `PilotError` and is not sent: `save` without a name (the game would choose the file), with a path, or with the name of a save that already exists in `save games` without a backup, or written in another way than `save <name>`; `autosave` and `pause_and_save_on` (the game would choose the file). Whether the console takes `;` as a separator is not measured `[?]`, so each part around a `;` is checked as a command, and a `save` must be alone on its line; a `;` in the text of an effect stays allowed. To save on a given date, use [`Game.advance_to`](#gameadvance_to) then `Game.save`. The loaded save and the autosaves have a backup, and a run may write its own saves again. Prefer [`Game.save`](#gamesave).
 
@@ -120,6 +126,10 @@ If `command` was sent N times through `run`, wait for the N-th `Running console 
 **Held-back `debug.log` lines.** While the game is paused, CK3 holds back some `debug.log` lines (`AI.Enabled`, `effect ...`, `run <file>`, and the reply of `save <name>`) until something else writes to the file; sending `effect debug_log_date = yes` flushes them within 2 s (`[T]` CK3 1.21.1.1). If the command line or its reply has not appeared after 2 s (and time remains within `timeout`), `response()` sends at most one `effect debug_log_date = yes` probe (or `effect debug_log_date=yes` when awaiting that probe) and waits the rest of `timeout`. The probe is recorded in `history` with `probe=True` (and appears in `report.md` marked `(probe)`), and its own reply is not awaited (it stays held back until the next command `[T]`).
 
 A leading `console_success: ` is removed (`Game ticked 1 days.`); any other reply line, such as a warning or an error, is returned as it is. Raises `LogTimeout` if a line does not appear within `timeout` seconds (noting whether a probe was sent), or `PilotError` if the probe command is not confirmed.
+
+**Silent `debug.log`.** CK3 can stop writing its normal lines to `debug.log`, usually for the rest of the session, while the game goes on and still confirms its commands (`[T]`, see [measured facts](measured-facts.md)). `response()` then raises `LogSilent`, a subclass of `LogTimeout` (both in `puppetking.debug_log`). It does so only when `console_history.txt` shows both the command and the probe sent after it, and `debug.log` does not show the probe at least 20 s later. A paused game writes that line within 2 s `[T]`, so neither a pause nor a slow computer is taken for a silence; with a `timeout` too short to tell (under about 25 s), you get a plain `LogTimeout`; a game that is closed, or that does not receive its commands, raises `PilotError`. The first time, the whole `timeout` is waited. Once the silence is known, `response()` sends its probe at once and fails within 5 s of its confirmation, or gives the reply if `debug.log` is written again. If the lines it had missed came in the meantime, the log was only late: it waits for the whole `timeout` again.
+
+The reply is lost: **launch the game again for tests that read console replies.** A reload does not bring the log back `[T]`. Dates, saves, [live questions](#live-questions), and `error.log` still work. The silence has also been seen with open event windows (`[?]` whether they cause it).
 
 #### `Game.errors`
 
@@ -157,7 +167,7 @@ Read the running game without writing a save. See the guide [Asking the Running 
 | `values` | Several numbers from one file. Each entry of `wanted` is a value, or a `(scope, value)` pair. |
 | `explain` | An `Explanation`: one answer per condition of a pasted trigger, or of a list of conditions. |
 
-`timeout` is the longest wait for the answer, in seconds. All raise `ValueError` before sending anything when the text is not a condition, a value, or a scope, and `LiveQueryError` when the game gives no clear answer; `explain` only does so when the game answers nothing at all. Each call is one timing record of kind `run`; its commands are recorded in `history` with `probe=True`.
+`timeout` is the longest wait for the answer, in seconds. All raise `ValueError` before sending anything when the text is not a condition, a value, or a scope, and `LiveQueryError` when the game gives no clear answer; `explain` only does so when the game answers nothing at all. They read `error.log` only, so they still work when `debug.log` is [silent](#gameresponse). Each call is one timing record of kind `run`; its commands are recorded in `history` with `probe=True`.
 
 `Explanation` is a sequence of answers, each with `condition`, `result` (`True`, `False`, or `None` without a clear answer) and `error`. It has `ok` (the game's answer to the whole trigger, or `None`), `error` (why `ok` is `None`), `scope`, `blocking` (the false conditions) and `unknown`. `str()` gives one line per condition. `bool()` gives `ok`, and raises `ValueError` when it is `None`.
 
@@ -169,7 +179,7 @@ def advance(self, days: int, timeout: float | None = None) -> None
 
 Advance `days` in-game days while paused via `tick_day`. Works in observe mode (measured `[T]`, CK3 1.21.1.1). Raises `ValueError` if `days < 1`.
 
-Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). During a long advance with the AI on, CK3 can stop writing its normal lines to `debug.log` for good while the game goes on (`[T]`, see [measured facts](measured-facts.md)). When a probe gets no answer there within 30 s, Puppet King asks the date through a temporary `run/puppetking_date_<token>.txt` file, answered in `error.log`, until `debug.log` shows the command of the last question (older lines that the game held back, with older dates, are never used). The question covers dates that cannot all be true at once, and any answer other than exactly one is an error, so a date is never guessed. The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` with `probe=True` (and therefore appear in `report.md` marked `(probe)`).
+Advances of 10 days or fewer are not probed and return once `tick_day` is confirmed: only the next console command is guaranteed to see the new date (a screenshot taken right after may still fall while the advance is running). That command is typed at the earliest 0.5 s per day after `tick_day`, between 1 and 5 s, so that the days have passed. For longer advances (`days > 10`), if `self.date` is `None`, a probe is sent before `tick_day` to read the starting date and `advance` then populates `self.date`. Once `tick_day` is confirmed, Puppet King polls `debug.log` with `effect debug_log_date = yes` (alternating with `effect debug_log_date=yes`) until the target date is reached or exceeded (recording the actual date read). During a long advance with the AI on, CK3 can stop writing its normal lines to `debug.log` for good while the game goes on (`[T]`, see [measured facts](measured-facts.md)). When a probe gets no answer there within 30 s, Puppet King asks the date through a temporary `run/puppetking_date_<token>.txt` file, answered in `error.log`, until `debug.log` shows the command of the last question (older lines that the game held back, with older dates, are never used). The question covers dates that cannot all be true at once, and any answer other than exactly one is an error, so a date is never guessed. The `timeout` (default `120 + days` seconds when `None`) starts once `tick_day` is confirmed and may be exceeded by one probe. If waiting fails for any reason, `self.date` is set to `None` before the exception is re-raised. The probe commands are recorded in `self.history` with `probe=True` (and therefore appear in `report.md` marked `(probe)`).
 
 During the wait, `advance` fails early with `PilotError` after 90 s (`_STALL_AFTER`) instead of waiting for the full `timeout` in two stall cases:
 
@@ -213,7 +223,7 @@ When the budget is used up, it raises `WaitTimeout`, a subclass of both `PilotEr
 
 The whole wait is one timing record of kind `wait` (label `wait_until <message>`, `days` = days advanced); the advances inside it are not recorded separately. The commands it sends, probes included, are recorded in `self.history` and therefore appear in `report.md`.
 
-Cost: two console commands per step (`tick_day` and a probe), each about 6 to 7 s when measured, so about 12 to 14 s per step and 6 to 7 minutes for 30 steps of 1 day; measured on 18 December 2026 with `expect_text`: about 14 s per one-day step, capture and OCR included `[T]`. Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
+Cost: two console commands per step (`tick_day` and a probe), so about 14 s per one-day step when measured with `expect_text` on 18 December 2026, capture and OCR included `[T]`. Commands are typed faster since then, about 5 s less for each: about 5 s per step, or 2 to 3 minutes for 30 steps of 1 day, is expected, not measured yet `[?]`. Raise `step_days` when the condition stays true once it happens (for example a flag or a character state, not a window that may close) or when one-day precision is not needed: `step_days=5` divides the cost by about 5.
 
 #### `Game.expect_text`
 
@@ -237,7 +247,7 @@ game.expect_text("My Event", within_days=30)
 
 Before anything is sent to the game, it raises `PilotError` if `game.screen` is `None` or if the `screen` extra is not installed (`pip install "puppetking[screen]"`). On timeout, it raises `WaitTimeout` whose message also gives the last lines read on screen, and saves the last capture as `failure_<timestamp>.png` in the output folder (recorded in `screen.captures`, so `report.md` links it under the test). The cost is the same as `wait_until`, plus one capture and OCR per check.
 
-An event window that opens during a step is read at the check that follows that step, and `tick_day` keeps working while the window stays open `[T]` (CK3 1.21.1.1, see [measured facts](measured-facts.md#screen-capture-ocr-and-mouse-loans-t)). Each step costs about 14 s (`tick_day` and the date probe, about 6-7 s each, plus the capture and OCR). `expect_text` does not close the event window: pressing `ESCAPE` opens the pause menu over it instead.
+An event window that opens during a step is read at the check that follows that step, and `tick_day` keeps working while the window stays open `[T]` (CK3 1.21.1.1, see [measured facts](measured-facts.md#screen-capture-ocr-and-mouse-loans-t)). Each step costs two console commands (`tick_day` and the date probe), a capture and OCR: 14 s when measured, about 5 s expected since commands are typed faster `[?]`. `expect_text` does not close the event window: pressing `ESCAPE` opens the pause menu over it instead.
 
 #### `Game.save`
 
@@ -260,6 +270,8 @@ def reload(self, timeout: float = 120, menu_timeout: float = 10) -> None
 Reload the starting save through the pause menu to isolate tests without restarting CK3.
 
 Sends `Escape` until the pause menu opens (at most 4 times, each one after reading the screen for at least 3 s without finding the menu, because `Escape` also closes a window or a search box left open, and would close the menu itself) and performs three OCR-guided clicks via bounded mouse loans (`Load Game` → starting save entry → `Load`). After clicking `Load Game`, waits for `Show Invalid Savegames` as an anchor and searches the entries above it; if the starting save is not visible (the list may contain other saves, including account cloud saves), scrolls down with the mouse wheel up to 15 times until the entry appears or the list stops moving. Before clicking `Load`, reads the right-hand panel and verifies that `Filename: <save>` matches `self.save_name`: see [Checking the save name](#checking-the-save-name) below. On the third click loan (`Load`), parks the pointer above the client area if it started inside it: in windowed mode this places the cursor on the title bar and posts `WM_MOUSELEAVE` so CK3 closes any open map tooltip (`[T]`); in fullscreen mode Windows clamps the cursor to the top edge of the screen above the game's top bar (`[T]`). Once `Load` is clicked, waits for `Setting idler 'Load Save'` followed by `Setting idler 'In Game'` in `debug.log`, waits briefly for the map to settle, then probes the in-game date (recorded in `self.history`) and verifies it matches `self.save_date`. When `debug.log` is silent, these two lines never come, and it can go silent during the reload itself (`[T]`). So before opening the menu, `reload()` always sets a global variable with a new name (`puppetking_reload_<token>`) in the running game, which the loaded save does not contain. Without the lines, it accepts the reload only once that variable is gone and the date read from `error.log` is `self.save_date`. The date alone would prove nothing if the game was already on that date. The game is asked at least 30 s after the click (the time the save took to load at launch if it was longer, half of `timeout` at most), or only at the end of `timeout` if `Load Save` was written, because the game is then known to be loading. Either way, a reload that fails can take about 30 s more than `timeout`. Lines written before the command that sets the variable do not count: they may belong to an earlier reload. If `Load` was not clicked, the variable is removed. If the variable cannot be set while `debug.log` works, the reload goes on and relies on `debug.log` alone; after two such reloads in a row, `reload()` no longer tries. Setting the variable costs one more console command per reload (about 6 to 13 s `[T]`, or 15 s when the game does not answer). The game returns paused at the starting save's date.
+
+A refused mouse loan raises [`MouseRefused`](#mouserefused), also when `Pause` is pressed right after the click on `Load`.
 
 Measured `[T]` (CK3 1.21.1.1, one run with `-disable_ai`, 1920×1080 fullscreen, English UI): about 7.5 s after clicking `Load` (`Load Save` at 4.0 s, `In Game` at 7.5 s).
 
@@ -324,6 +336,7 @@ With `--run-game`, the pytest plugin also builds the ordered list of what each t
 - `TraceStep.game_errors` holds the lines that appeared in `error.log` by the end of the step (at most 50). The game writes that file late `[T]`, so **a line can be attached to the step after the one that caused it**. Lines that arrive after the last step of a test are only in `TestRecord.game_errors`.
 - `TraceCommand.reply` is the console reply of a command: the first `console_...` line after its `Running console command:` line, without the `console_success: ` prefix. `response()` returns the first line of any kind, so `TraceStep.result` can differ from it (after a date probe, for example). `TraceStep.log` holds the first 20 lines that `debug.log` got from the commands or the reload of the step (`log_left_out` counts the others). Both are read after the game is closed, because the paused game holds some lines back until a later command `[T]`. Commands and `Running console command:` lines are paired in order and by text, so one missing line does not shift the others.
 - `TraceCommand.reply_status` is `"found"`, `"missing"` when the reply never appeared, or `"unknown"` when `debug.log` could not be read. **The reply of the last command of a run can be missing**: lines still held back when the game is closed are probably lost `[?]`.
+- `RunInfo.silences` lists the times when `debug.log` was [silent](#gameresponse), as `LogSilence` objects: `start` and `end` are `LogPlace` objects (`test`, `step`, `label`), and `end` is `None` when the log never came back. It is read after the game is closed, from the commands that the game confirmed but that `debug.log` does not have. Lines missing at the very end count only when Puppet King saw the silence during the run or when at least 3 commands in a row are missing, because the game may just have been holding them back.
 - With `--ck3-trace`, `image_before` and `image_after` are the captures around the step (WebP, at most 1920 pixels wide). `save` and `response` reuse the image before them, and a step has no image after a capture error or once the game has exited. `TestRecord.image_start` is the screen when the test started, and `TestRecord.images` is `"kept"`, `"deleted"` or `"none"`.
 - Folder paths are cleaned the same way as in `report.md`.
 
@@ -447,6 +460,7 @@ def compare(
     repeat: int = 10,
     vary_start: int = 0,
     path: str | Path | None = None,
+    mouse_wait: float = 30 * 60,
     printer: Callable[[str], None] = print_line,
 ) -> Experiment
 ```
@@ -460,9 +474,10 @@ def compare(
 | `repeat` | `10` | Runs per arm. Fewer than 5 give no conclusion. With the AI off, runs of one arm are copies of each other `[T]`: 2 are enough to check it. |
 | `vary_start` | `0` | Days added before the preparation at each new round. Adds one run that checks whether the game replays the same chance. |
 | `path` | `None` | JSON Lines results file, continued when it exists. By default, a new file in `game.output`. |
+| `mouse_wait` | `1800` | Seconds given to one run, from its first refused loan, to get a free mouse. After that the experiment stops and can be continued. `0` stops at the first refusal. |
 | `printer` | standard output | Receives the cost, one line per run, and the warnings. |
 
-A run that raises an exception is recorded as failed and the next one starts. The experiment stops after 3 failed runs in a row or when the game has exited. Raises `ValueError` or `TypeError` before anything is sent to the game for a bad argument, an unknown starting save, or a file that belongs to another experiment.
+A run that raises an exception is recorded as failed and the next one starts. The experiment stops after 3 failed runs in a row or when the game has exited. When a mouse loan is [refused](#mouserefused) because the mouse is in use, nothing is recorded: the experiment waits for the mouse and makes the same run again; when `Pause` was pressed, it stops at once: see [When You Use the Mouse](experiments.md#when-you-use-the-mouse). Raises `ValueError` or `TypeError` before anything is sent to the game for a bad argument, an unknown starting save, a game launched with `mouse_policy="keyboard_only"`, or a file that belongs to another experiment.
 
 ### `compare_launches`
 
@@ -511,7 +526,7 @@ Read a results file, finished or not. Never needs the game. Raises `ValueError` 
 def measure_speed(game: Game, days: int = 1825, *, timeout: float | None = None) -> Speed
 ```
 
-Advance `days` days (more than 10) and return a `Speed` with `days`, `seconds`, `days_per_second`, and `low` and `high`, the range allowed by the one-second clock of `debug.log`. The days measured stop at the last date read during the advance, so `days` in the result is lower than the days asked for. Raises `SpeedError` (a `RuntimeError`) when less than 20 s could be measured.
+Advance `days` days (more than 10) and return a `Speed` with `days`, `seconds`, `days_per_second`, and `low` and `high`, the range allowed by the one-second clock of `debug.log`. The days measured stop at the last date read during the advance, so `days` in the result is lower than the days asked for. Raises `SpeedError` (a `RuntimeError`) when less than 20 s could be measured, or when `debug.log` is [silent](#gameresponse). If the silence was already known, it is raised before advancing. Launch the game again to measure the speed.
 
 ---
 
@@ -543,6 +558,7 @@ def check_load(
     options: tuple[str, ...] = (),
     timeout: float = 300,
     user_dir: str | Path | None = None,
+    temporary_user_dir: bool = False,
 ) -> LoadCheckResult
 ```
 
@@ -552,9 +568,10 @@ def check_load(
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format, written to `dlc_load.json` (`enabled_mods`, preserving existing `disabled_dlcs`) before launch. Each mod is checked against `<name>|<mod>|Enabled` lines in `logs/debug.log` (`[T]` CK3 1.21.1.1). With `()`, `dlc_load.json` is left as is: the game loads the player's current playset, and no mod is checked. |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. Options starting with `-loadsave` (case-insensitive) are refused with `ValueError`: `check_load` never loads a save. |
 | `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
-| `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
+| `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Two different folders for the game and Puppet King are refused as in [`Game.launch`](#gamelaunch). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
+| `temporary_user_dir` | `False` | `True` when `user_dir` was made for this launch only and holds no file of the player. If the launch is stopped abruptly, it then does not prevent [the next ones](safety.md#files-left-by-an-earlier-run). |
 
-Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space) and protects player files with `Guardian`.
+Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space, no [files left by an earlier run](safety.md#files-left-by-an-earlier-run)) and protects player files with `Guardian`.
 
 - A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
 - If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `LoadTimeout` (`from puppetking.load_check import LoadTimeout`), a kind of `PilotError`. If the files could not all be restored, it raises a plain `PilotError`.
@@ -748,9 +765,9 @@ Coordinate bounded mouse loans according to the chosen policy (experimental; use
 
 ### Policies (`mouse_policy`)
 
-- **`"shared"`** *(default)*: waits until the physical mouse has been idle for `idle` seconds (up to `max_wait`), emits a beep and logs a `warning`-second notice (cancelable by pressing `Pause`), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. Low-level hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) are installed lazily on the first `borrow()` call and removed by `Mouse.close()` / `Game.close()`. See [Security Policy](../SECURITY.md) for exact hook behavior.
+- **`"shared"`** *(default)*: waits until the physical mouse has been idle for `idle` seconds (up to `max_wait`), emits a beep and logs a `warning`-second notice (cancelable by pressing `Pause`), freezes physical mouse input for at most `max_duration` seconds, then restores the cursor. `Pause` also refuses the loan during the wait. Low-level hooks (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`) are installed lazily on the first `borrow()` call and removed by `Mouse.close()` / `Game.close()`. See [Security Policy](../SECURITY.md) for exact hook behavior.
 - **`"autonomous"`**: grants the loan immediately without waiting for inactivity or warning (for dedicated test machines), while keeping the `max_duration` safety timer, `Pause` abort, and cursor restoration.
-- **`"keyboard_only"`**: refuses every `borrow()` call with `PilotError` without installing any hooks.
+- **`"keyboard_only"`**: refuses every `borrow()` call with [`MouseRefused`](#mouserefused) without installing any hooks.
 
 ### `Mouse.__init__`
 
@@ -781,7 +798,17 @@ def borrow(
 ) -> Iterator[Loan]
 ```
 
-Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises `PilotError` if refused by policy, user activity, `Pause` key, or if low-level hooks fail to install.
+Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises [`MouseRefused`](#mouserefused) if refused by the policy, by user activity, or by the `Pause` key, and `PilotError` if low-level hooks fail to install. `Pause` counts from the call to the end of the loan: if it is pressed after the last gesture, the error is raised at the end of the block.
+
+#### `Mouse.wait_until_free`
+
+```python
+def wait_until_free(
+    self, timeout: float, idle: float, *, stop: Callable[[], object] | None = None
+) -> bool
+```
+
+Wait until the physical mouse has not been used for `idle` seconds, without borrowing or blocking it. Returns `False` when it is still in use after `timeout` seconds, or as soon as `stop()` is true. Raises `MouseRefused` if `Pause` is pressed, or was pressed since the last loan was asked for. Installs the low-level hooks if needed.
 
 #### `Mouse.close`
 
@@ -793,7 +820,7 @@ Uninstall low-level hooks if they were installed.
 
 ### `Loan`
 
-Permitted gestures during an active mouse loan (client coordinates). Yielded by `Mouse.borrow(...)`. Every gesture verifies the loan is still active and raises `PilotError` if cut by `max_duration` or the `Pause` key.
+Permitted gestures during an active mouse loan (client coordinates). Yielded by `Mouse.borrow(...)`. Every gesture verifies the loan is still active and raises `PilotError` if cut by `max_duration`, or `MouseRefused` if cut by the `Pause` key.
 
 #### `Loan.move`
 
@@ -842,8 +869,10 @@ Back up and restore CK3 player files around an automated session. See [Save Safe
 #### `Guardian.__init__`
 
 ```python
-def __init__(self, user_dir: Path, backup_dir: Path)
+def __init__(self, user_dir: Path, backup_dir: Path, *, temporary_user_dir: bool = False)
 ```
+
+`temporary_user_dir` is for a user folder made for a single launch, which holds no file of the player: `protect` then neither looks for [files left by an earlier run](safety.md#files-left-by-an-earlier-run) nor records the session.
 
 #### `Guardian.files_to_copy`
 
@@ -859,7 +888,9 @@ Return the existing files that `protect` will back up.
 def protect(self, loaded_save: Path | None = None) -> None
 ```
 
-Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`.
+Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`, or its subclass `puppetking.leftovers.LeftoverFiles` if an earlier run of the same user folder still has files to put back. Raises `puppetking.guardian.RestoreBusy` when another session is starting at the same time for more than a minute.
+
+The session is recorded in `%LOCALAPPDATA%\puppetking\sessions` until its files are put back.
 
 `snapshot.json` records the copies, the user folder, and the process number and start time of this Python session (`session`) and of the process that watches over it, if any (`watcher`).
 
@@ -881,7 +912,7 @@ Raises `FileNotFoundError` without a backup, or `ValueError` when `snapshot.json
 def locked(self, wait: float | None = None) -> Iterator[None]
 ```
 
-Keep every other process from restoring this backup inside the `with` block. Call `restore`, then `discard`, inside it. Raises `puppetking.guardian.RestoreBusy` (an `OSError`) when another process still holds the lock after `wait` seconds (60 by default), and `puppetking.guardian.AlreadyRestored` (a `FileNotFoundError`) when this backup is no longer there.
+Keep every other process from restoring this backup inside the `with` block. Call `restore`, then `discard`, inside it. Raises `puppetking.guardian.RestoreBusy` (an `OSError`) when another process still holds the lock after `wait` seconds (60 by default), and `puppetking.guardian.AlreadyRestored` (a `FileNotFoundError`) when this backup is no longer there or when all its files were already put back.
 
 #### `Guardian.preview`
 
@@ -907,7 +938,7 @@ def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report
 
 Restore player files and move newly produced saves. Call while CK3 is closed. A new save that cannot be moved, or a backed-up file that cannot be copied back (disk full, file open in another program), is reported in `anomalies`, and the other files are still restored.
 
-`commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it.
+`commands` are the console commands typed during the run (`Game.close()` passes its history): a save written by one of them is recorded, so that the next run can replace it. When `keep_replaced` is true, none is recorded, because you may have written it since: this is the case after `Guardian.resume`, and once `Game.close()` has raised without restoring.
 
 ### `Report`
 
@@ -921,9 +952,10 @@ class Report:
     kept: list[Path]
     cleaned: list[str]
     already_restored: bool
+    unrestored: list[str]
 ```
 
-Summary returned by `Guardian.restore`. `restored` lists the names of the files put back, with their subfolder of `save games` if any. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
+Summary returned by `Guardian.restore`. `restored` lists the names of the files put back, with their subfolder of `save games` if any. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`. `unrestored` lists those of the `anomalies` about a file that could not be put back or moved: without any, the restoration is over, even if the backup is kept.
 
 ---
 
@@ -948,6 +980,25 @@ class LiveQueryError(PilotError):
 ```
 
 Raised by the [live questions](#live-questions) (`is_true`, `value`, `values`, `explain`).
+
+### `MouseRefused`
+
+```python
+from puppetking import MouseRefused
+
+class MouseRefused(PilotError):
+    """The mouse was not lent, or the person took it back with the ``Pause`` key."""
+```
+
+Raised by `Mouse.borrow`, the gestures of a `Loan`, and `Game.reload`. `refusal` says why:
+
+| `refusal` | Meaning |
+|---|---|
+| `"in use"` | The mouse was still in use after `max_wait` seconds. |
+| `"pause"` | `Pause` was pressed, before or during the loan. |
+| `"keyboard_only"` | The mouse policy lends nothing (`Mouse.borrow` only). |
+
+When `Game.reload` could not close the menus after the refusal, it raises a plain `PilotError` instead, with the refusal as its `__cause__`.
 
 ### `WaitTimeout`
 
@@ -982,7 +1033,7 @@ Locate `ck3.exe` via `CK3_EXE`, Steam libraries, or the default Steam path.
 def find_user_dir() -> Path
 ```
 
-Locate the CK3 user directory via `CK3_USER_DIR` or Windows Known Folder.
+Locate the CK3 user directory via `CK3_USER_DIR` or Windows Known Folder. The game itself does not read `CK3_USER_DIR`: to launch it with another folder, use `user_dir` of [`Game.launch`](#gamelaunch).
 
 #### `is_game_running`
 
@@ -1115,7 +1166,7 @@ Open `path`, validate the 24-byte `SAV` header line (`SAV` + 2-character version
 
 `Save` keeps no file handle open and never memory-maps the file. The full game state is loaded into memory (decompressed for a zip) only when needed, and released when exiting a `with Save.open(...) as save:` block.
 
-Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#saveerror-saveformaterror-and-savepatherror) if the `SAV` header is missing or malformed, the `meta_data` length is invalid, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected. For binary header kinds (`01`, `03`, `05`), `Save.open` rejects the file right after reading the header with a `SaveFormatError` (`offset=None`) whose message names the kind and links to [Which Saves Work](getting-started.md#which-saves-work).
+Raises `FileNotFoundError` if `path` does not exist, or [`SaveFormatError`](#saveerror-saveformaterror-and-savepatherror) if the `SAV` header is missing or malformed, the `meta_data` length is invalid, the file is truncated, `meta_data` is absent, or binary/Ironman content is detected. For binary header kinds (`01`, `03`, `05`), `Save.open` rejects the file right after reading the header with a `SaveFormatError` (`offset=None`) whose message names the kind and links to [Which Saves Work](saves.md#which-saves-work).
 
 ### `Save` Attributes
 
@@ -1350,7 +1401,7 @@ from puppetking import SaveError, SaveFormatError, SavePathError
 ```
 
 - **`SaveError`**: base exception for Paradox save reading, parsing, and lookup errors.
-- **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (for binary header kinds `01`, `03`, and `05`, the message names the kind and links to [Which Saves Work](getting-started.md#which-saves-work); other format errors note that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
+- **`SaveFormatError(SaveError)`**: raised when a save container or Paradox text is malformed, truncated, binary, or Ironman (for binary header kinds `01`, `03`, and `05`, the message names the kind and links to [Which Saves Work](saves.md#which-saves-work); other format errors note that Ironman and binary saves cannot be read). Exposes `.offset: int | None` with the byte offset when known.
 - **`SavePathError(SaveError, LookupError)`**: raised by `Save.raw`, `Save.raw_all`, `Save.get`, or `Block` lookups when a key or path segment is missing (with the full path, last part found, and up to 10 closest keys at that level), a list index is out of range, a non-block value is descended into, or a repeated key makes a single-value lookup ambiguous (reporting the occurrence count and suggesting `raw_all()` / `get_all()`).
 
 ---
@@ -1459,7 +1510,9 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-save NAME` | Throwaway save to load (name inside `save games`, without `.ck3`). Defaults to `PUPPETKING_TEST_SAVE`. Required with `--run-game`. |
 | `--ck3-output FOLDER` | Folder for saves and guardian backups, relative to the rootdir. Default: `puppetking-results`. |
 | `--ck3-mods NAME` | Mod to enable. Repeat for several mods. |
-| `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`, e.g. `--ck3-option=-userdir=C:/ck3-test/user/`). |
+| `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`). |
+| `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir: `user_dir` of [`Game.launch`](#gamelaunch). |
+| `--ck3-console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
@@ -1573,6 +1626,24 @@ python -m puppetking doctor
 Print environment diagnostics without launching CK3. Returns `0` when `ck3.exe` and the user directory exist (even if optional screen/OCR dependencies are absent), or `1` otherwise.
 
 ```bash
+python -m puppetking saves [--all] [--user-dir FOLDER]
+```
+
+List the saves of the `save games` folder, newest first, and say for each one if `Game.launch()` accepts it, with the same check, and if `Save.open()` can read its header. Reads at most the first 4 KB of each file, writes nothing, and works while the game is running. Shows the 20 newest saves, or all of them with `--all`. Exit code: `0`, or `1` when there is no save or when the folder cannot be read. See [List your saves](saves.md#list-your-saves).
+
+```bash
+python -m puppetking init --mod MOD [--mod MOD ...] --save NAME [--output FOLDER] [--user-dir FOLDER]
+```
+
+Write a first test for the last `--mod`, as `<mod>.ck3test.toml`, and print the command that runs it. Never launches the game and never replaces a file. Without `--mod`, lists the mods of the user folder; the save is checked as by `Game.launch()`. Returns `0` when the test was written, or `1` otherwise. See [Let Puppet King Write the First Test](scenarios.md#let-puppet-king-write-the-first-test).
+
+```bash
+python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--no-mouse]
+```
+
+Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
+
+```bash
 python -m puppetking estimate --series NAME [--scenario NAME ...] [--journal FILE]
 ```
 
@@ -1603,13 +1674,19 @@ python -m puppetking restore FOLDER [--apply] [--user-dir FOLDER]
 Put back the player files left by a run that was stopped abruptly; `FOLDER` is its output folder. Without `--apply`, only shows what would be done. Never launches the game. Returns `0` when everything was restored or only shown, or `1` when it was refused or when something could not be restored. See [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ```bash
-python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--series NAME] [--no-failure-save]
+python -m puppetking support-file FOLDER [--user-dir FOLDER]
+```
+
+Write `puppetking-support.zip` in the current folder (`puppetking-support-2.zip` if it exists, and so on) with the text files that explain a problem, from the output folder of a run and the logs of the game. User name, computer name, folders and webhook addresses are hidden; no save or image is included, and nothing is sent. Returns `0` when the file was written, or `1` otherwise, for example while the run is still going on. See [How do I report a problem?](faq.md#how-do-i-report-a-problem).
+
+```bash
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save]
 ```
 
 Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
-python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--overwrite]
+python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--overwrite]
 ```
 
 Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).
@@ -1637,6 +1714,12 @@ python -m puppetking find-mod [--error TEXT] [--mod MOD ...] [--always-load MOD 
 ```
 
 Launch the game with fewer and fewer mods to find the smallest group that makes it crash while loading, or write a given error. The same command resumes an interrupted search. Returns `0` when a group is found, `1` when there is no sure answer, `2` on an error, or `130` after Ctrl+C. See [Finding Which Mods Cause a Crash](mods.md#finding-which-mods-cause-a-crash).
+
+```bash
+python -m puppetking events --mod MOD [--json] [--user-dir FOLDER]
+```
+
+List the events of a mod from its files, without launching the game: identifier, file and line, type, hidden or not, and scope when it is not a character. Returns `0`, `1` when a file could not be read to its end (the others are listed), or `2` when the mod was not found. See [Listing the Events of a Mod](mods.md#listing-the-events-of-a-mod).
 
 ```bash
 python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]

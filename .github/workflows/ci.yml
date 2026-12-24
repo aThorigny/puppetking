@@ -1,10 +1,10 @@
 name: CI
 
+# "release/**" are the branches of the fixes made to a published version, such as release/0.3.
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

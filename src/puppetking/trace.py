@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .capture_files import CaptureFiles
+from .live_script import is_marked
 
 KINDS = ("reload", "run", "response", "advance", "wait", "save")
 PHASES = ("setup", "body", "teardown")
@@ -25,7 +26,7 @@ MAX_GAME_ERRORS = 50
 MAX_LOG_LINES = 20
 _MAX_ERROR_CHARS = 2000
 _MAX_GAPS = 1500  # commands without a line plus lines without a command
-_SENT_RE = re.compile(r"Running console command: (.*?)\s*$")
+_SENT_RE = re.compile(r"Running console command: (.*)$")
 _REPLY_RE = re.compile(r"\]: (console_\w+: ?.*)$")
 _SUCCESS = "console_success:"
 _RELOAD_START = "Setting idler 'Load Save'"
@@ -177,6 +178,77 @@ def _backtrack(history: list[dict[int, int]], n: int, m: int) -> list[int | None
     return pairs
 
 
+@dataclass
+class LogSilence:
+    """A time when ``debug.log`` was silent, by the actions it covers.
+
+    ``start`` is the first action without its lines and ``end`` the last one, or ``None``
+    when ``debug.log`` was never written again.
+    """
+
+    start: LogPlace
+    end: LogPlace | None = None
+
+
+@dataclass
+class LogPlace:
+    """An action of the run: a numbered step of a test, or a named step of a scenario."""
+
+    label: str
+    test: str | None = None
+    step: int | None = None
+
+
+def read_commands(game: Any) -> tuple[list[tuple[int, str]], list[int | None]]:
+    """Find the commands of ``game`` in ``debug.log``.
+
+    Returns the index and text of each command line, and for each entry of ``history``,
+    its place in that list or ``None``.
+    """
+    lines = game.debug_log.lines
+    marks = [
+        (i, m.group(1).rstrip()) for i, line in enumerate(lines) if (m := _SENT_RE.search(line))
+    ]
+    return marks, align([entry.command.strip() for entry in game.history], [t for _, t in marks])
+
+
+def find_silences(
+    game: Any, marks: Sequence[tuple[int, str]], pairs: Sequence[int | None]
+) -> list[tuple[int, int | None]]:
+    """Return the first and last command of ``history`` lost by each silence of ``debug.log``.
+
+    The last one is ``None`` when the log never came back. ``history`` only holds commands
+    that the game confirmed. A missing line is not enough: the paused game holds some back
+    until the next command, and they are lost when it is closed. So the end of the run
+    counts only if two more commands followed, or if ``game`` noticed the silence.
+    """
+    lines = game.debug_log.lines
+    places = [index for index, _ in marks]
+    silent_from = getattr(game, "_silent_from", None)
+    noticed = silent_from is not None and (not places or places[-1] < silent_from)
+    found: list[tuple[int, int | None]] = []
+    end = 0
+    while end < len(pairs):
+        first = end
+        while end < len(pairs) and pairs[end] is None:
+            end += 1
+        if first == end:
+            end += 1
+            continue
+        came_back = end < len(pairs)
+        before = pairs[first - 1] if first else -1
+        after = pairs[end] if came_back else len(marks)
+        # A command line in between is not ours, or the game wrote ours in another way.
+        if after != before + 1 or not (came_back or noticed or end - first > 2):
+            continue
+        if first:
+            own = lines[places[before] + 1 : places[after] if came_back else len(lines)]
+            if not any(_REPLY_RE.search(line) for line in own):
+                first -= 1  # the silence began between this command and its reply
+        found.append((first, end - 1 if came_back else None))
+    return found
+
+
 class StepCamera:
     """Capture the screen at the start of each test and after its steps.
 
@@ -323,6 +395,8 @@ class StepCollector:
         self._last_error: BaseException | None = None
         self._ranges: list[tuple[TraceStep, int, int]] = []  # step, its slice of history
         self._reloads: list[tuple[TraceStep, int, int]] = []  # step, its slice of debug.log
+        #: Filled by :meth:`attach_log`; ``LogPlace.test`` is the name given to :meth:`enter`.
+        self.silences: list[LogSilence] = []
         self._log_start = 0
 
     # --- called by the owner ---------------------------------------------------
@@ -382,13 +456,11 @@ class StepCollector:
         lines = self._game.debug_log.lines
         if not lines:
             return
-        marks = [(i, m.group(1)) for i, line in enumerate(lines) if (m := _SENT_RE.search(line))]
+        marks, pairs = read_commands(self._game)
         starts = [i for i, line in enumerate(lines) if _RELOAD_START in line]
         cuts = sorted({*(i for i, _ in marks), *starts, len(lines)})
         following = dict(zip(cuts, cuts[1:], strict=False))
-        pairs = align(
-            [entry.command.strip() for entry in self._game.history], [text for _, text in marks]
-        )
+        silences = self._place_silences(find_silences(self._game, marks, pairs))
 
         replies: list[tuple[TraceCommand, str | None]] = []
         excerpts: dict[int, tuple[TraceStep, list[str]]] = {}
@@ -400,7 +472,8 @@ class StepCollector:
                     first = marks[pair][0]
                     own = lines[first + 1 : following[first]]
                     found = next((m.group(1) for x in own if (m := _REPLY_RE.search(x))), None)
-                    excerpt += [line for line in own if _PROBE_MARK not in line]
+                    # the game copies there the lines written to error.log [T]
+                    excerpt += [x for x in own if _PROBE_MARK not in x and not is_marked(x)]
                 replies.append((command, found))
         for step, start, end in self._reloads:
             for first in starts:
@@ -422,6 +495,22 @@ class StepCollector:
         for step, shown, total in cleaned:
             step.log = shown
             step.log_left_out = max(0, total - MAX_LOG_LINES)
+        self.silences = silences
+
+    def _place_silences(self, spans: list[tuple[int, int | None]]) -> list[LogSilence]:
+        """Name the first and last steps of each silence. One that no step met is left out."""
+        tests = {id(step): test for test, steps in self.tests.items() for step in steps}
+        places = [
+            (start, end, LogPlace(step.label or step.kind, tests[id(step)], step.number))
+            for step, start, end in self._ranges
+            if end > start
+        ]
+        found = []
+        for first, last in spans:
+            met = [p for start, end, p in places if end > first and (last is None or start <= last)]
+            if met:
+                found.append(LogSilence(met[0], None if last is None else met[-1]))
+        return found
 
     # --- called by Game --------------------------------------------------------
     def on_action_start(self, kind: str, label: str) -> None:
@@ -514,4 +603,15 @@ class StepCollector:
         step.game_errors_left_out = max(0, len(new) - MAX_GAME_ERRORS)
 
 
-__all__ = ["Failure", "StepCamera", "StepCollector", "TraceCommand", "TraceStep", "align"]
+__all__ = [
+    "Failure",
+    "LogPlace",
+    "LogSilence",
+    "StepCamera",
+    "StepCollector",
+    "TraceCommand",
+    "TraceStep",
+    "align",
+    "find_silences",
+    "read_commands",
+]

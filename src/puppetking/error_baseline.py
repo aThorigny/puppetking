@@ -79,7 +79,7 @@ def read_baseline(path: str | Path) -> Baseline:
     for item in data["errors"]:
         try:
             counts[str(item["signature"])] = int(item["count"])
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise BaselineError(f"{source} has an invalid error entry") from exc
     version = data.get("game_version")
     mods = data.get("mods")

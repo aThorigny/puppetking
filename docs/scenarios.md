@@ -2,11 +2,28 @@
 
 A **scenario** is a small text file that describes a test: the save to start from, what to do in the game, and what must be true afterwards. Puppet King reads it, launches the game, runs the steps, checks the values, writes a report, and puts your files back. No Python needed.
 
-See also [Getting Started](getting-started.md) (installation, first run), [Testing a Mod with pytest](pytest.md) (tests written in Python), and the [Documentation Index](README.md).
+See also [Getting Started](getting-started.md) (from the installation to a first result), [Testing a Mod with pytest](pytest.md) (tests written in Python), and the [Documentation Index](README.md).
+
+## Let Puppet King Write the First Test
+
+The quickest start: name your mod and a save, and Puppet King writes a test that works as it is.
+
+```bash
+python -m puppetking init --mod mod/my_mod.mod --save "MyMod_Test_1066_09_15"
+```
+
+- Not sure of the names? `python -m puppetking init` lists your mods, and [`python -m puppetking saves`](saves.md#list-your-saves) lists your saves.
+- The file is named after the mod, here `my_mod.ck3test.toml`, and goes to the current folder, or to `--output FOLDER`. An existing file is never replaced.
+- If your mod needs other mods, repeat `--mod` in load order, with your mod last.
+- `--user-dir FOLDER` uses another CK3 user folder. Give the same option to `run`: the command shown at the end already has it.
+
+Nothing is launched: the last line printed is the command that runs the test. It checks that the mod loads, then that 30 days pass, without an error that names one of its files. **A pass does not prove that the mod works**: errors that the game writes without the name of a file of the mod are not seen, and an event or a decision that did not happen in these 30 days was not tried. The end of the file has an example, in comments, that runs an effect and checks a value: replace it with your own.
 
 ## Your First Scenario
 
-1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](getting-started.md#which-saves-work)), and close the game.
+To write the file yourself:
+
+1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](saves.md#which-saves-work)), and close the game.
 2. Create a text file whose name ends with `.ck3test.toml`, for example `gold_event.ck3test.toml`:
 
    ```toml
@@ -131,7 +148,9 @@ And, if needed:
 | `{ reply_contains = "ticked" }`, `{ reply_equals = "..." }` | The console replied this to the `run` of the same step. |
 | `{ screen_contains = "My Event" }` | This text is on the screen within 10 seconds. |
 | `{ no_new_errors = true }` | The game wrote nothing in `error.log` since the scenario started. The base game writes errors of its own, so this can fail without your mod. |
-| `{ no_mod_errors = true }` | `error.log` has no line about a file of your `mods` since the game was launched, loading included. |
+| `{ no_mod_errors = true }` | `error.log` has no error about a file of your `mods` since the game was launched: neither while loading, nor while one of their scripts ran. A line that they write with the `error_log` effect counts too. |
+
+A reply check that fails with `could not be checked: debug.log is silent` says nothing about your mod: the game [stopped writing console replies](api.md#gameresponse), usually until it is launched again. Run the scenario again. Each scenario file has its own launch, so checks that read replies are safer in a short file, before any long advance. To check a result after a long advance, prefer a value read from a save.
 
 ## Running Scenarios
 
@@ -146,7 +165,9 @@ You can give several files, or a folder. All files are checked before the first 
 | `--check` | Only check the files. Does not launch the game. |
 | `--save NAME` | Starting save to use instead of the one in the files. |
 | `--output FOLDER` | Folder for the reports and saves. Default: `puppetking-results`. |
-| `--option=OPTION` | Extra option for the game, for example to use [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--option=OPTION` | Extra option for the game. |
+| `--user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, for example with [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). |
+| `--console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--series NAME` | Name under which the durations are kept, for the [time estimates](timing.md). Default: `scenarios`. |
 | `--no-failure-save` | Do not save the game when a scenario fails. |
 

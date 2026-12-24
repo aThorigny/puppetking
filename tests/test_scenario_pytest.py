@@ -195,7 +195,7 @@ def test_refused_scenario_is_not_tried_again_and_does_not_leave_the_game_open(
     pytester, run, games, monkeypatch
 ):
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(plugin.keep_open, "guard", lambda game: pytest.fail("left open"))
+    monkeypatch.setattr(plugin.keep_open, "is_watched", lambda game: pytest.fail("left open"))
     _write(pytester, "a", SCENARIO)
     _write(pytester, "b", SCENARIO.replace('save = "start"', 'save = "other"'))
     _write(pytester, "c", SCENARIO)

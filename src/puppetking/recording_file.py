@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .recording import Entry, Item, Loaded, Note, days_of, save_name_of
 from .scenario import SUFFIX, ScenarioFileError, _toml, parse_scenario
 
@@ -39,6 +40,8 @@ class Header:
     version: str = ""
     day: str = ""
     finished: bool = True
+    user_dir: str | None = None
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE
 
 
 @dataclass(frozen=True)
@@ -195,6 +198,10 @@ def _render_python(path: Path, header: Header, items: Sequence[Item]) -> str:
         arguments.append(f"mods={header.mods!r}")
     if header.ai:
         arguments.append("ai=True")
+    if header.user_dir is not None:
+        arguments.append(f"user_dir={header.user_dir!r}")
+    if header.console_scancode != DEFAULT_CONSOLE_SCANCODE:
+        arguments.append(f"console_scancode={header.console_scancode:#04x}")
     out += ["", "from puppetking import Game", ""]
     out.append(f"with Game.launch({', '.join(arguments)}) as game:")
     body = _body(lines, lambda step: [f"game.{step.action}({step.value!r})"])

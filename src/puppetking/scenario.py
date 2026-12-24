@@ -1114,7 +1114,7 @@ def _date_problems(
 
 # --- TOML syntax errors --------------------------------------------------------
 _TOML_ERROR_RE = re.compile(r"(.*?) \(at (?:line (\d+), column \d+|end of document)\)", re.DOTALL)
-_PAIR_RE = re.compile(r"""\s*([\w-]+)\s*=\s*([^\s"'\[{#][^#]*?)\s*(?:#.*)?""")
+_PAIR_RE = re.compile(r"""\s*([\w-]+)\s*=\s*([^\s"'\[{#][^#]*)(?:#.*)?""")
 _QUOTES = str.maketrans("“”„«»‘’", '"""""\'\'')
 
 
@@ -1153,13 +1153,13 @@ def _syntax_problem(source: str, error: tomllib.TOMLDecodeError) -> Problem:
             "use / instead of \\, or put the text between single quotes: '...'",
         )
     if pair is not None:
-        value = pair.group(2)
+        value = pair.group(2).rstrip()
         message = "a text needs quotes around it"
         if value.casefold() in ("true", "false"):
             message = "true and false are written in lowercase, without quotes"
             fix = f"{pair.group(1)} = {value.casefold()}"
         else:
-            fix = f"{pair.group(1)} = {_toml(value.strip())}"
+            fix = f"{pair.group(1)} = {_toml(value)}"
         try:
             tomllib.loads(f"key = {value}")
         except tomllib.TOMLDecodeError:

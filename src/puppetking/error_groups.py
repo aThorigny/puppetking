@@ -2,8 +2,8 @@
 
 This module is pure Python (no Windows, pytest, or ``puppetking.game`` imports).
 
-Only one form of file reference is measured, ``in file: "<path>"`` ``[T]`` (CK3 1.21.1.1).
-An error written in another form is kept whole and has no file and no mod.
+The errors of a load name their file with ``in file: "<path>"`` ``[T]`` (CK3 1.21.1.1). An
+error written in another form is kept whole and has no file and no mod.
 """
 
 from __future__ import annotations
@@ -13,9 +13,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .mods import named_file
+from .mods import _TIME_RE, named_file, split_entries
 
-_TIME_RE = re.compile(r"^\[\d{1,2}:\d{2}:\d{2}\]")
 _SOURCE_LINE_RE = re.compile(r"(\.cpp):\d+")
 _LINE_NUMBER_RE = re.compile(r"\b(line:?\s*)\d+", re.IGNORECASE)
 
@@ -33,27 +32,6 @@ class ErrorGroup:
     count: int
     file: str | None = None
     mods: tuple[str, ...] = ()
-
-
-def split_entries(lines: Iterable[str]) -> list[str]:
-    """Join each ``error.log`` line that starts with a time with the lines that follow it.
-
-    Lines written before the first time are entries of their own. Blank lines are dropped.
-    """
-    entries: list[str] = []
-    timed = False
-    for raw in lines:
-        line = raw.rstrip()
-        if not line.strip():
-            continue
-        if _TIME_RE.match(line):
-            timed = True
-            entries.append(line)
-        elif timed:
-            entries[-1] += "\n" + line
-        else:
-            entries.append(line)
-    return entries
 
 
 def without_time(entry: str) -> str:
