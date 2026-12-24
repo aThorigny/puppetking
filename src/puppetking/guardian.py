@@ -519,6 +519,28 @@ class Guardian:
         shutil.rmtree(self.backup_dir, ignore_errors=True)
         return True
 
+    def undo_mod_list(self) -> str | None:
+        """Put ``dlc_load.json`` back when the game did not start, then delete the backup.
+
+        Returns why it could not be done, or ``None``. The backup is then kept, and the
+        ``restore`` command can do it.
+        """
+        mod_list = self.user_dir / "dlc_load.json"
+        try:
+            if mod_list.name in self._absent:
+                mod_list.unlink(missing_ok=True)
+            else:
+                copy = self.backup_dir / "root" / mod_list.name
+                if not mod_list.exists() or _fingerprint(mod_list) != _fingerprint(copy):
+                    shutil.copy2(copy, mod_list)
+        except OSError as exc:
+            return (
+                f"your mod list was not put back ({exc}): run "
+                f'python -m puppetking restore "{self.backup_dir.parent}"'
+            )
+        self.discard()
+        return None
+
     def why_not_save(self, command: str, typed: Iterable[str] = ()) -> str | None:
         """Return why ``command`` could destroy a player save, or ``None`` if it cannot.
 

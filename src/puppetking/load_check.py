@@ -14,7 +14,6 @@ Measured facts `[T]` (CK3 1.21.1.1, Windows 11):
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import time
@@ -22,7 +21,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .debug_log import DebugLog
-from .game import PilotError, _missing_mods, find_exe, find_user_dir, is_game_running
+from .game import (
+    PilotError,
+    _missing_mods,
+    _undo_launch,
+    _write_mod_list,
+    find_exe,
+    find_user_dir,
+    is_game_running,
+)
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .system_tool import system_tool
 
@@ -49,24 +56,6 @@ class LoadCheckResult:
     def ok(self) -> bool:
         """Return True if the game exited with code 0, finished history, and loaded all mods."""
         return self.exit_code == 0 and self.history_done and not self.missing_mods
-
-
-def _write_dlc_load(user_dir: Path, mods: tuple[str, ...]) -> None:
-    """Write ``dlc_load.json`` with ``enabled_mods`` while preserving ``disabled_dlcs``."""
-    dlc_load = user_dir / "dlc_load.json"
-    disabled_dlcs: list = []
-    if dlc_load.is_file():
-        try:
-            existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
-            if isinstance(existing, dict) and isinstance(existing.get("disabled_dlcs"), list):
-                disabled_dlcs = list(existing["disabled_dlcs"])
-        except (OSError, json.JSONDecodeError):
-            pass
-    dlc_content = json.dumps(
-        {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
-        indent=2,
-    )
-    dlc_load.write_text(dlc_content, encoding="utf-8")
 
 
 def _written_since(path: Path, started: float) -> bool:
@@ -193,7 +182,6 @@ def check_load(
         )
     guardian.protect()
     dlc_load = user_dir / "dlc_load.json"
-    dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
     dlc_created = not dlc_load.exists()
     dlc_modified = False
     mods_tuple = tuple(mods)
@@ -210,7 +198,7 @@ def check_load(
     try:
         if mods_tuple:
             dlc_modified = True
-            _write_dlc_load(user_dir, mods_tuple)
+            _write_mod_list(dlc_load, mods_tuple)
         error_log.skip_existing()
         started = time.monotonic()
         started_wall = time.time()
@@ -220,13 +208,8 @@ def check_load(
             )
         except Exception as exc:
             raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
-    except BaseException:
-        if dlc_modified:
-            if dlc_copy.is_file():
-                shutil.copy2(dlc_copy, dlc_load)
-            elif dlc_load.exists():
-                dlc_load.unlink()
-        guardian.discard()
+    except BaseException as exc:
+        _undo_launch(guardian, exc)
         raise
 
     timed_out = False

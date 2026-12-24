@@ -17,6 +17,7 @@ from conftest import FakeWatcher
 from puppetking import debug_log as debug_log_mod
 from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
+from puppetking import load_check
 from puppetking import safe_move
 from puppetking.debug_log import DebugLog, LogTimeout
 from puppetking.game import (
@@ -403,6 +404,103 @@ def test_launch_mods_restores_dlc_load_if_popen_fails(tmp_path, monkeypatch):
     assert isinstance(exc_info.value.__cause__, OSError)
     assert (user_dir / "dlc_load.json").read_text(encoding="utf-8") == dlc_orig_text
     assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("mod_list", ['{"enabled_mods": ["mod/mine.mod"]}', None, "\xe9"])
+@pytest.mark.parametrize("step", ["write", "log", "ctrl_c"])
+def test_launch_that_fails_before_the_game_puts_the_mod_list_back(
+    tmp_path, monkeypatch, mod_list, step
+):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    dlc_load = user_dir / "dlc_load.json"
+    if mod_list is not None:
+        dlc_load.write_text(mod_list, encoding="latin-1")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    error = KeyboardInterrupt() if step == "ctrl_c" else OSError(errno.ENOSPC, "disk full")
+
+    def _fail(*args, **kwargs):
+        raise error
+
+    if step == "write":
+        real_write = Path.write_text
+
+        def _half_written(self, text, *args, **kwargs):
+            if self == dlc_load:
+                real_write(self, text[:10], *args, **kwargs)
+                raise error
+            return real_write(self, text, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", _half_written)
+    elif step == "log":
+        monkeypatch.setattr(game_mod.error_log_probe.ErrorLog, "skip_existing", _fail)
+    else:
+        monkeypatch.setattr(game_mod.subprocess, "Popen", _fail)
+
+    with pytest.raises(type(error)):
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    after = dlc_load.read_text(encoding="latin-1") if dlc_load.exists() else None
+    assert after == mod_list
+    assert not (output / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("launch", ["game", "check_load"])
+@pytest.mark.parametrize("known", [True, False])
+def test_ctrl_c_just_after_the_game_started_keeps_the_backup(
+    tmp_path, monkeypatch, launch, known
+):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    started = []
+
+    def _running():
+        if started and not known:
+            raise PilotError("cannot tell whether Crusader Kings III is running")
+        return bool(started)
+
+    def _popen(*args, **kwargs):
+        started.append(True)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(game_mod, "is_game_running", _running)
+    monkeypatch.setattr(load_check, "is_game_running", _running)
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+    with pytest.raises(KeyboardInterrupt) as exc_info:
+        if launch == "game":
+            Game.launch("my_save", output=output, mods=("mod/x.mod",))
+        else:
+            load_check.check_load(output=output, mods=("mod/x.mod",))
+    assert "puppetking restore" in exc_info.value.__notes__[0]
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
+
+
+def test_launch_keeps_the_backup_when_the_mod_list_cannot_be_put_back(tmp_path, monkeypatch):
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+    _write(user_dir / "dlc_load.json", "{}")
+    output = (tmp_path / "output").resolve()
+    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    def _fail(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "disk full")
+
+    def _popen(*args, **kwargs):
+        monkeypatch.setattr(guardian_mod.shutil, "copy2", _fail)
+        _fail()
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+    with pytest.raises(PilotError) as exc_info:
+        Game.launch("my_save", output=output, mods=("mod/x.mod",))
+    assert "puppetking restore" in exc_info.value.__notes__[0]
+    assert (output / "_guardian_backup" / "snapshot.json").is_file()
 
 
 def test_missing_mods_confirmed():
