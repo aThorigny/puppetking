@@ -40,7 +40,8 @@ _POLL = 0.2
 _REASON_MAX = 300
 # Texts in quotes are matched first, so that a "path = x" inside a name is not taken for one.
 _PATH_VALUE_RE = re.compile(r'"[^"]*"|(?<![^\s{}])path\s*=\s*("[^"]*"|[^\s{}]+)')
-_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+# Never from the middle of a number: a very long one would take seconds.
+_VERSION_RE = re.compile(r"(?<!\d)\d+(?:\.\d+)+")
 _FORMAT = 1
 _KIND = "ck3-tiger remarks"
 
