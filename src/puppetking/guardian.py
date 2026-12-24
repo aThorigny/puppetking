@@ -366,6 +366,10 @@ class Guardian:
                 f"close CK3, then run: python -m puppetking restore \"{self.backup_dir.parent}\" "
                 "(see 'Recovery After a Crash or Interrupted Script' in docs/safety.md)"
             )
+        if os.path.lexists(self.saves_dir) and not self.saves_dir.is_dir():
+            raise NotADirectoryError(
+                f"{self.saves_dir} cannot be opened: if it is a link to another drive, connect it"
+            )
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         self._snapshot = (
             {
