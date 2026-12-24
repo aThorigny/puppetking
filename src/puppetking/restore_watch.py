@@ -46,6 +46,8 @@ GAME = b"game"
 POLL_SECONDS = 1.0
 #: How long no CK3 must be seen when the first process died before naming its own.
 UNKNOWN_GAME_SECONDS = 30
+#: How long Windows may still list the game of the run after its end, on a slow computer.
+CLOSING_SECONDS = 30
 _READY_SECONDS = 30  # to wait for the second process
 _RESTORED_BY_ANOTHER = "nothing changed: the player files were already restored"
 _SETTLE_SECONDS = 2  # as Game.close: files the game is still writing
@@ -82,6 +84,7 @@ class Ending:
 def _wait_for_game(
     game: ProcessId | None,
     is_game_running: Callable[[], bool],
+    is_another_running: Callable[[int], bool],
     sleep: Callable[[float], None],
 ) -> bool:
     """Wait for the end of the game of the run; return ``False`` if another one is running."""
@@ -91,10 +94,18 @@ def _wait_for_game(
             if is_game_running():
                 return False
             sleep(1)
-    elif game.start is not None:  # without a start time, it had already exited
+        return not is_game_running()
+    if game.start is not None:  # without a start time, it had already exited
         while game.is_alive():
             sleep(POLL_SECONDS)
         sleep(_SETTLE_SECONDS)
+    for _ in range(CLOSING_SECONDS):
+        if not is_game_running():
+            return True
+        # Give up at once: a game started and closed during this wait would go unnoticed.
+        if is_another_running(game.pid):
+            return False
+        sleep(1)
     return not is_game_running()
 
 
@@ -102,11 +113,13 @@ def run(
     watch: Watch,
     wait_for_end: Callable[[], Ending],
     is_game_running: Callable[[], bool],
+    is_another_running: Callable[[int], bool],
     sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
     """Watch until there is nothing left to do; return what was done, for the log.
 
     ``wait_for_end`` blocks until the first process restored the files, or died.
+    ``is_another_running`` says whether a game other than the given process is running.
     """
     backup_dir = Path(watch.backup_dir)
     backup = backup_id(backup_dir)
@@ -132,7 +145,7 @@ def run(
         "a CK3 is running, or Windows did not say, player files not restored: "
         f"close it, then run: {command}"
     )
-    if not _wait_for_game(ending.game, is_game_running, sleep):
+    if not _wait_for_game(ending.game, is_game_running, is_another_running, sleep):
         return busy
     try:
         guardian = Guardian.resume(Path(watch.user_dir), backup_dir)
@@ -269,7 +282,8 @@ def _wait_for_owner(lines: Iterable[bytes]) -> Ending:
 
 def main() -> int:
     """Entry point of the watching process."""
-    from .game import game_may_be_running  # before it says it is ready: this can fail
+    # Before it says it is ready: this can fail.
+    from .game import another_game_may_be_running, game_may_be_running
 
     watch = Watch(**json.loads(sys.stdin.buffer.readline().decode("utf-8")))
     with suppress(OSError, ValueError):  # it only tells `restore` that this process exists
@@ -281,7 +295,7 @@ def main() -> int:
         return _wait_for_owner(sys.stdin.buffer)
 
     try:
-        outcome = run(watch, wait_for_end, game_may_be_running)
+        outcome = run(watch, wait_for_end, game_may_be_running, another_game_may_be_running)
     except Exception as exc:  # noqa: BLE001 - nobody sees this process: the log is its voice
         outcome = (
             f"player files not restored ({type(exc).__name__}: {exc}). Close CK3, then run: "
