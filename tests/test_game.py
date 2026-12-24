@@ -124,6 +124,33 @@ def test_close_restores_if_no_ck3_running(tmp_path, monkeypatch):
     assert not backups.exists()
 
 
+def test_close_restores_nothing_when_windows_cannot_tell_if_ck3_runs(tmp_path, monkeypatch):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    _write(autosave, "being played")
+
+    def _tasklist_fails(cmd, **kwargs):
+        return type("R", (), {"stdout": "", "stderr": "ERROR", "returncode": 1})()
+
+    monkeypatch.setattr(game_mod.subprocess, "run", _tasklist_fails)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    with pytest.raises(PilotError, match="player files not restored"):
+        game.close()
+    assert autosave.read_text(encoding="utf-8") == "being played"
+    assert (guardian.backup_dir / "snapshot.json").is_file()
+
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    kept = tmp_path / "out" / "_replaced_by_restore" / "autosave.ck3"
+    assert kept.read_text(encoding="utf-8") == "being played"
+
+
 def test_close_changes_nothing_after_another_process_restored(tmp_path, monkeypatch):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     autosave = guardian.saves_dir / "autosave.ck3"

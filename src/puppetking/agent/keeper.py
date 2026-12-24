@@ -115,6 +115,14 @@ def read_record(folder: Path) -> tuple[float, Path] | None:
 # --- recovery ----------------------------------------------------------------
 
 
+def _may_be_running(is_running: Callable[[], bool]) -> bool:
+    """True also when Windows cannot tell: nothing is restored under a running game."""
+    try:
+        return is_running()
+    except RuntimeError:
+        return True
+
+
 def restore_session(
     folder: Path, user_dir: Path, *, is_running: Callable[[], bool], wait: float = 0.0
 ) -> Report | None:
@@ -125,7 +133,7 @@ def restore_session(
     """
     guardian = Guardian.resume(user_dir, folder / BACKUP_NAME)
     with guardian.locked(wait):
-        if is_running():
+        if _may_be_running(is_running):
             return None
         report = guardian.restore(folder)
         if not report.anomalies:
@@ -168,8 +176,10 @@ def recover(
         return Leftover(folder, "restoring", "the files are being restored")
     if not just_died and time.time() - alive < ALIVE_SECONDS:
         return Leftover(folder, "active", "another session is running or has just stopped")
-    if is_running():
-        return Leftover(folder, "game_running", "Crusader Kings III is running")
+    if _may_be_running(is_running):
+        return Leftover(
+            folder, "game_running", "Crusader Kings III is running, or Windows cannot tell"
+        )
     if not just_died and latest_change(user_dir) > alive + CHANGE_MARGIN:
         return Leftover(
             folder, "changed", "a save or a settings file was changed after the interruption"
@@ -184,7 +194,9 @@ def recover(
     except (OSError, ValueError, KeyError) as exc:
         return Leftover(folder, "failed", f"{type(exc).__name__}: {exc}")
     if report is None:
-        return Leftover(folder, "game_running", "Crusader Kings III is running")
+        return Leftover(
+            folder, "game_running", "Crusader Kings III is running, or Windows cannot tell"
+        )
     if report.anomalies:
         return Leftover(folder, "failed", "; ".join(report.anomalies))
     with contextlib.suppress(OSError):  # left when the keeper was killed
@@ -340,7 +352,7 @@ def _take_over(
         end_game(game.pid)
     # A game that the server had no time to name may be ending with it, in the same job.
     deadline = time.monotonic() + wait
-    while is_running() and time.monotonic() < deadline:
+    while _may_be_running(is_running) and time.monotonic() < deadline:
         time.sleep(0.5)
     time.sleep(min(2.0, wait))  # as Game.close: let Windows release the files
     result = recover(folder, is_running=is_running, just_died=True)

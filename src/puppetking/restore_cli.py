@@ -60,7 +60,11 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _refuse_if_in_use(snapshot: dict, is_game_running: Callable[[], bool]) -> None:
-    if is_game_running():
+    try:
+        running = is_game_running()
+    except RuntimeError as exc:  # Windows cannot tell
+        raise Refused(str(exc)) from exc
+    if running:
         raise Refused("Crusader Kings III is running: close it first")
     session = recorded_process(snapshot, "session")
     if session is not None and session.is_alive():

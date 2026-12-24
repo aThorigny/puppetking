@@ -163,6 +163,14 @@ def test_refused_while_the_game_runs(stopped, options):
     stopped.assert_refused(*options, match="Crusader Kings III is running")
 
 
+def test_refused_when_windows_cannot_tell_if_the_game_runs(stopped, monkeypatch):
+    def unknown(_self):
+        raise RuntimeError("cannot tell whether Crusader Kings III is running")
+
+    monkeypatch.setattr(Stopped, "game_running", property(unknown), raising=False)
+    stopped.assert_refused("--apply", match="cannot tell")
+
+
 def test_refused_when_the_game_starts_just_before_the_restoration(stopped, monkeypatch):
     resume = Guardian.resume
 
