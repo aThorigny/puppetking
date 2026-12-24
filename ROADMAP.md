@@ -38,7 +38,7 @@ Reliable test series, and tests without writing code. See the [changelog](CHANGE
 - **[Disk space](docs/disk-space.md)**: clean or compress the files of old runs.
 - **First versions, experimental**: the [recorder](docs/recording.md) and the [MCP server](docs/mcp.md) for AI agents.
 
-## Next: v0.4
+## In progress: v0.4
 
 v0.4 is about **results you can trust, patch after patch**.
 
@@ -46,7 +46,7 @@ v0.4 is about **results you can trust, patch after patch**.
 - **Right answers when `debug.log` goes silent**: during a long run, CK3 can stop writing to this log while the game goes on. Questions to the running game will still get an answer, and everything that cannot work without the log will say so instead of failing with a plain timeout.
 - **Patch-day safety net**: after a CK3 update, one command checks in the real game that Puppet King still works, and another compares two runs of the same tests, before and after the update.
 - **Speed**: empty the console line faster before each command, then measure where the time of a full run goes.
-- **Repeat and compare experiments**: run two cases (with and without an event, an effect, or a mod) several times from the same save, and get a table with the difference and how sure it is. With the AI off, the game replays the same history after each reload; whether it also does with the AI on is the main thing left to measure in the game.
+- **Repeat and compare experiments**: run two cases (with and without an event, an effect, or a mod) several times from the same save, and get a table with the difference and how sure it is. With the AI off, the game replays the same history after each reload; with the AI on, it sometimes does, so some runs are copies of each other. How often, on several saves, is the main thing left to measure in the game.
 - **Your folder and your keyboard, everywhere**: choose the CK3 user folder with a single option, used by both the game and Puppet King, and choose the console key in every command that launches the game and in pytest.
 - **Fewer runs lost for a small reason**: try a reload once more when the load menu is too dark to be read, and make an experiment wait while you use the mouse.
 - **Finish trying the experimental parts in the real game**: the recorder with commands typed by hand, and the MCP server when the game crashes, or when its client or the server stops suddenly.
@@ -55,6 +55,17 @@ Two topics are **studies** in v0.4. Each one ends with measurements in [`docs/me
 
 - **A full session without a game window** `[?]`: `check_load()` already starts the game with `-nographics` to check that mods load. The study will tell whether a whole session can run that way. Early measurements in CK3 1.21.1.1 are mixed: the save loads, but time runs unpaused and one run froze for an unknown reason. Console commands and screen captures are not available in this mode.
 - **Multiplayer detection** `[?]`: Puppet King launches the game itself and refuses to start when CK3 is already running, so it cannot take over a multiplayer game in progress. The study will look for a reliable multiplayer signal in saves and logs. If none exists, the docs will say so and explain why Puppet King cannot drive a multiplayer game by design.
+
+## Next: v0.5
+
+v0.5 is about **a useful result on your own mod, from the first day**.
+
+- **A first test of your own mod in minutes**: one command lists the saves that work, another writes a first test for your mod, and one guide leads from the installation to the first result, without writing code. The aim is about ten minutes; the real time will be measured with someone who never used Puppet King. When something fails, one command prepares a file to attach to a bug report.
+- **Every event of a mod, tried** `[?]` *(study first)*: one command would fire each event of a mod, list those that write an error, and show an image of each window.
+- **A change checked without starting the game again** `[?]` *(study first)*: save a file of your mod, and the test would run again in the game that is already open.
+- **Reload a save in other game languages**: reloading needs the game in English today. The aim is to read the words of the menus from the installed game `[?]`. First comes a check that they can be found there and read on the screen in other languages; only the languages where a reload was measured will be supported.
+
+The second and third topics start as **studies**, with rules written before measuring. Is firing many events in a row reliable, and does it show errors that loading the mod does not? Does the running game really use the changed files, and is it at least twice as fast as a new launch? A feature follows only if the measurements allow it. The results go to [`docs/measured-facts.md`](docs/measured-facts.md), even when they are negative.
 
 ## Later
 
