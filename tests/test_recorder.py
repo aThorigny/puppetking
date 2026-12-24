@@ -78,7 +78,11 @@ class FakeGame:
         with self.log_path.open("a", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{line}\n" for line in lines)
 
+    def _forget_console_line(self) -> None:
+        self.forgotten = self.probes
+
     def _probe_date(self) -> str:
+        assert self.forgotten == self.probes, "the person may have typed in the console"
         if self.console_open:
             raise PilotError("command not received by the game")
         probe = PROBES[self.probes % 2]

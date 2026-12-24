@@ -38,6 +38,7 @@ class World:
         self.script: list = []
         self.slept = 0.0
         self.other_game = False
+        self.still_listed = False  # the game of the run, by Windows, after its end
         self.watch = Watch(str(self.user), str(self.backup), str(self.output))
         monkeypatch.setattr(guardian_mod, "_process_start", self.alive.get)
 
@@ -57,7 +58,11 @@ class World:
         """``script``: what happens at each pause once the owner is gone."""
         self.script = list(script)
         outcome = restore_watch.run(
-            self.watch, end, lambda: self.other_game, sleep=self.sleep
+            self.watch,
+            end,
+            lambda: self.other_game or self.still_listed,
+            lambda pid: pid != GAME.pid or self.other_game,
+            sleep=self.sleep,
         )
         assert not self.script
         return outcome
@@ -121,11 +126,67 @@ def test_never_restores_while_another_game_runs(world):
     assert (world.backup / "snapshot.json").is_file()
 
 
+@pytest.mark.parametrize("start", [GAME.start, None])
+def test_a_game_that_windows_is_slow_to_free_is_not_taken_for_another_one(world, start):
+    world.alive.clear()
+    world.still_listed = True
+    pauses = [lambda: None] * (9 if start is None else 10)
+    outcome = world.run(
+        *pauses,
+        lambda: setattr(world, "still_listed", False),
+        end=lambda: Ending(False, ProcessId(GAME.pid, start)),
+    )
+    assert outcome.startswith("player files restored") and world.restored
+
+
+def test_a_game_that_windows_never_frees_is_not_waited_for_without_end(world):
+    world.alive.clear()
+    world.still_listed = True
+    assert "player files not restored" in world.run()
+    assert world.slept == restore_watch._SETTLE_SECONDS + restore_watch.CLOSING_SECONDS
+    assert not world.restored and backup_id(world.backup) is not None
+
+
+def test_a_game_started_and_closed_while_windows_frees_the_first_one_stops_all(world):
+    """The player started the game again: what it wrote is theirs, even once it is closed."""
+    world.alive.clear()
+    world.still_listed = True
+    seen = []
+
+    def started_again():
+        world.other_game = True
+
+    def is_another_running(pid):
+        seen.append(world.other_game)
+        return world.other_game
+
+    def sleep(seconds):
+        world.sleep(seconds)
+        if world.slept == restore_watch._SETTLE_SECONDS + 5:
+            started_again()
+        elif world.slept == restore_watch._SETTLE_SECONDS + 10:
+            world.still_listed = world.other_game = False
+
+    outcome = restore_watch.run(
+        world.watch,
+        lambda: Ending(False, GAME),
+        lambda: world.other_game or world.still_listed,
+        is_another_running,
+        sleep=sleep,
+    )
+    assert "player files not restored" in outcome and seen == [False] * 5 + [True]
+    assert not world.restored and backup_id(world.backup) is not None
+
+
 def test_never_restores_when_another_game_starts_during_the_wait_for_the_lock(world, monkeypatch):
     world.alive.clear()
     answers = [False, True]
     outcome = restore_watch.run(
-        world.watch, lambda: Ending(False, GAME), lambda: answers.pop(0), sleep=world.sleep
+        world.watch,
+        lambda: Ending(False, GAME),
+        lambda: answers.pop(0),
+        lambda pid: False,
+        sleep=world.sleep,
     )
     assert "player files not restored" in outcome
     assert not world.restored and backup_id(world.backup) is not None
