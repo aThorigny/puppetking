@@ -24,7 +24,11 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 _PROCESS_QUERY_INFORMATION = 0x0400
 _START_SECONDS = 40
 # The command line goes through the environment: nothing in it can be read as PowerShell.
+# First, only the modules of Windows itself: at the first command, PowerShell reads all the
+# modules it can find, which takes long on a computer that has many (16 s with 400 small ones,
+# 1 s without them).
 _START_SCRIPT = (
+    '$env:PSModulePath = "$PSHOME\\Modules"; '
     "$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly "
     "-Property @{ShowWindow=[uint16]0}; "
     "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
