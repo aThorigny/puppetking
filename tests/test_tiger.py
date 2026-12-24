@@ -441,3 +441,10 @@ def test_refused_options(check, capsys):
         with pytest.raises(SystemExit) as stopped:
             check(*wrong)
         assert stopped.value.code == 2
+
+
+def test_a_very_long_number_is_not_a_slow_version():
+    start = time.perf_counter()
+    assert tiger_mod._VERSION_RE.search("1" * 40_000) is None  # took more than 10 s
+    assert time.perf_counter() - start < 2
+    assert tiger_mod._VERSION_RE.search("ck3-tiger 1.19.0")[0] == "1.19.0"
