@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from puppetking.trace import MAX_GAME_ERRORS, MAX_LOG_LINES, StepCollector, align
+from puppetking.trace import (
+    MAX_GAME_ERRORS,
+    MAX_LOG_LINES,
+    LogPlace,
+    LogSilence,
+    StepCollector,
+    align,
+)
 
 
 class _Game:
@@ -261,6 +268,17 @@ def test_lines_of_the_error_log_probe_are_left_out(game, collector):
     assert step.log == [_line("a line of the game")]
 
 
+def test_answers_of_a_live_question_are_left_out(game, collector):
+    ask = "run puppetking_q_1a2b3c4d.txt"
+    step = _step(game, collector, ask)
+    place = "file: run/puppetking_q_1a2b3c4d.txt line: 9"
+    copied = f"[12:00:00][E][jomini_effect_impl.cpp:444]: {place}: PUPPETKING|1a2b3c4d|1|is=yes"
+    game.debug_log.lines = [_cmd(ask), copied, _ok("done"), _line("a line of the game")]
+    collector.attach_log()
+    assert step.log == [_ok("done"), _line("a line of the game")]
+    assert _replies(step) == [("found", "done")]
+
+
 def test_long_excerpts_are_cut_and_cleaned(game, collector):
     step = _step(game, collector, "x")
     home = Path.home() / "x.txt"
@@ -278,3 +296,88 @@ def test_no_log_or_no_game_leaves_the_replies_unknown(game, collector):
     collector.attach_log()
     StepCollector(game.output).attach_log()
     assert _replies(step) == [("unknown", None)]
+
+
+# --- Silences of debug.log -------------------------------------------------------
+
+
+def _silences(collector) -> list[tuple[int, int | None]]:
+    collector.attach_log()
+    return [(s.start.step, s.end.step if s.end else None) for s in collector.silences]
+
+
+def _written(*commands: str) -> list[str]:
+    return [line for command in commands for line in (_cmd(command), _ok("done"))]
+
+
+def test_silence_from_the_first_step(game, collector):
+    game.sent("launch probe")
+    for name in "abc":
+        _step(game, collector, name)
+    game.debug_log.lines = [_line("loading"), *_written("launch probe")]
+    collector.attach_log()
+    assert collector.silences == [LogSilence(LogPlace("a", "t::a", 1))]
+
+
+def test_silence_in_the_middle_of_a_step(game, collector):
+    _step(game, collector, "a")
+    _step(game, collector, "tick_day 360", "probe 1", "probe 2", kind="advance")
+    _step(game, collector, "b")
+    _step(game, collector, "c")
+    game.debug_log.lines = [*_written("a", "tick_day 360", "probe 1"), _line("[E] war")]
+    assert _silences(collector) == [(2, None)]
+
+
+def test_silence_that_starts_before_a_reply(game, collector):
+    for name in "abcde":
+        _step(game, collector, name)
+    game.debug_log.lines = [*_written("a"), _cmd("b")]
+    assert _silences(collector) == [(2, None)]
+
+
+def test_log_that_comes_back_is_marked_too(game, collector):
+    for name in "abcdefg":
+        _step(game, collector, name)
+    game.debug_log.lines = _written("a", "d", "e", "g")
+    assert _silences(collector) == [(2, 3), (6, 6)]
+
+
+def test_no_silence(game, collector):
+    _step(game, collector, "a")
+    _step(game, collector, kind="response")  # sends nothing
+    _step(game, collector, "b")
+    game.debug_log.lines = _written("a", "b")
+    assert _silences(collector) == []
+
+
+@pytest.mark.parametrize("kept", [_written("a"), [*_written("a"), _cmd("b")]])
+def test_lines_held_back_when_the_game_was_closed_are_not_a_silence(game, collector, kept):
+    for name in "abc"[: 2 if len(kept) == 3 else 3]:
+        _step(game, collector, name)
+    game.debug_log.lines = kept
+    assert _silences(collector) == []
+
+
+def test_short_silence_at_the_end_needs_the_game_to_have_noticed(game, collector):
+    for name in "ab":
+        _step(game, collector, name)
+    game.debug_log.lines = _written("a")
+    game._silent_from = 2
+    assert _silences(collector) == [(2, None)]
+    game._silent_from = 0  # noticed before the line of "a" came: the log was back
+    assert _silences(collector) == []
+
+
+def test_command_written_in_another_way_is_not_a_silence(game, collector):
+    for name in "abc":
+        _step(game, collector, name)
+    game.debug_log.lines = _written("a", "B?", "c")
+    assert _silences(collector) == []
+
+
+def test_silence_between_two_steps_is_left_out(game, collector):
+    _step(game, collector, "a")
+    game.sent("typed between two tests")
+    _step(game, collector, "b")
+    game.debug_log.lines = _written("a", "b")
+    assert _silences(collector) == []

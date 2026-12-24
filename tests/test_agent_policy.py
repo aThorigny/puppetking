@@ -156,3 +156,8 @@ def test_save_values_become_bounded_json():
     big = parse(" ".join(f"k{n}={{ v={{ {'word ' * 30} }} }}" for n in range(3000)).encode())
     text = json.dumps(to_json_data(big, Cleaner()), ensure_ascii=False)
     assert len(text) <= 8000 and "more keys" in text
+
+
+def test_the_console_key_must_exist(tmp_path):
+    with pytest.raises(PolicyError, match="console_scancode"):
+        Policy(output=tmp_path, saves=("A",), console_scancode=0x80)

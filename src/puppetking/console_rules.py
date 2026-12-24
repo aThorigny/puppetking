@@ -51,3 +51,8 @@ def split_commands(command: str) -> list[str]:
         return [command.strip()]
     parts = (part.strip(" \t\"'") for part in command.split(";"))
     return [part for part in parts if part]
+
+
+def types_a_save(command: str) -> bool:
+    """Return True if the console could read a command that writes a save in ``command``."""
+    return any(command_word(part) in SAVE_COMMANDS for part in split_commands(command))

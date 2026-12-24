@@ -25,6 +25,14 @@ class LogTimeout(TimeoutError):
     """Raised when an expected pattern does not appear in ``debug.log`` in time."""
 
 
+class LogSilent(LogTimeout):
+    """Raised when CK3 confirms its commands but no longer writes them to ``debug.log``.
+
+    It usually lasts for the rest of the session (measured, CK3 1.21.1.1 and 1.21.2): launch
+    the game again to read console replies.
+    """
+
+
 class DebugLog:
     """Incremental line reader for CK3's ``logs/debug.log``."""
 
@@ -124,37 +132,4 @@ class DebugLog:
                 check_alive()
             if time.monotonic() > deadline:
                 raise LogTimeout(f"pattern not found in debug.log after {timeout:.0f} s: {pattern}")
-            time.sleep(poll)
-
-    def wait_for_nth(
-        self,
-        pattern: str,
-        n: int,
-        timeout: float,
-        check_alive=None,
-        poll: float = 0.5,
-    ) -> int:
-        """Wait until ``n`` lines match regex ``pattern`` and return the index of the n-th.
-
-        The search always covers the whole file and works with line indexes, so
-        identical lines (same text, same timestamp) are counted one by one.
-        With ``n == 0``, return the last matching line already read, or wait for
-        the first one.
-        """
-        rx = re.compile(pattern)
-        deadline = time.monotonic() + timeout
-        while True:
-            self.read()
-            found = [i for i, line in enumerate(self.lines) if rx.search(line)]
-            if n > 0 and len(found) >= n:
-                return found[n - 1]
-            if n == 0 and found:
-                return found[-1]
-            if check_alive is not None:
-                check_alive()
-            if time.monotonic() > deadline:
-                raise LogTimeout(
-                    f"{max(n, 1)} line(s) matching {pattern} not found in debug.log "
-                    f"after {timeout:.0f} s ({len(found)} found)"
-                )
             time.sleep(poll)

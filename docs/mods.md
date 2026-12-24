@@ -4,8 +4,64 @@ Check your mod files statically with ck3-tiger first, then launch the real game 
 
 ## Recommended Flow: ck3-tiger, then Puppet King
 
-1. **Run [ck3-tiger](https://github.com/amtep/tiger) first.** It checks your mod files without launching Crusader Kings III, so you can run it quickly after every edit to catch issues before waiting on a game launch. See the ck3-tiger README for installation and usage.
+1. **Run [ck3-tiger](https://github.com/amtep/tiger) first.** It checks your mod files without launching Crusader Kings III, so you can run it quickly after every edit to catch issues before waiting on a game launch. `python -m puppetking tiger` can start it for you and show only what is new: see [Checking the Mod Files with ck3-tiger](#checking-the-mod-files-with-ck3-tiger).
 2. **Run Puppet King second.** Once static checks are clean, launch the real game with your mod enabled to see what the game reports and how your mod behaves in play.
+
+## Checking the Mod Files with ck3-tiger
+
+[ck3-tiger](https://github.com/amtep/tiger) is a separate program, made by other people under its own license (GPL). Puppet King does not contain it, download it, or update it: it only starts the copy that you installed.
+
+ck3-tiger has no installer. Download the package for your system from its [releases page](https://github.com/amtep/tiger/releases), unpack it in a folder of your choice, and give Puppet King the full path of the program `ck3-tiger` (not `ck3-tiger-auto`):
+
+```bat
+setx PUPPETKING_TIGER "C:\Tools\ck3-tiger\ck3-tiger.exe"
+```
+
+Open a new terminal afterwards. Without this variable, Puppet King looks in the folders of `PATH`, never in the current folder. Then check your mod, without starting the game:
+
+```bash
+python -m puppetking tiger --mod mod/my_mod.mod
+```
+
+The 20 most severe remarks are shown (`--all` shows them all). They come from ck3-tiger and can be wrong, above all when its version is not the one of your game: the first lines tell you.
+
+### Seeing Only the New Remarks
+
+Save the remarks of today once, then compare after each change:
+
+```bash
+python -m puppetking tiger --mod mod/my_mod.mod --save-baseline tiger-record.json
+python -m puppetking tiger --mod mod/my_mod.mod --baseline tiger-record.json
+```
+
+The command exits with code `0` when the check ran, `1` when `--baseline` is given and a new remark is an `error` or a `fatal`, and `2` when the check could not run.
+
+- Line numbers do not matter: a remark stays known when you add lines above it. It becomes new again when its own line changes.
+- **What the record does not see:** the same mistake made again, on an identical line of the same file.
+- Repeat `--mod` to check several mods. The record keeps them apart. A mod that is not in the record is named, and its remarks are not called new.
+- Save a new record after an update of ck3-tiger or of the game (`--overwrite` replaces the file).
+- The record holds lines of your mod files. The full paths that ck3-tiger gives are left out. Read it before you share it.
+- **A mod that needs another one** must name it in a `load_mod` block of the `ck3-tiger.conf` file, in its own folder. Without it, ck3-tiger can report things that the other mod defines. See the ck3-tiger README for this file; its other settings keep working too.
+- A descriptor with several `path=` values, or named `mod/descriptor.mod`, is refused: ck3-tiger would check another folder than the one of the mod, sometimes your whole CK3 user folder.
+- ck3-tiger is stopped when one mod takes more than 300 seconds; `--timeout` changes this limit. `--user-dir FOLDER` reads the mods of another CK3 user folder.
+
+Tried with ck3-tiger 1.19.0 on Linux, on a tiny made-up mod `[T]`. Not tried yet on Windows, nor on a large mod `[?]`.
+
+### Checking Before Each Launch
+
+Once ck3-tiger is installed, `python -m puppetking run` and pytest check the mods of the test by themselves before they start the game. A typo is then known before you wait for the launch. The remarks are shown in the terminal and in `report.md`, in their own section, apart from what the game itself says. In `report.html`, they are not shown yet.
+
+| `run` | pytest | Meaning |
+|---|---|---|
+| `--no-tiger` | `--ck3-no-tiger` | Do not check. |
+| `--tiger-baseline FILE` | `--ck3-tiger-baseline FILE` | Show only the remarks that are not in this record, saved by `puppetking tiger`. |
+| `--tiger-stop` | `--ck3-tiger-stop` | Do not start the game when a new remark is an `error` or a `fatal`. Needs a record. |
+
+- **By default, nothing is stopped**: neither a remark nor a failure of ck3-tiger prevents the launch, and no test ever fails because of a remark.
+- With the stop option, the game is not started either when the check could not be complete: ck3-tiger missing, failed or too slow, or a mod that is not in the record. The exit code is then `2`.
+- ck3-tiger has at most 300 seconds for each mod, then the game starts without its answer. Ctrl+C stops everything, and the game is not started.
+- Without ck3-tiger, one line says where to get it. Without any mod in the test, nothing is said.
+- `run` checks all the mods of the given files once, before the first launch. `run --check`, `errors`, `find-mod`, `record`, `selfcheck`, and `Game.launch` in a script never start ck3-tiger.
 
 ## Launching the Game with Your Mod
 
@@ -49,7 +105,7 @@ When running with pytest, `report.md` lists the new `error.log` lines added duri
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-errors
 ```
 
-Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines; pass `--ck3-fail-on-mod-loading-errors` to fail the run (exit code 1, without marking any test as failed) when loading lines name a file inside a mod given with `--ck3-mods`, and list them under `## Mod errors during loading` in `report.md`:
+Script errors in your mod's own files are written while the game loads, so they appear under `## Game errors during loading`, not under a test. `--ck3-fail-on-errors` does not fail any test for these lines; pass `--ck3-fail-on-mod-loading-errors` to fail the run (exit code 1, without marking any test as failed) when loading lines name a file inside a mod given with `--ck3-mods`, and list them under `## Mod errors during loading` in `report.md`. An error that a script makes later, during a test, is listed under that test and not seen by this second option; in a scenario, [`no_mod_errors`](scenarios.md) sees both:
 
 ```bash
 python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-mods mod/my_mod.mod --ck3-fail-on-mod-loading-errors
@@ -146,9 +202,25 @@ When the launches could not be made exactly as yours, the result lists the diffe
 
 Limits: only problems that show up **while the game loads** are found, not those that need a campaign. A mod whose descriptor or folder cannot be read is left out, with a warning. Tried in the game once `[T]` (22 December 2026, CK3 1.21.1.1): `errors` named the right mod, file and line among 5 mods, and `find-mod --error` found the right mod in 7 launches (261 s). A search stopped by `Ctrl+C`, then by killing Python, went on from where it had stopped `[T]` (23 December 2026, CK3 1.21.2, one case). A search on a real crash and Workshop mods were not tried `[?]`.
 
+## Listing the Events of a Mod
+
+```bash
+python -m puppetking events --mod mod/my_mod.mod
+```
+
+This lists every event found in the `events` folder of the mod, with its file and line, its type, whether it is hidden, and its scope when it is not a character. The game is not launched, and the mod folder is only read.
+
+- **An identifier defined twice** is shown with every place.
+- **An unusable identifier** is not a namespace, a dot, and a number, such as `my event.1`. It is listed apart: never type it in the console.
+- **A file that cannot be read to its end**, for example because a `}` is missing, is named in a warning with the line. The events before the mistake and those of the other files are still listed.
+- `--json` writes the same list for other tools.
+- `--user-dir FOLDER` reads the mod from another CK3 user folder.
+
+The command exits with code `0`, `1` if a file could not be read to its end, or `2` if the mod was not found. It does not check that the events work: use ck3-tiger for that.
+
 ## Limits
 
-- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only matches loading lines whose `in file: "..."` names a file inside a requested mod's folder (errors a mod triggers inside base-game files are not caught, and other line formats such as localization or GUI errors are not measured `[?]`).
+- **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only keeps the loading errors that name a file inside a requested mod's folder, with `in file: "..."` or with `file: ... line: ...` for a script that was running. An error made inside a base-game file is kept when a script of the mod led there, unless the mod replaces that script of the base game. A line that a file of the mod writes with the `error_log` effect counts as an error. Other line formats such as localization or GUI errors are not measured `[?]`.
 - **One game for the whole run.** All tests in a pytest run share the same running game, so changes made by one test stay in place for the next.
 - **Installed mods only.** Puppet King enables descriptors already present in the `mod` folder of the CK3 user directory (local mods, and Workshop mods once installed). It does not download or subscribe to mods (Paradox Launcher, Steam Workshop).
 - **Windows only.** Puppet King runs on Windows only.

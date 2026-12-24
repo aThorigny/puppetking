@@ -34,6 +34,8 @@ CI runs on Python 3.11, 3.12, 3.13, and 3.14. On each version it also installs t
 
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
+Puppet King only works on Windows, but its unit tests also run on Linux and macOS: `tests/windows_stubs.py` stands in for the Windows modules there, and the few tests that need the real ones are skipped. Only the CI, on Windows, decides.
+
 ### In-game tests
 
 Tests that launch the real game are marked `game` and are skipped by default. CI never runs them. The maintainer runs them by hand before each release:
@@ -51,7 +53,7 @@ Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.g
 
 ### Release build tools
 
-The release workflow installs its build tools from `requirements/release.txt`, pinned with hashes for Linux and Python 3.12 (the platform of the release build job). Only wheels are accepted (`--only-binary :all:`), so installing them runs no setup script. Dependabot updates this file monthly; after editing `requirements/release.in`, regenerate it with:
+The release workflow installs its build tools from `requirements/release.txt`, pinned with hashes for Linux and Python 3.12 (the platform of the release build job). Only wheels are accepted (`--only-binary :all:`), so installing them runs no setup script. The build backend (`hatchling`) is in this file too, and the build runs with `--no-isolation`, because `python -m build` would otherwise download its latest version. Dependabot updates this file monthly; after editing `requirements/release.in`, regenerate it with:
 
 ```shell
 uv pip compile requirements/release.in --generate-hashes --python-platform linux --python-version 3.12 -o requirements/release.txt
@@ -79,6 +81,7 @@ Any feature with a graphical part (a report, a viewer, a chart, a window...) get
 - Branch from an up-to-date `main`, one branch per issue.
 - Name: `<type>/<issue-number>-<short-topic>`, for example `feat/14-markdown-report` or `fix/21-qwerty-console-key`.
 - Never commit directly to `main`; it is protected.
+- Fixes for a version already published, when `main` holds unfinished work, go to a branch named `release/<major>.<minor>` made from its tag, for example `release/0.3` from `v0.3.0`. The CI only runs by itself on `main`, on `release/**`, and on pull requests.
 
 ### 3. Commits
 

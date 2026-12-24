@@ -31,13 +31,23 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
-from . import dates, keys, output_files, timing
-from .debug_log import DebugLog, LogTimeout
-from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from . import console_rules, dates, keys, output_files, restore_watch, timing
+from .console_key import check_console_scancode
+from .debug_log import DebugLog, LogSilent, LogTimeout
+from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
+from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
-from .save import _HEADER_RE
 from .console_rules import can_be_typed
+from .starting_save import (
+    SaveRefused,
+    check_starting_save,
+    header_date,
+    missing_save,
+    read_header,
+)
+from .status import _append_log, process_end
 from .system_tool import system_tool
+from .user_folder import UserFolderError, choose_user_folder, refuse_two_folders
 
 if TYPE_CHECKING:
     from .cleanup import CleanupPolicy
@@ -49,13 +59,30 @@ DEFAULT_STEAM_EXE = Path(
 # Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
 _CONSOLE_SUCCESS = "console_success: "
 _RESPONSE_PROBE_AFTER = 2.0
+# Least wait for the line of a confirmed probe before calling debug.log silent: the first time,
+# then once a silence is known. A paused game wrote it within 2 s, with every line held back
+# until then [T]; a slow computer may need more [?].
+_FIRST_PROBE_LINE_WAIT = 20.0
+_PROBE_LINE_WAIT = 5.0
 # Alternated: never a repeated command.
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
+
+# Backspaces typed before a command. After a confirmed one, one was enough to remove the
+# character of the console key (measured), and 4 were used in the 158 commands of that
+# measurement. Otherwise nobody knows what is on the line, and at least 80 are typed.
+_BACKSPACES_AFTER_CONFIRMED = 4
+_BACKSPACES_MIN = 80
+_LINE_UNKNOWN = _BACKSPACES_MIN - 1
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
 _WAIT_LINES_LIMIT = 500  # characters of the last screen lines kept in WaitTimeout
 _WAIT_REPR_LIMIT = 200  # characters of the last condition value kept in WaitTimeout
-# Measured [T]: 10 days end before the next console command is confirmed (6-7 s).
+# Measured [T]: 10 days end before the next console command is confirmed, when it takes 6-7 s.
+# Commands are faster now, so the next one leaves the days time to pass. A single day can be
+# slow too (first of the month, automatic save): never less than one second.
 _SHORT_ADVANCE_DAYS = 10
+_SECONDS_PER_SHORT_DAY = 0.5
+_SHORT_ADVANCE_LEAST = 1.0
+_TICK_DAY = re.compile(r"\s*tick_day\s+(\d{1,9})\s*$", re.IGNORECASE)
 # Fail fast on stalled advances (19 Dec 2026 in-game session [T]: pending event windows
 # silenced debug.log for 15 min, and tick_day with the console open left the date stuck).
 _STALL_AFTER = 90.0
@@ -63,7 +90,7 @@ _MIN_PROBE_WAIT = 1.0
 # Version of the installed game, relative to the install folder. The path and the key are
 # those read by ck3-tiger. It is the version of the game that runs [T] (CK3 1.21.2).
 _LAUNCHER_SETTINGS = Path("launcher") / "launcher-settings.json"
-_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+_VERSION_RE = re.compile(r"(?<!\d)\d+(?:\.\d+)+")
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]
@@ -79,6 +106,8 @@ _RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (192
 _RELOAD_CLOSE_PRESSES = 3  # [T] 2 presses were needed (load screen, then pause menu), 16 Dec 2026
 _RELOAD_CLOSE_WAIT = 0.7  # seconds after each cleanup Escape [T] menus closed within 0.25 s
 _NORMAL_LOG_LINE = "][D]["  # what CK3 stops writing when debug.log goes silent [T]
+_ERROR_LINE = re.compile(r"\]\[E\]\[[^\]]*\]: (?!console_)")  # still written then [T]
+_LOG_REPLY = re.compile(r"\]: (.*)$")
 # Least seconds left to a reload before asking the game anything, when debug.log is silent. With a
 # working debug.log, 'In Game' came 7.5 s after the click [T]; not measured on a slower PC [?].
 _SILENT_RELOAD_WAIT = 30.0
@@ -284,12 +313,33 @@ def _known_documents_dir() -> Path:
     return Path.home() / "Documents"
 
 
+def default_user_dir() -> Path:
+    """Return the CK3 user directory in Documents: the one of a game without ``-userdir=``."""
+    return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
+
+
 def find_user_dir() -> Path:
     """Locate the CK3 user directory via ``CK3_USER_DIR`` or Windows Known Folder."""
     env_dir = os.environ.get("CK3_USER_DIR")
     if env_dir:
         return Path(env_dir)
-    return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
+    return default_user_dir()
+
+
+def launch_user_dir(
+    user_dir: str | Path | None = None, options: Iterable[str] = ()
+) -> tuple[Path, tuple[str, ...]]:
+    """Return the user directory of a launch, and the options that make the game use it.
+
+    Raises ``ValueError`` when ``user_dir`` and ``options`` contradict each other, or
+    ``PilotError`` when the game would use another directory or when it does not exist.
+    """
+    try:
+        return choose_user_folder(
+            user_dir, options, find=find_user_dir, default=default_user_dir
+        )
+    except UserFolderError as exc:
+        raise PilotError(str(exc)) from None
 
 
 def detect_ocr_language(user_dir: Path) -> str:
@@ -305,48 +355,73 @@ def detect_ocr_language(user_dir: Path) -> str:
     return OCR_LANGUAGE_MAP.get(match.group(1), "en")
 
 
-def _validate_console_scancode(scancode: int) -> int:
-    if isinstance(scancode, bool) or not isinstance(scancode, int) or not (1 <= scancode <= 0x7F):
-        raise ValueError(
-            f"console_scancode must be an integer between 0x01 and 0x7F, got {scancode!r}"
-        )
-    return scancode
+def _listed_games() -> str:
+    """Return the lines of ``tasklist`` about ``ck3.exe``, in lower case.
 
-
-def is_game_running() -> bool:
-    """Return True if a ``ck3.exe`` process is currently running."""
+    Raises :class:`PilotError` when Windows cannot tell: a game that may be running is never
+    taken for a closed one.
+    """
     result = subprocess.run(  # noqa: S603  fixed argument list, no shell
         [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
         check=False,
         capture_output=True,
+        stdin=subprocess.DEVNULL,
         text=True,
         errors="replace",
     )
-    return "ck3.exe" in result.stdout.lower()
+    if result.returncode != 0:
+        reason = " ".join((result.stderr or "").split()) or "no message"
+        raise PilotError(
+            "cannot tell whether Crusader Kings III is running: "
+            f"tasklist failed with code {result.returncode} ({reason})"
+        )
+    return result.stdout.lower()
+
+
+def is_game_running() -> bool:
+    """Return True if a ``ck3.exe`` process is currently running.
+
+    Raises :class:`PilotError` when Windows cannot tell.
+    """
+    return "ck3.exe" in _listed_games()
+
+
+def is_another_game_running(pid: int) -> bool:
+    """Return True if a ``ck3.exe`` other than process ``pid`` is running.
+
+    Windows can still list a game for several seconds after its end: its number tells it from
+    a game that the player has just started. Raises :class:`PilotError` when Windows cannot tell.
+    """
+    listed = _listed_games()
+    numbers = re.findall(r"^\s*ck3\.exe\s+(\d+)", listed, re.MULTILINE)
+    return any(int(number) != pid for number in numbers) or listed.count("ck3.exe") > len(numbers)
+
+
+def _unless_sure(ask: Callable[[], bool]) -> bool:
+    """Return the answer of ``ask``, or ``True`` when Windows gives none.
+
+    For the processes that restore the player files with nobody in front of the screen.
+    """
+    for _ in range(3):
+        with suppress(OSError, PilotError):
+            return ask()
+        time.sleep(1)
+    return True
+
+
+def game_may_be_running() -> bool:
+    """Like :func:`is_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(is_game_running)
+
+
+def another_game_may_be_running(pid: int) -> bool:
+    """Like :func:`is_another_game_running`, but also ``True`` when Windows gives no answer."""
+    return _unless_sure(lambda: is_another_game_running(pid))
 
 
 def save_date(path: Path) -> str | None:
     """Extract ``meta_date`` from the plaintext header of a non-Ironman save."""
-    with open(path, "rb") as f:
-        header = f.read(4096).decode("latin-1")
-    match = re.search(r"meta_date=(\d+\.\d+\.\d+)", header)
-    return match.group(1) if match else None
-
-
-def _save_kind(path: Path) -> str | None:
-    """Return the lowercase two-hex-digit save kind from a ``SAV`` header line, or ``None``."""
-    with open(path, "rb") as f:
-        raw = f.read(24)
-        if len(raw) < 24:
-            return None
-        term = raw[23:24]
-        if term == b"\r":
-            if f.read(1) != b"\n":
-                return None
-        elif term != b"\n":
-            return None
-    match = _HEADER_RE.match(raw[:23])
-    return match.group(2).decode("ascii").lower() if match else None
+    return header_date(read_header(path))
 
 
 def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
@@ -358,6 +433,61 @@ def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
         if not any(line.endswith(needle) for line in normalized):
             missing.append(mod)
     return missing
+
+
+def _write_mod_list(dlc_load: Path, mods: tuple[str, ...]) -> None:
+    """Write ``dlc_load.json`` with ``mods``, keeping the DLCs that the player disabled."""
+    disabled_dlcs: list = []
+    if dlc_load.is_file():
+        try:
+            existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
+            if isinstance(existing, dict) and isinstance(existing.get("disabled_dlcs"), list):
+                disabled_dlcs = list(existing["disabled_dlcs"])
+        except (OSError, ValueError):  # also a file that is not UTF-8
+            pass
+    dlc_content = json.dumps(
+        {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs}, indent=2
+    )
+    dlc_load.write_text(dlc_content, encoding="utf-8")
+
+
+def refuse_leftovers(user_dir: Path) -> None:
+    """Raise ``PilotError`` if an earlier run of ``user_dir`` still has files to put back."""
+    try:
+        refuse(user_dir)
+    except LeftoverFiles as exc:
+        raise PilotError(str(exc)) from None
+
+
+def _protect(guardian: Guardian, loaded_save: Path | None = None) -> None:
+    """Back up the player files; ``PilotError`` when an earlier run is in the way."""
+    try:
+        guardian.protect(loaded_save)
+    except (LeftoverFiles, RestoreBusy) as exc:
+        raise PilotError(str(exc)) from exc
+
+
+def _undo_launch(guardian: Guardian, exc: BaseException) -> bool:
+    """Put the mod list back after a launch stopped by ``exc``; return ``False`` if it is not.
+
+    ``exc`` then gets a note, and the backup is kept.
+    """
+    started = False
+    if not isinstance(exc, Exception):
+        # Ctrl+C can come once Windows has started the game, just before Popen returns.
+        try:
+            started = is_game_running()
+        except (PilotError, OSError):
+            started = True
+    problem = (
+        "the game may have started: close it, then run "
+        f'python -m puppetking restore "{guardian.backup_dir.parent}"'
+        if started
+        else guardian.undo_mod_list()
+    )
+    if problem is not None:
+        exc.add_note(problem)
+    return problem is None
 
 
 def _clean_output(output: Path, policy: CleanupPolicy) -> None:
@@ -411,7 +541,7 @@ class Game:
         self.save_name: str | None = None
         self.save_date: str | None = None
         self.game_version: str | None = None
-        self._console_scancode = _validate_console_scancode(console_scancode)
+        self._console_scancode = check_console_scancode(console_scancode)
         self.hwnd: int | None = None
         self._keys: keys.WindowMessages | None = None
         self.screen: screen.Screen | None = None
@@ -423,9 +553,16 @@ class Game:
         self._dlc_load_created: Path | None = None
         # Index in debug_log.lines from which debug.log is known to be silent
         self._silent_from: int | None = None
+        # Where debug.log was last known to follow the console again, after lines were lost:
+        # index in history, index in debug_log.lines
+        self._log_restart = (0, 0)
+        # Probe that debug.log did not show when it was called silent, index in debug_log.lines
+        self._missed_probe: tuple[str, int] | None = None
         self._error_probe = error_log_probe.ErrorLogProbe(self)
         self._marks_failed = 0  # reloads in a row that could not mark the game
         self.report: Report | None = None
+        # Restores the player files if this process is killed (see restore_watch)
+        self._watcher: restore_watch.Watcher | None = None
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
@@ -440,6 +577,10 @@ class Game:
         self._series: Series | None = None
         self._saves_written: list[Path] = []
         self._shortcuts_sent: int = 0
+        self._line_left: int = _LINE_UNKNOWN  # most characters left on the console line
+        self._unconfirmed: list[str] = []  # commands typed since the last confirmed one
+        self._line_checks: int = 0  # harmless commands sent to prove that the line is empty
+        self._days_end: float | None = None  # when the days of the last tick_day have passed
         self._untimed_seconds: float = 0.0  # spent on report captures between actions
 
     # --- timings -------------------------------------------------------------
@@ -565,8 +706,12 @@ class Game:
         ocr_language: str = "auto",
         series: Series | None = None,
         cleanup: CleanupPolicy | None = None,
+        user_dir: str | Path | None = None,
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
+
+        ``save`` can be in a subfolder of ``save games``, or be a full path inside it. A save
+        elsewhere is refused with ``PilotError``.
 
         Accepts kinds ``00`` (text), ``02`` (zipped text), and ``01`` (binary
         autosave; starting date read with a date probe after loading); refuses
@@ -577,55 +722,51 @@ class Game:
 
         When ``cleanup`` is given, files of old runs are deleted from ``output``
         before the launch. A cleanup that fails is logged and never stops the run.
+
+        With ``user_dir``, an existing folder, the game runs with ``-userdir=<user_dir>/``
+        and Puppet King reads, backs up and restores that folder. The launch is refused when
+        the game and Puppet King would use two different ones.
+
+        It is refused too, with ``PilotError``, as long as an earlier run of the same user
+        folder still has files to put back, even if its output folder was another one.
         """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
                 f"unknown mouse policy: {mouse_policy!r} (expected: {', '.join(mouse.POLICIES)})"
             )
-        _validate_console_scancode(console_scancode)
+        check_console_scancode(console_scancode)
+        options = tuple(options)
+        refuse_two_folders(user_dir, options)
         if is_game_running():
             raise PilotError(
                 "CK3 is already running: refusing to start a second instance "
                 "(active player session?)."
             )
-        exe, user_dir = find_exe(), find_user_dir()
-        save_file = user_dir / "save games" / f"{save}.ck3"
-        if not save_file.is_file():
-            raise PilotError(f"save file not found: {save_file}")
-        kind = _save_kind(save_file)
-        if kind in ("00", "02"):
-            initial_date = save_date(save_file)
-            if initial_date is None:
-                raise PilotError(
-                    f"no meta_date found in the first 4 KB of this kind {kind} save: {save_file}"
-                )
-        elif kind == "01":
-            initial_date = None
-        elif kind == "03":
-            raise PilotError(
-                "Ironman save (kind 03, compressed binary): the game does not allow "
-                "console commands in Ironman; make a save from a non-Ironman game"
-            )
-        elif kind is not None:
-            raise PilotError(
-                f"unsupported save kind {kind}: only kinds 00, 01 and 02 can be launched "
-                "(measured on CK3 1.21.1.1)"
-            )
-        else:
-            initial_date = save_date(save_file)
-            if initial_date is None:
-                raise PilotError(
-                    f"not a CK3 save: no 'SAV' header and no meta_date: {save_file}"
-                )
+        exe = find_exe()
+        user_dir, options = launch_user_dir(user_dir, options)
+        refuse_leftovers(user_dir)  # before the checks that the stopped run could mislead
         output_path = Path(output).resolve()
-        save_games_dir = (user_dir / "save games").resolve()
+        guardian = Guardian(user_dir, output_path / "_guardian_backup")
+        save_file = guardian.find_save(save)
+        if save_file is None:
+            raise PilotError(
+                f"the save {save!r} is not inside {guardian.saves_dir}: its backup could not be "
+                "restored after a sudden stop. Copy it there first"
+            )
+        if not save_file.is_file():
+            raise PilotError(missing_save(user_dir / "save games", save))
+        try:
+            starting = check_starting_save(save_file)
+        except SaveRefused as exc:
+            raise PilotError(str(exc)) from None
+        kind, initial_date = starting.kind, starting.date
+        save_games_dir = guardian.saves_dir.resolve()
         if output_path == save_games_dir or save_games_dir in output_path.parents:
             raise PilotError(
                 f"output directory cannot be inside 'save games': {output_path}"
             )
         if cleanup is not None and cleanup.active:
             _clean_output(output_path, cleanup)
-        guardian = Guardian(user_dir, output_path / "_guardian_backup")
         total_bytes = sum(
             path.stat().st_size for path in guardian.files_to_copy(loaded_save=save_file)
         )
@@ -641,50 +782,36 @@ class Game:
         resolved_ocr_language = (
             detect_ocr_language(user_dir) if ocr_language == "auto" else ocr_language
         )
-        guardian.protect(loaded_save=save_file)
+        _protect(guardian, save_file)
         dlc_load = user_dir / "dlc_load.json"
-        dlc_copy = guardian.backup_dir / "root" / "dlc_load.json"
         dlc_created = not dlc_load.exists()
-        dlc_modified = False
-        if mods:
-            disabled_dlcs: list = []
-            if dlc_load.is_file():
-                try:
-                    existing = json.loads(dlc_load.read_text(encoding="utf-8-sig"))
-                    if isinstance(existing, dict) and isinstance(
-                        existing.get("disabled_dlcs"), list
-                    ):
-                        disabled_dlcs = list(existing["disabled_dlcs"])
-                except (OSError, json.JSONDecodeError):
-                    pass
-            dlc_content = json.dumps(
-                {"enabled_mods": list(mods), "disabled_dlcs": disabled_dlcs},
-                indent=2,
-            )
-            dlc_load.write_text(dlc_content, encoding="utf-8")
-            dlc_modified = True
         args = [str(exe), "-gdpr-compliant", "-debug_mode", f"-loadsave={save}"]
         if not ai:
             args.append("-disable_ai")
-        args += list(options)
+        args += options
         debug_log = DebugLog(user_dir / "logs" / "debug.log")
         error_log = error_log_probe.ErrorLog(user_dir / "logs" / "error.log")
-        error_log.skip_existing()
-        previous_window = keys.user32.GetForegroundWindow() if background else 0
-        started = time.time()
-        t_launch = timing._clock()
+        watcher = None
         try:
-            proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
-                args, cwd=str(exe.parent)
-            )
-        except Exception as exc:
-            if dlc_modified:
-                if dlc_copy.is_file():
-                    shutil.copy2(dlc_copy, dlc_load)
-                elif dlc_load.exists():
-                    dlc_load.unlink()
-            guardian.discard()
-            raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+            watcher = cls._start_watcher(guardian, output_path)
+            if mods:
+                _write_mod_list(dlc_load, mods)
+            error_log.skip_existing()
+            previous_window = keys.user32.GetForegroundWindow() if background else 0
+            started = time.time()
+            t_launch = timing._clock()
+            try:
+                proc = subprocess.Popen(  # noqa: S603  argument list built by Puppet King, no shell
+                    args, cwd=str(exe.parent)
+                )
+            except Exception as exc:
+                raise PilotError(f"failed to launch CK3 ({exe}): {exc}") from exc
+        except BaseException as exc:  # no Game to close
+            if _undo_launch(guardian, exc) and watcher is not None:
+                watcher.release()  # otherwise it still has files to restore
+            raise
+        if watcher is not None:
+            watcher.game_started(proc.pid)
         game = cls(
             proc,
             debug_log,
@@ -694,6 +821,7 @@ class Game:
             console_scancode=console_scancode,
             error_log=error_log,
         )
+        game._watcher = watcher
         game.save_name = save
         game.save_date = initial_date
         game.game_version = installed_version(exe)
@@ -769,9 +897,39 @@ class Game:
         except BaseException:
             if active_token is not None and active_kind is not None:
                 game._end(active_token, active_kind, False, save=save_label)
-            game.close()
+            while True:
+                try:
+                    game.close()
+                    break
+                except KeyboardInterrupt:  # Ctrl+C again: a second call finishes the closing
+                    continue
             raise
         return game
+
+    @classmethod
+    def _start_watcher(cls, guardian: Guardian, output: Path) -> restore_watch.Watcher | None:
+        """Start the process that restores the player files if this one is killed."""
+        watcher = restore_watch.start(
+            restore_watch.Watch(
+                user_dir=str(guardian.user_dir.resolve()),
+                backup_dir=str(guardian.backup_dir.resolve()),
+                output=str(output),
+            )
+        )
+        if watcher is None:
+            _append_log(
+                output,
+                "the process that restores the player files after a sudden stop did not start: "
+                "if this run is killed, close CK3, then run: "
+                f'python -m puppetking restore "{output}"',
+            )
+        elif watcher.in_job:
+            _append_log(
+                output,
+                "Windows may end the process that restores the player files after a sudden stop "
+                "together with this terminal",
+            )
+        return watcher
 
     def _log(self, msg: str) -> None:
         self.output.mkdir(parents=True, exist_ok=True)
@@ -882,13 +1040,48 @@ class Game:
             raise PilotError(f"shortcut {name!r}: {exc}") from exc
 
     # --- commands ------------------------------------------------------------
+    def _backspaces(self, command: str) -> int:
+        """Return how many Backspaces are sure to empty the console line before ``command``.
+
+        A command that writes a save always gets them all: somebody at the computer may have
+        typed in the console, and what is left could change the name of the save.
+        """
+        if self._line_left == 0 and not console_rules.types_a_save(command):
+            return _BACKSPACES_AFTER_CONFIRMED
+        return max(_BACKSPACES_MIN, self._line_left + 1)
+
+    def _forget_console_line(self) -> None:
+        """Note that somebody else may have typed in the console."""
+        self._line_left = max(self._line_left, _LINE_UNKNOWN)
+
+    def _prove_empty_line(self, timeout: float = 15) -> None:
+        """Send a harmless command never sent before; once confirmed, the line is empty.
+
+        Messages reach the game in order, so every command typed before was read too. A text
+        already sent could be confirmed by its first copy, arriving late.
+        """
+        self._line_checks += 1
+        self._run(f'effect debug_log = "puppetking line {self._line_checks}"', timeout, probe=True)
+
+    def _note_days(self, commands: Iterable[str]) -> None:
+        """Note when the days of the short advances in ``commands`` have passed."""
+        days = sum(int(tick.group(1)) for text in commands if (tick := _TICK_DAY.match(text)))
+        if days:
+            wait = min(days, _SHORT_ADVANCE_DAYS) * _SECONDS_PER_SHORT_DAY
+            self._days_end = time.monotonic() + max(wait, _SHORT_ADVANCE_LEAST)
+
     def _type_command(self, command: str) -> None:
         km = self._keys
         assert km is not None  # noqa: S101  type narrowing, set in Game.launch
+        if self._days_end is not None:
+            time.sleep(max(0.0, self._days_end - time.monotonic()))
+            self._days_end = None
         km.key(self._console_scancode)  # open console...
         time.sleep(0.5)
-        for _ in range(80):  # ...and clear the character typed by the console key
+        for _ in range(self._backspaces(command)):  # ...and clear what is on its line
             km.key(keys.SC_BACKSPACE)
+        # Counted before typing: an interruption can leave any part of it on the line.
+        self._line_left += len(command) + 2  # each press of the console key can add a character
         km.text(command)
         km.key(keys.SC_ENTER)
         time.sleep(0.3)
@@ -909,6 +1102,10 @@ class Game:
         with a path, or with the name of a save that has no backup; ``autosave`` and
         ``pause_and_save_on``; and any of them next to a ``;``. Characters that the console
         cannot take, such as a line break, a tab, or an emoji, raise ``ValueError``.
+
+        A command that does not arrive exactly as written raises ``PilotError``, which says
+        what the game received, and is never sent a second time. ``save`` is then refused
+        until another command is confirmed, because the name of the save could be altered.
         """
         with self._timed("run", command):
             self._run(command, timeout, probe=False)
@@ -925,6 +1122,12 @@ class Game:
                 f"command {command!r} not sent: {refusal}; "
                 'use game.save("<new name>") instead, which moves the save to the output folder '
                 "(after game.advance_to(<date>) to save on a given date)"
+            )
+        if self._unconfirmed and console_rules.types_a_save(command):
+            raise PilotError(
+                f"command {command!r} not sent: the game did not confirm "
+                f"{self._unconfirmed[-1]!r}, and what is left of it could change the name of "
+                "the save; run another command first"
             )
         self._ensure_alive()
         target = command.strip()
@@ -944,9 +1147,18 @@ class Game:
             except PilotError as exc:
                 raise PilotError(
                     f"separator {sep!r} before repeated command {command!r} not confirmed: "
-                    f"{command!r} was not sent"
+                    f"{command!r} was not sent ({exc})"
+                ) from exc
+        if target in self._unconfirmed:
+            # The first copy may still arrive, late, and be taken for this one.
+            try:
+                self._prove_empty_line(timeout)
+            except PilotError as exc:
+                raise PilotError(
+                    f"command {command!r} not sent again: the game does not answer ({exc})"
                 ) from exc
         before_mtime = hist_path.stat().st_mtime_ns if hist_path.exists() else 0
+        self._unconfirmed.append(target)
         self._type_command(command)
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -954,6 +1166,9 @@ class Game:
             if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
                 lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines and lines[-1].strip() == target:
+                    # The days of an advance confirmed too late start passing only now.
+                    self._note_days(self._unconfirmed)
+                    self._line_left, self._unconfirmed = 0, []
                     self.history.append(
                         HistoryEntry(
                             time.time(),
@@ -965,10 +1180,18 @@ class Game:
                     )
                     return
             time.sleep(0.2)
-        raise PilotError(f"command not received by the game: {command}")
+        received = f"nothing in console_history.txt after {timeout:g} s"
+        if hist_path.exists() and hist_path.stat().st_mtime_ns != before_mtime:
+            lines = hist_path.read_text(encoding="utf-8", errors="replace").split("\n")
+            last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+            if last and last != target:
+                received = f"it received {last!r} instead"
+        raise PilotError(
+            f"command not received by the game: {command} ({received}; it was not sent again)"
+        )
 
-    def _send_probe(self, timeout: float, avoid: str) -> None:
-        """Send one date probe without waiting for its reply or DATE line.
+    def _send_probe(self, timeout: float, avoid: str) -> str:
+        """Send one date probe and return it, without waiting for its reply or DATE line.
 
         The probe text is never ``avoid`` and, when possible, differs from the last
         command in ``self.history`` so that ``run`` adds no separator before it.
@@ -981,6 +1204,7 @@ class Game:
             text = preferred[0]
         self._next_probe = 1 - _DATE_PROBES.index(text)
         self._run(text, timeout, probe=True)
+        return text
 
     def response(self, command: str, timeout: float = 60) -> str:
         """Return the console reply to the latest ``run`` of ``command``, read from ``debug.log``.
@@ -1002,6 +1226,11 @@ class Game:
         warning or an error) is returned as it is. Raises ``LogTimeout`` if a
         line does not appear within ``timeout`` seconds, or ``PilotError`` if
         the probe command is not confirmed.
+
+        Raises ``LogSilent``, a kind of ``LogTimeout``, when the game confirmed the
+        command and the probe but wrote no line for the probe: ``debug.log`` is silent,
+        usually until the game is launched again. Later calls then send their probe at
+        once and fail within a few seconds, unless ``debug.log`` is written again.
         """
         with self._timed("response", command) as extra:
             reply = self._response(command, timeout)
@@ -1010,84 +1239,115 @@ class Game:
 
     def _response(self, command: str, timeout: float = 60) -> str:
         target = command.strip()
-        runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
-        cmd_pattern = r"Running console command: " + re.escape(target) + r"\s*$"
+        sent = any(entry[1].strip() == target for entry in self.history)
+        silent = sent and self._debug_log_is_silent()
+        line_wait = self._probe_line_wait()
         deadline = time.monotonic() + timeout
-        probed = False
+        probe_at = time.monotonic() + (0.0 if silent else min(_RESPONSE_PROBE_AFTER, timeout))
+        give_up = deadline
+        probe: str | None = None
+        start, confirmed, logged = 0, 0.0, False
+        while True:
+            now = time.monotonic()  # before reading, so that a late line is not missed
+            self.debug_log.read()
+            if probe is not None and not logged:
+                logged = self._was_logged(probe, start)
+            line = self._command_line(target, after_restart=logged or not silent)
+            reply = None if line is None else self._reply_after(line, trusted=logged)
+            if reply is not None:
+                return reply.removeprefix(_CONSOLE_SUCCESS)
+            self._ensure_alive()
+            if now >= (deadline if logged else give_up):
+                break
+            if probe is None and now >= probe_at:
+                start = len(self.debug_log.lines)
+                probe = self._send_probe(min(15, deadline - now), avoid=target)
+                confirmed = time.monotonic()
+                if line_wait == _PROBE_LINE_WAIT:
+                    give_up = min(deadline, confirmed + line_wait)
+                continue
+            time.sleep(0.5)
 
-        try:
-            remaining = deadline - time.monotonic()
-            idx = self.debug_log.wait_for_nth(
-                cmd_pattern,
-                runs,
-                min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0)),
-                check_alive=self._ensure_alive,
+        what = (
+            f"no 'Running console command: {target}' line in debug.log"
+            if line is None
+            else f"no reply line after 'Running console command: {target}' in debug.log"
+        )
+        if probe is None:
+            raise LogTimeout(f"{what} within {timeout:.0f} s (no probe was sent)")
+        restart = (len(self.history), len(self.debug_log.lines))
+        if sent and not logged and now - confirmed >= line_wait:
+            self._note_silence()
+            self._missed_probe = (probe, start)
+            self._log_restart = restart
+            raise LogSilent(
+                f"debug.log is silent: {what}, even after one 'effect debug_log_date = yes' probe, "
+                "although the game confirmed both; launch the game again to read console replies"
             )
-        except LogTimeout as exc:
-            remaining = deadline - time.monotonic()
-            if not probed and remaining > 0:
-                self._send_probe(min(15, remaining), avoid=target)
-                probed = True
-                try:
-                    idx = self.debug_log.wait_for_nth(
-                        cmd_pattern,
-                        runs,
-                        max(deadline - time.monotonic(), 0.01),
-                        check_alive=self._ensure_alive,
-                    )
-                except LogTimeout as exc2:
-                    raise LogTimeout(
-                        f"no 'Running console command: {target}' line in debug.log within "
-                        f"{timeout:.0f} s (even after one 'effect debug_log_date = yes' probe) "
-                        f"({exc2})"
-                    ) from exc2
-            else:
-                raise LogTimeout(
-                    f"no 'Running console command: {target}' line in debug.log within "
-                    f"{timeout:.0f} s (no probe was sent) ({exc})"
-                ) from exc
+        if logged:  # what is missing was lost: count the next runs from here
+            self._log_restart = restart
+        raise LogTimeout(
+            f"{what} within {timeout:.0f} s (even after one 'effect debug_log_date = yes' probe)"
+        )
 
-        remaining = deadline - time.monotonic()
-        if probed:
-            reply_wait = max(remaining, 0.01)
-        else:
-            reply_wait = min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0))
-        try:
-            reply = self.debug_log.wait_for(
-                r"\]: (.*)$",
-                reply_wait,
-                start=idx + 1,
-                check_alive=self._ensure_alive,
-            )
-        except LogTimeout as exc:
-            remaining = deadline - time.monotonic()
-            if not probed and remaining > 0:
-                self._send_probe(min(15, remaining), avoid=target)
-                probed = True
-                try:
-                    reply = self.debug_log.wait_for(
-                        r"\]: (.*)$",
-                        max(deadline - time.monotonic(), 0.01),
-                        start=idx + 1,
-                        check_alive=self._ensure_alive,
-                    )
-                except LogTimeout as exc2:
-                    raise LogTimeout(
-                        f"no reply line after 'Running console command: {target}' in debug.log "
-                        f"within {timeout:.0f} s "
-                        "(even after one 'effect debug_log_date = yes' probe)"
-                    ) from exc2
-            else:
-                if probed:
-                    probe_note = "even after one 'effect debug_log_date = yes' probe"
-                else:
-                    probe_note = "no probe was sent"
-                raise LogTimeout(
-                    f"no reply line after 'Running console command: {target}' in debug.log "
-                    f"within {timeout:.0f} s ({probe_note})"
-                ) from exc
+    def _probe_line_wait(self) -> float:
+        """Seconds without the line of a confirmed probe that mean a silent ``debug.log``.
 
-        return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
+        Short once a silence is known, unless the probe missed then came since: ``debug.log``
+        was only late.
+        """
+        if not self._debug_log_is_silent():
+            return _FIRST_PROBE_LINE_WAIT
+        if self._missed_probe is not None and self._was_logged(*self._missed_probe):
+            return _FIRST_PROBE_LINE_WAIT
+        return _PROBE_LINE_WAIT
+
+    def _was_logged(self, command: str, start: int) -> bool:
+        """Return whether ``debug.log`` shows ``command`` from line ``start`` on."""
+        sent = re.compile(rf"Running console command: {re.escape(command)}\s*$")
+        return any(sent.search(line) for line in self.debug_log.lines[start:])
+
+    def _command_line(self, target: str, *, after_restart: bool) -> int | None:
+        """Index in ``debug.log`` of the line of the latest ``run`` of ``target``, if any.
+
+        Lines are counted, since two runs can give the same line. The lines lost during a
+        silence break that count: with ``after_restart``, the runs sent since
+        ``debug.log`` came back are also counted on their own.
+        """
+        pattern = re.compile(rf"Running console command: {re.escape(target)}\s*$")
+        found = [i for i, line in enumerate(self.debug_log.lines) if pattern.search(line)]
+        runs = [i for i, entry in enumerate(self.history) if entry[1].strip() == target]
+        if not runs:
+            return found[-1] if found else None
+        if len(found) >= len(runs):
+            return found[len(runs) - 1]
+        first_run, first_line = self._log_restart
+        recent = sum(i >= first_run for i in runs)
+        found = [i for i in found if i >= first_line]
+        if after_restart and 0 < recent <= len(found):
+            return found[recent - 1]
+        return None
+
+    def _reply_after(self, index: int, *, trusted: bool) -> str | None:
+        """Return the first text written to ``debug.log`` after line ``index``, if any.
+
+        A silent ``debug.log`` still gets the errors of the game. An error is taken for the
+        reply only if a normal line came after it, or if ``trusted``. The lines that Puppet
+        King writes to ``error.log``, which the game copies there, are never a reply.
+        """
+        lines = self.debug_log.lines
+        for i in range(index + 1, len(lines)):
+            if live_script.is_marked(lines[i]) or f"{error_log_probe.MARK}|" in lines[i]:
+                continue
+            if match := _LOG_REPLY.search(lines[i]):
+                if match.group(1).startswith("Running console command: "):
+                    return None  # the next command: the reply was lost
+                if trusted or not _ERROR_LINE.search(lines[i]):
+                    return match.group(1)
+                if any(_NORMAL_LOG_LINE in line for line in lines[i + 1 :]):
+                    return match.group(1)
+                return None
+        return None
 
     def errors(self) -> list[str]:
         """Return the ``logs/error.log`` lines written since the game was launched.
@@ -1202,8 +1462,13 @@ class Game:
             return False
         self.debug_log.read()
         sent = f"Running console command: run {self._error_probe.last_file}"
-        if any(sent in line for line in self.debug_log.lines[self._silent_from :]):
+        found = [i for i, line in enumerate(self.debug_log.lines) if sent in line]
+        if found and found[-1] >= self._silent_from:
             self._silent_from = None
+            asked = f"run {self._error_probe.last_file}"
+            for i, entry in enumerate(self.history):
+                if entry[1] == asked:
+                    self._log_restart = (i + 1, found[-1] + 1)
             self._log("debug.log is written again: reading the date from it")
             return False
         return True
@@ -1214,6 +1479,8 @@ class Game:
             return False
         if self._silent_from is None:
             self._silent_from = len(self.debug_log.lines)
+            self._missed_probe = None
+            self._log_restart = (len(self.history), len(self.debug_log.lines))
             self._log("debug.log is silent: reading the date from error.log")
         return True
 
@@ -1344,6 +1611,7 @@ class Game:
             start = self.date if self.date is not None else self._read_date(min(30, wait))
             target = dates.add_days(start, days)
             self.run(f"tick_day {days}")
+            self._days_end = None  # the probes tell when they have passed
             try:
                 self.date = self._wait_for_date(target, wait, start=start)
             except BaseException:
@@ -1475,6 +1743,8 @@ class Game:
         if target.exists():
             raise PilotError(f"save {target.name} already exists: choose a different name")
         with self._timed("save", f"save {name}", save=name) as extra:
+            if self._unconfirmed:
+                self._prove_empty_line()
             self.run(f"save {name}")
             deadline, stable, last_size = time.time() + timeout, 0, -1
             while time.time() < deadline:
@@ -1779,6 +2049,8 @@ class Game:
                 if not menus_closed:
                     message += "; the pause or load menu may still be open"
                     notes.append("the pause or load menu may still be open")
+                if notes and menus_closed and isinstance(exc, mouse.MouseRefused):
+                    raise mouse.MouseRefused(message, exc.refusal) from exc
                 if notes and isinstance(exc, PilotError):
                     raise PilotError(message) from exc
                 for text in notes:
@@ -1930,6 +2202,7 @@ class Game:
             found = self._load_line(name, start, sent)
             if found is not None:
                 self._silent_from = None
+                self._log_restart = (len(self.history), len(self.debug_log.lines))
                 return found
             if gone and silent:
                 self._log("reload: loaded, checked through error.log")
@@ -1983,11 +2256,21 @@ class Game:
 
     # --- shutdown ------------------------------------------------------------
     def close(self) -> Report:
-        """Terminate CK3 and restore all player files through the guardian."""
-        if self.report is not None:
-            return self.report
-        with self._timed("close", "close"):
-            return self._close()
+        """Terminate CK3 and restore all player files through the guardian.
+
+        When it raises, nothing was restored, and you can call it again: it then takes the
+        files it finds for yours, since you may have played in the meantime.
+        """
+        if self.report is None:
+            try:
+                with self._timed("close", "close"):
+                    self._close()  # raises when nothing was restored: then the watch goes on
+            except BaseException:
+                self.guardian.keep_replaced = True  # see Guardian.resume
+                raise
+        if self._watcher is not None:
+            self._watcher.release()
+        return self.report
 
     def _close(self) -> Report:
         if self.mouse is not None:
@@ -1998,7 +2281,9 @@ class Game:
                 self.screen.close()
             for capture in getattr(self.screen, "captures", ()):
                 self._record_output(Path(capture.path), "capture")
-        if self.process.poll() is None:
+        if self.process.poll() is not None:
+            self._note_played_since(process_end(self.process))
+        else:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.
             subprocess.run(  # noqa: S603  fixed argument list, no shell
@@ -2030,10 +2315,30 @@ class Game:
                 "docs/safety.md"
             ) from exc
 
+    def _note_played_since(self, ended: float | None) -> None:
+        """Keep the current files if one changed long after the game of the run ended.
+
+        The player may have played in the meantime: see ``Guardian.resume``.
+        """
+        if ended is None or not played_since(self.guardian.user_dir, ended):
+            return
+        self.guardian.keep_replaced = True
+        with suppress(OSError):
+            self._log(
+                "a save or a settings file changed after the game had closed: you may have played "
+                "since, so each file replaced now is kept in the output folder"
+            )
+
     def _restore(self) -> Report:
         """Restore the player files; the caller holds the lock of the backup."""
-        if is_game_running():
-            self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
+        try:
+            running = is_game_running()
+        except PilotError as exc:
+            raise PilotError(
+                f"{exc}; player files not restored: close CK3, then follow the recovery guide in "
+                f"docs/safety.md (backups in {self.guardian.backup_dir})."
+            ) from exc
+        if running:
             raise PilotError(
                 "another CK3 instance is running, player files not restored: "
                 "close CK3, then follow the recovery guide in docs/safety.md "
@@ -2056,7 +2361,12 @@ class Game:
                 self.report.anomalies.append(
                     f"could not remove created {self._dlc_load_created.name}: {exc}"
                 )
-        if not self.report.anomalies and not self.guardian.discard():
+        if self.report.anomalies:
+            with suppress(OSError):
+                self._log(
+                    f"restored with anomalies: the backup is kept in {self.guardian.backup_dir}"
+                )
+        elif not self.guardian.discard():
             with suppress(OSError):
                 self._log(f"files restored, but the backup stays in {self.guardian.backup_dir}")
         return self.report

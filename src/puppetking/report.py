@@ -7,13 +7,15 @@ so it can be tested and used independently.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from puppetking.guardian import Report
 from puppetking.keep_open import KeptOpen
-from puppetking.trace import TraceStep
+from puppetking.tiger import TigerCheck, describe
+from puppetking.trace import LogPlace, LogSilence, TraceStep
 
 
 @dataclass
@@ -138,7 +140,9 @@ class RunInfo:
     ``reload_count`` and ``reload_seconds`` leave out the reloads made for a retry.
     ``kept_open`` is the time the game was left open after a failure, which
     ``total_seconds`` leaves out. ``mods`` are the descriptors of the mods, in order, and
-    ``stopped`` is ``True`` when the run ended before all its tests.
+    ``stopped`` is ``True`` when the run ended before all its tests. ``silences`` are the
+    times when ``debug.log`` was silent. ``tiger`` is what ck3-tiger said of the mod files
+    before the launch, ``None`` when it did not check them.
     """
 
     puppetking_version: str
@@ -167,6 +171,8 @@ class RunInfo:
     kept_open: KeptOpen | None = None
     mods: list[str] = field(default_factory=list)
     stopped: bool = False
+    silences: list[LogSilence] = field(default_factory=list)
+    tiger: TigerCheck | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -374,6 +380,31 @@ def _fresh_save_lines(
     return lines
 
 
+def _format_silences(
+    silences: list[LogSilence], output_dir: Path, code: Callable[[str], str] = _inline_code
+) -> str:
+    """One line on when ``debug.log`` was silent, without the name of the file."""
+
+    def place(at: LogPlace) -> str:
+        label = code(_sanitize(at.label, output_dir))
+        if at.test is None:
+            return label
+        return f"step {at.step} of {code(_sanitize(at.test, output_dir))} ({label})"
+
+    parts = []
+    for silence in silences:
+        if silence.end is None:
+            parts.append(f"from {place(silence.start)} to the end")
+        elif silence.end == silence.start:
+            parts.append(f"during {place(silence.start)}")
+        else:
+            parts.append(f"from {place(silence.start)} to {place(silence.end)}")
+    return (
+        f"silent {', then '.join(parts)}. Console replies and log lines are missing there; "
+        "game errors are still complete."
+    )
+
+
 def _format_retries(retries: int, tests: list[TestRecord]) -> str:
     again = [test for test in tests if test.earlier_attempts]
     text = f"up to {retries} per test"
@@ -565,6 +596,8 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
         lines.append(f"- Step captures: {run.trace_mode}" + (f" ({note})" if note else ""))
     if run.disk is not None:
         lines.append(f"- Disk space: {_format_disk(run.disk)}")
+    if run.silences:
+        lines.append(f"- debug.log: {_format_silences(run.silences, output_dir)}")
 
     if run.launch_error:
         launch_msg = " ".join(_sanitize(run.launch_error, output_dir).splitlines()).strip()
@@ -596,6 +629,14 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             lines.append("- Anomalies:")
             for anomaly in guardian.anomalies:
                 lines.append(f"  - {_sanitize(anomaly, output_dir)}")
+
+    if run.tiger is not None and run.tiger.installed:
+        # In a code block: its text comes from the files of a mod.
+        body = "\n".join(_sanitize(line, output_dir) for line in describe(run.tiger))
+        fence = _code_fence(body)
+        lines.extend(
+            ["", "## Mod files checked by ck3-tiger", "", f"{fence}text", body, fence]
+        )
 
     if run.loading_errors:
         lines.extend(

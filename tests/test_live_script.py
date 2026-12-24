@@ -13,7 +13,10 @@ from puppetking.live_script import (
     build,
     clean_scope,
     game_errors,
+    has_ended,
+    is_marked,
     read,
+    said,
     split_entries,
     split_triggers,
     token_in,
@@ -28,9 +31,19 @@ def engine():
 
 def _ask(engine, *questions):
     script = build("ab12", questions)
-    debug, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
-    entries = ["\n".join(errors[i] for i in span) for span in split_entries(errors)]
-    return read(script, debug, entries)
+    _, errors = engine.run(script.filename, script.text.encode("utf-8-sig"))
+    return read(script, ["\n".join(errors[i] for i in span) for span in split_entries(errors)])
+
+
+def _said(text, script="ab12", line=9):
+    """An answer as the game writes it to error.log [T]."""
+    place = f"file: run/puppetking_q_{script}.txt line: {line}"
+    return f"[14:56:43][E][jomini_effect_impl.cpp:444]: {place}: PUPPETKING|{script}|{text}"
+
+
+def _whole(*texts):
+    """The entries of a file that ran to its end."""
+    return [_said(text) for text in ("0|start=yes", *texts, "0|end=yes", "0|end=yes")]
 
 
 # --- Text given by the user ---------------------------------------------------
@@ -197,18 +210,16 @@ def test_observe_mode_only_blocks_questions_about_the_player(engine):
 )
 def test_observe_mode_blocks_every_use_of_root(text, scope):
     script = build("ab12", [Condition(text, scope)])
-    answer = ["PUPPETKING|ab12|1|scope=yes", "PUPPETKING|ab12|1|is=yes"]
-    answer.append("PUPPETKING|ab12|1|check1=yes")
-    (blocked,) = read(script, answer, [])
+    answer = ["1|scope=yes", "1|is=yes", "1|check1=yes"]
+    (blocked,) = read(script, _whole(*answer))
     assert "no played character" in str(blocked)
-    assert read(script, ["PUPPETKING|ab12|0|player=yes", *answer], []) == [True]
+    assert read(script, _whole("0|player=yes", *answer)) == [True]
 
 
 @pytest.mark.parametrize("text", ["has_trait = root_of_evil", "has_trait = previous_lover"])
 def test_a_name_that_contains_root_is_not_root(text):
     script = build("ab12", [Condition(text, "title:k_x.holder")])
-    answer = [f"PUPPETKING|ab12|1|{word}=yes" for word in ("scope", "is", "check1")]
-    assert read(script, answer, []) == [True]
+    assert read(script, _whole("1|scope=yes", "1|is=yes", "1|check1=yes")) == [True]
 
 
 def test_unknown_trigger_is_an_error_not_true(engine):
@@ -247,53 +258,97 @@ def test_split_entries_groups_the_lines_of_one_error():
 
 def test_missing_answer_is_an_error():
     script = build("ab12", [Condition("a = yes")])
-    (result,) = read(script, ["x PUPPETKING|ab12|0|player=yes"], [])
+    (result,) = read(script, _whole("0|player=yes"))
     assert "no answer" in str(result)
 
 
 def test_scope_never_reached_is_an_error():
     script = build("ab12", [Condition("a = yes", "title:k_x")])
-    (result,) = read(script, [], [])
+    (result,) = read(script, _whole())
     assert "never reached" in str(result)
 
 
 def test_answers_of_another_question_are_ignored():
     script = build("ab12", [Condition("a = yes")])
-    assert answers(script, ["PUPPETKING|ffff|1|is=yes", "other"]) == [{}, {}]
+    assert answers(script, [_said("1|is=yes", script="ffff"), "other"]) == [{}, {}]
+
+
+@pytest.mark.parametrize("text", ["9|is=yes", "x|is=yes", "\u00b2|is=yes", "1|broken", "", "1"])
+def test_unreadable_marked_line_is_an_error(text):
+    with pytest.raises(AnswerError, match="unreadable"):
+        answers(build("ab12", [Condition("a = yes")]), [_said(text)])
 
 
 @pytest.mark.parametrize(
-    "line",
-    ["PUPPETKING|ab12|9|is=yes", "PUPPETKING|ab12|x|is=yes", "PUPPETKING|ab12|1|broken"],
+    "entry",
+    [
+        _said("1|is=yes").replace("[E]", "[D]"),
+        _said("1|is=yes").replace("_ab12.txt", "_ffff.txt"),
+        _said("1|is=yes") + "\n  Error: something else",
+        '[1:00:00][E][x.cpp:1]: Unexpected token: "PUPPETKING|ab12|1|is=yes", near line: 9',
+        "PUPPETKING|ab12|1|is=yes",
+    ],
 )
-def test_unreadable_marked_line_is_an_error(line):
-    with pytest.raises(AnswerError):
-        answers(build("ab12", [Condition("a = yes")]), [line])
-
-
-def test_error_mark_copied_into_debug_log_is_ignored():
+def test_a_line_that_only_looks_like_an_answer_is_an_error_of_the_game(entry):
     script = build("ab12", [Condition("a = yes")])
-    mark = "[14:56:43][E][jomini_effect_impl.cpp:444]: file: run/x.txt line: 15: "
-    lines = [mark + script.error_mark] * 2
-    assert answers(script, ["PUPPETKING|ab12|1|is=yes", *lines]) == [{}, {"is": "yes"}]
+    assert said("ab12", entry) is None
+    assert answers(script, [entry]) == [{}, {}]
+    assert game_errors(script, [entry])
 
 
-def test_answer_given_twice_is_an_error():
+def test_only_the_last_line_can_come_twice():
     script = build("ab12", [Condition("a = yes")])
-    with pytest.raises(AnswerError, match="twice"):
-        answers(script, ["PUPPETKING|ab12|1|is=yes", "PUPPETKING|ab12|1|is=no"])
+    assert answers(script, _whole("1|is=yes"))[0] == {"start": "yes", "end": "yes"}
+    for again in ("0|end=yes", "0|start=yes", "1|is=yes", "1|is=no"):
+        with pytest.raises(AnswerError, match="twice"):
+            answers(script, [*_whole("1|is=yes"), _said(again)])
+
+
+def test_has_ended():
+    assert not has_ended("ab12", [_said("0|start=yes"), _said("0|end=yes", script="cd34")])
+    assert has_ended("ab12", [_said("0|end=yes") + "\r"])
+
+
+@pytest.mark.parametrize("missing", range(5))
+def test_a_missing_line_is_an_error_never_an_answer(missing):
+    script = build("ab12", [Condition("a = yes")])
+    lines = [_said(t) for t in ("0|start=yes", "0|player=yes", "1|is=no", "1|check1=no")]
+    lines.append(_said("0|end=yes"))
+    assert read(script, lines) == [False]
+    del lines[missing]
+    try:
+        (result,) = read(script, lines)
+    except AnswerError as exc:
+        result = exc
+    assert isinstance(result, AnswerError)
+
+
+@pytest.mark.parametrize("place", [0, 2, 5])
+def test_a_mistake_is_found_before_between_and_after_the_answers(place):
+    script = build("ab12", [Condition("a = yes")])
+    line = script.spans[0].start + 2
+    lines = _whole("0|player=yes", "1|is=no", "1|check1=no")
+    mistake = f'[1:00:00][E][x.cpp:1]: Error in file: "run/{script.filename}" near line: {line}'
+    lines.insert(place, mistake)
+    (result,) = read(script, lines)
+    assert "game error" in str(result)
 
 
 def test_game_error_without_a_known_line_stops_the_whole_file():
     script = build("ab12", [Condition("a = yes")])
     with pytest.raises(AnswerError, match="odd"):
-        read(script, [], [f"[12:00:00][E][x]: odd problem in run/{script.filename}"])
+        read(script, [*_whole(), f"[12:00:00][E][x]: odd problem in run/{script.filename}"])
 
 
 def test_token_in():
     assert token_in('in file: "run/puppetking_q_ab12.txt"') == "ab12"
-    assert token_in("[E] PUPPETKING|cd34|errors") == "cd34"
+    assert token_in("[E] PUPPETKING|cd34|0|end=yes") == "cd34"
     assert token_in("run/puppetking_sample.txt") is None
+
+
+def test_is_marked():
+    assert is_marked(_said("1|is=yes"))
+    assert not is_marked('Error: "Unknown trigger: glod" in file: "run/puppetking_q_ab12.txt"')
 
 
 def test_unknown_trigger_among_others_without_a_game_error_is_still_caught(engine):

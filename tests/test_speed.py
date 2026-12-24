@@ -84,7 +84,12 @@ def _game(lines: list[str], date: str | None) -> SimpleNamespace:
         calls.append((days, timeout))
         log.lines.extend(lines)
 
-    return SimpleNamespace(debug_log=log, date=date, advance=advance, calls=calls)
+    game = SimpleNamespace(
+        debug_log=log, date=date, advance=advance, calls=calls, silent=False, asked=[]
+    )
+    game._debug_log_is_silent = lambda: game.silent
+    game._read_date = lambda expected: game.asked.append(expected)
+    return game
 
 
 def test_measure_speed_reads_only_its_own_advance() -> None:
@@ -104,3 +109,47 @@ def test_measure_speed_refuses_short_advances_at_once(days) -> None:
     with pytest.raises(ValueError, match="above 10"):
         measure_speed(game, days)
     assert game.calls == []
+
+
+def _go_silent(game: SimpleNamespace) -> None:
+    advance = game.advance
+
+    def silenced(days: int, timeout: float | None = None) -> None:
+        advance(days, timeout)
+        game.silent = True
+
+    game.advance = silenced
+
+
+@pytest.mark.parametrize("kept", [0, 1, 5])
+def test_a_log_that_goes_silent_is_named(kept) -> None:
+    # Nothing, the command alone, then the command and dates read during less than 20 s.
+    game = _game(_log(1825, 50)[:kept], dates.add_days(START, 1825))
+    _go_silent(game)
+    with pytest.raises(SpeedError, match="debug.log is silent; launch the game again"):
+        measure_speed(game)
+
+
+def test_dates_read_before_the_silence_are_enough() -> None:
+    game = _game(_log(1825, 50)[:9], dates.add_days(START, 1825))
+    _go_silent(game)
+    assert measure_speed(game) == Speed(days=1400, seconds=28)
+
+
+def test_a_known_silence_is_named_before_advancing() -> None:
+    game = _game(_log(1825, 50), START)
+    game.silent = True
+    with pytest.raises(SpeedError, match="debug.log is silent"):
+        measure_speed(game)
+    assert game.calls == [] and game.asked == [START]
+
+
+def test_a_log_that_comes_back_is_measured() -> None:
+    game = _game(_log(1825, 50), dates.add_days(START, 1825))
+    game.silent = True
+
+    def read_date(expected: str) -> None:
+        game.silent = False
+
+    game._read_date = read_date
+    assert measure_speed(game).days_per_second == 50

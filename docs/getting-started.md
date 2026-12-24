@@ -1,160 +1,317 @@
-# Getting Started
+# Getting Started: a First Test of Your Own Mod
 
-This guide walks through installing Puppet King, verifying your environment with `doctor`, running your first automated session, and finding the files it produces.
+This guide goes from a computer without Python to a first result on your mod. You type a few commands, and Puppet King writes the test: no Python code, no Git, nothing to download from GitHub.
 
-## Prerequisites
+1. [Install Python](#1-install-python)
+2. [Install Puppet King](#2-install-puppet-king)
+3. [Check your computer](#3-check-your-computer)
+4. [Choose a save](#4-choose-a-save)
+5. [Write the test](#5-write-the-test)
+6. [Run it](#6-run-it)
+7. [Read the result](#7-read-the-result)
 
-- **Windows** (Win32 window messages, Windows Known Folders, optional Windows Graphics Capture and Windows OCR).
-- **Python 3.11 or newer**.
-- **Crusader Kings III** installed locally.
-- At least one **non-Ironman save** (`.ck3` file) in your CK3 `save games` folder (see [Which Saves Work](#which-saves-work)).
+Something went wrong? See [When It Does Not Work](#when-it-does-not-work).
 
-## 1. Install Puppet King
+## Before You Start
 
-Install Puppet King from PyPI:
+You need:
 
-```bash
-pip install puppetking
+- **Windows**. Puppet King was measured on Windows 11.
+- **Crusader Kings III**, installed and started at least once.
+- **Your mod**, visible in the CK3 launcher. A mod installed from the Steam Workshop can be used too.
+
+What Puppet King does not do:
+
+- **No Ironman**: the game does not allow console commands there, and Ironman saves are refused.
+- **No multiplayer**: Puppet King cannot tell a multiplayer game from another, so keep it out of them yourself.
+- **No Steam achievements during a test**: the game runs in debug mode. Your own games are not affected.
+- **Windows only**: no macOS, no Linux.
+
+Your files are safe: the save that a test starts from, your autosaves, your settings, and your mod list are copied before the test and put back after it (see [Save Safety and Crash Recovery](safety.md)).
+
+## 1. Install Python
+
+Open a terminal: press the Windows key, type `cmd`, and press Enter. A window named **Command Prompt** opens: type the commands of this guide there, and press Enter after each one.
+
+First, see if Python is already there:
+
+```bat
+python --version
 ```
 
-The core package (`Game`, `Guardian`, `Mouse`, named shortcuts, and `doctor`) has zero third-party dependencies.
+If it answers `Python 3.11` or a higher number, go to [step 2](#2-install-puppet-king). If it answers a lower number, says that `python` is not recognized, or opens the Microsoft Store:
 
-If you also want the experimental screen capture and Windows OCR layer (`Screen`), install the `[screen]` extra (`pillow`, `numpy`, `windows-capture`, `winocr`):
+1. Go to [python.org/downloads](https://www.python.org/downloads/), download the **Python install manager** for Windows, and install it.
+2. Close the Command Prompt, open a new one, and type:
 
-```bash
-pip install "puppetking[screen]"
+   ```bat
+   py install 3.14
+   ```
+
+   If it asks a question, type `y` and press Enter. Wait until the line where you type comes back.
+
+3. Close the Command Prompt, open a new one, and check it with `python --version`. A good answer:
+
+   ```text
+   Python 3.14.11
+   ```
+
+Puppet King is tested with Python 3.11 to 3.14.
+
+## 2. Install Puppet King
+
+Make a folder for your tests, and go into it:
+
+```bat
+mkdir ck3-tests
+cd ck3-tests
 ```
 
-Two more extras exist: `[pytest]` for tests in Python (see [Testing a Mod with pytest](pytest.md)) and `[mcp]` for the experimental [MCP server](mcp.md). They can be combined: `pip install "puppetking[pytest,screen]"`.
+Then make a **virtual environment**, a private copy of Python for this folder, and turn it on:
 
-## 2. Check Your Environment with `doctor`
+```bat
+python -m venv .venv && .venv\Scripts\activate
+```
 
-Run the built-in diagnostic command without launching CK3:
+This can take a minute. The line where you type now starts with `(.venv)`. Install Puppet King in it:
 
-```bash
+```bat
+python -m pip install puppetking
+```
+
+A good result ends with `Successfully installed puppetking-` and a version number, `0.5.0` or higher.
+
+**When you come back another day**, open a Command Prompt and turn the environment on again first:
+
+```bat
+cd ck3-tests
+.venv\Scripts\activate
+```
+
+## 3. Check Your Computer
+
+```bat
 python -m puppetking doctor
 ```
 
-`doctor` checks and reports:
+It does not start the game. A good result starts with three `[OK     ]` lines:
 
-- **`ck3.exe`**: discovered via `CK3_EXE`, Steam's registry entry (`HKCU\Software\Valve\Steam`) and `libraryfolders.vdf`, or the default Steam install path.
-- **CK3 version**: version of the installed game, with a notice when Puppet King was never measured on it (see [Frequently Asked Questions](faq.md#what-happens-when-crusader-kings-iii-updates)), or `unknown` when it cannot be read.
-- **CK3 user directory**: discovered via `CK3_USER_DIR` or Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`).
-- **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
-- **`ck3.exe running`**: whether an instance of CK3 is currently open.
-- **Keyboard layout**: active Windows keyboard layout KLID (`GetKeyboardLayoutNameW`).
-- **Optional `[screen]` packages**: installation status and version of `pillow`, `numpy`, `windows-capture`, and `winocr`.
-- **Environment versions**: Puppet King, Python, and Windows versions.
-
-`doctor` exits with code `0` when both `ck3.exe` and the user directory exist (even if optional `[screen]` dependencies are absent), and `1` otherwise.
-
-If `ck3.exe` or the user directory shows `[MISSING]`, set environment variables before running your script:
-
-```powershell
-$env:CK3_EXE = "D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3.exe"
-$env:CK3_USER_DIR = "C:\Users\<you>\Documents\Paradox Interactive\Crusader Kings III"
-python -m puppetking doctor
+```text
+[OK     ] ck3.exe: C:\Program Files (x86)\Steam\steamapps\common\Crusader Kings III\binaries\ck3.exe
+[OK     ] user directory: C:\Users\you\Documents\Paradox Interactive\Crusader Kings III
+[OK     ] saves: 2 usable out of 3 (python -m puppetking saves lists them)
 ```
 
-## Which Saves Work
+- `[MISSING]` for `pillow`, `numpy`, `windows-capture` and `winocr` is **normal**: they are only needed to read the screen, and this guide does not use them.
+- `[MISSING]` for `ck3.exe` or `user directory`: see [The game is not found](#the-game-is-not-found).
 
-Crusader Kings III writes saves in several formats, marked by a two-character **kind** in the file header (`[T]` CK3 1.21.1.1; see [Measured Game Facts](measured-facts.md#save-files-t)). `Game.launch()` accepts normal non-Ironman saves, including binary autosaves, while `Save.open()` only reads plain-text saves. Any kind not listed here is refused at launch:
+[Checking Your Setup](setup-checks.md) explains every line.
 
-| Save | Kind | `Game.launch` | `Save.open` |
-|---|---|---|---|
-| Written by `game.save()` or the console `save <name>` with `-debug_mode` (`[T]` CK3 1.21.1.1) | `00` (plain text) | Yes | Yes |
-| Pause menu **Save Game**, with or without `-debug_mode` (`[T]` CK3 1.21.1.1) | `02` (text in a zip) | Yes | Yes |
-| Yearly autosave from a game run without `-debug_mode` (`[T]` CK3 1.21.1.1, one case measured) | `01` (binary) | Yes | No |
-| Ironman (`[T]` CK3 1.21.1.1, one case measured) | `03` (binary in a zip) | No | No |
+## 4. Choose a Save
 
-Saves written by `game.save()` are always readable (`[T]` CK3 1.21.1.1).
+A test starts from one of your saves. The best one is made for that: in the game, start a new game **without Ironman**, save it under a clear name, such as `MySave_1180_03_02`, and quit. In the CK3 launcher, turn on only the mods of your test before you start that game, or none: a save made with other mods may not load the same way without them. Then list your saves:
 
-### How to get a readable save
+```bat
+python -m puppetking saves
+```
 
-If you only have a binary autosave (kind `01`), you can turn it into a readable save in two ways (`[T]` CK3 1.21.1.1, one case measured, with the autosave loaded in `-debug_mode`):
+```text
+Saves in C:\Users\you\Documents\Paradox Interactive\Crusader Kings III\save games, newest first:
 
-1. **In the game:** load the save, open the pause menu, and click **Save Game**. This writes a readable kind `02` save.
-2. **With Puppet King:** launch the save with `Game.launch()` and call `game.save("name")`. This writes a readable kind `00` save in your `output` folder:
+  2026-12-23 18:40  usable   MySave_1180_03_02
+  2026-12-20 21:05  refused  my_ironman_game
+      Ironman save (kind 03, compressed binary): the game does not allow console commands in Ironman; make a save from a non-Ironman game
 
-   ```python
-   from puppetking import Game
+1 usable out of 2.
+Give one of these names to --save, between quotes if it has spaces.
+```
 
-   with Game.launch("autosave", output="results") as game:
-       game.save("readable_save")
-   ```
+Keep the name of a `usable` save for the next step. `usable, not readable by Save.open` is fine too.
 
-An Ironman save does not work with either `Game.launch()` or `Save.open()`, and Puppet King cannot convert it because the debug console is disabled in Ironman: start from a non-Ironman game instead.
+### Which Saves Work
 
-## 3. Run Your First Script
+| Save | Can a test start from it? |
+|---|---|
+| Saved from the pause menu, without Ironman | Yes |
+| Autosave, without Ironman | Yes |
+| Ironman | No |
 
-`pip` does not install the example files. [Download the repository as a ZIP](https://github.com/aThorigny/puppetking/archive/refs/heads/main.zip), extract it, and open a terminal in the extracted folder (the one that holds `examples`): the commands below start from there.
+[The full table](saves.md#which-saves-work) gives the formats, and says which saves Puppet King can also read by itself.
 
-1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
-2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](#which-saves-work)). Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
-3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
+## 5. Write the Test
 
-   ```bash
-   python examples/advance_and_save.py "MySave_1180_03_02"
-   ```
+See how your mod is named:
 
-   Without an argument the script uses its `SAVE_NAME` constant. Edit `OUTPUT_DIR` in the script if you want the results somewhere else (any directory **outside** `save games`).
+```bat
+python -m puppetking init
+```
 
-What happens automatically during the run:
+```text
+say which mod to test with --mod. Your mods:
+  mod/my_mod.mod  My Mod
 
-1. `Guardian` verifies pre-launch safety rules (no running CK3, non-Ironman save, `output` outside `save games`, no leftover un-restored backup, at least 2x free disk space).
-2. `Guardian` snapshots `save games` and backs up your loaded save, autosaves, and launcher/settings files into `<output>/_guardian_backup/`.
-3. CK3 starts with `-gdpr-compliant -debug_mode -loadsave=<save>` (and `-disable_ai` by default). With `background=True` (default), Puppet King restores focus to your previous foreground window once the game loads.
-4. Puppet King waits for `Setting idler 'In Game'` in `logs/debug.log`, then sends console commands (`observe`, `tick_day`, `save`) directly to the game window.
-5. When the `with` block exits, Puppet King closes CK3, moves newly created saves into `output`, restores every backed-up player file, and deletes `_guardian_backup/` if no anomalies were detected.
+For example:
 
-> **Keyboard note:** If your keyboard layout binds the CK3 debug console to a physical key other than the key to the left of `1` (`0x29`), pass `console_scancode=...` to `Game.launch()`. See [Keyboard Handling](keyboard.md).
+  python -m puppetking init --mod mod/my_mod.mod --save NAME
 
-## 4. Where to Find the Produced Files
+Nothing was written.
+```
 
-Everything written by the session is collected inside your `output` directory (for example `results/`):
+Type the example of the last lines, with your mod and the name of your save:
 
-- **`results/<name>.ck3`**: saves created with `game.save("<name>")` (and any other new saves written to `save games` during the run, moved out by `Guardian`). A file of the same name that no earlier run wrote is renamed to `<name>_kept1.ck3`, never overwritten.
-- **`results/puppetking-saves.json`**: list of the saves written by your runs, so that running a script again can replace them.
-- **`results/pilot_log.txt`**: timestamped log of operational events (version of the game, foreground restoration, OCR service restarts, and mouse loans).
-- **`results/puppetking-files.jsonl`**: list of the files written by each run, used to recognise them when you [clean old runs](disk-space.md).
-- **`results/captures/`**: failure screenshots saved automatically if `game.screen.wait_for_text(...)` times out (when using `[screen]`).
-- **`results/_guardian_backup/`**: temporary backup directory removed automatically when `game.close()` finishes cleanly with `game.report.anomalies == []`. If a script is killed mid-run, this folder stays intact for manual recovery (see [Save Safety and Crash Recovery](safety.md)).
+```bat
+python -m puppetking init --mod mod/my_mod.mod --save "MySave_1180_03_02"
+```
 
-## 5. Test an Effect File
+```text
+Written: C:\Users\you\ck3-tests\my_mod.ck3test.toml
+It checks that the mod loads and that 30 days pass without an error in its files.
 
-Testing an effect is the main reason to drive the game from a script. The repository ships a tiny effect file to try it:
+To run it, close Crusader Kings III, then:
 
-1. **Copy** [`examples/run/puppetking_sample.txt`](../examples/run/puppetking_sample.txt) to `<CK3 user directory>\run\`. Create the `run` folder if it does not exist:
+  python -m puppetking run my_mod.ck3test.toml
+```
 
-   ```powershell
-   New-Item -ItemType Directory -Force "$env:USERPROFILE\Documents\Paradox Interactive\Crusader Kings III\run"
-   Copy-Item examples\run\puppetking_sample.txt "$env:USERPROFILE\Documents\Paradox Interactive\Crusader Kings III\run\"
-   ```
+If your mod needs other mods, give them all, in load order, with yours last: `--mod mod/other.mod --mod mod/my_mod.mod`.
 
-   Adjust the path if your CK3 user directory is elsewhere (the one `doctor` reports).
-2. **Run** [`examples/run_effect_file.py`](../examples/run_effect_file.py) with your save name:
+## 6. Run It
 
-   ```bash
-   python examples/run_effect_file.py "MySave_1180_03_02"
-   ```
+Before you start:
 
-3. **Check the result**: the script prints the console reply, then saves `before_effect` and `after_effect` in `results/`. The played character should have 100 more gold after the effect. If nothing changed, the file was probably not found: check its location.
+- **Close the game.** Puppet King starts it itself.
+- **Loading takes time.** Loading a save took 55 seconds in one measurement `[T]` (CK3 1.21.1.1); plan several minutes for the whole test, and more with large mods or on an older computer. Nothing new is written in the terminal while the game loads.
+- **You can keep using the mouse and the keyboard** in other windows: the game loads and plays in the background `[T]` (CK3 1.21.1.1). Do not type in the game window, and leave the terminal open until the end.
 
-CK3 expects `run/` files to be saved in UTF-8 with BOM, so save your own effect files in that encoding as well.
+```bat
+python -m puppetking run my_mod.ck3test.toml
+```
 
-> What the console prints when a file is missing is still to be measured in game (see [Measured Game Facts](measured-facts.md#not-yet-measured-)).
+The first line, about an estimated duration and milestones, is not a problem: ignore it. A good result ends like this, and the game closes by itself:
 
-## Next Steps
+```text
+PASSED First test of My Mod
+  [passed ] step 1: The mod loads without errors (0.0 s)
+  [passed ] step 2: 30 days pass without errors (13 s)
+[1/1 First test of My Mod] close
+Report: puppetking-results\my_mod\report.md
+1 passed, 0 failed
+```
 
-Pick what you want to do next:
+To stop before the end, press `Ctrl+C` in the terminal: the game is closed and your files are put back.
 
-- Browse all runnable examples in [`examples/README.md`](../examples/README.md).
-- Write a test without code: [Testing a Mod Without Writing Code](scenarios.md).
-- Write tests in Python, with a report: [Testing a Mod with pytest](pytest.md).
-- See the errors your mod adds, or find which mod crashes the game: [Testing a Mod](mods.md).
-- Check what is in a save: [Reading and Checking Saves](saves.md).
-- Find out why an event does not fire: [Asking the Running Game](live-questions.md).
-- Get a first test from the commands you type in the game (experimental): [Recording a Test](recording.md).
-- Read the full [API Reference](api.md).
-- Review [Save Safety and Crash Recovery](safety.md) and [Keyboard Handling](keyboard.md).
-- Check [Frequently Asked Questions](faq.md) for Ironman, mods, Steam Cloud, and game updates.
+## 7. Read the Result
+
+**`PASSED`**: the game loaded your mod and played 30 days without reporting an error in one of its files. This does not prove that the mod works: an event or a decision that did not happen in these 30 days was not tried.
+
+**`FAILED`** with `errors of the mods`: the game found a mistake. The line gives the file of your mod, and the line in it:
+
+```text
+FAILED First test of My Mod
+  [failed ] step 1: The mod loads without errors (0.0 s)
+  ...
+    1. errors of the mods: expected none, got 1 error(s) in error.log: ... "Unknown effect: add_goldd, near line: 7" in file: "events/my_events.txt" near line: 7
+```
+
+Correct the file, then type the same `run` command again. A mistake made while loading is shown under both steps.
+
+`FAILED` with another message is not always about your mod: see [When It Does Not Work](#when-it-does-not-work).
+
+Everything the test wrote is in `puppetking-results\my_mod`. Open `report.md` there with Notepad: it has the result, the commands sent to the game, and all the errors that the game wrote, also those of the base game.
+
+### What Next?
+
+- **Test something of your own**: open `my_mod.ck3test.toml` with Notepad. The end of the file has an example, in comments, that runs an effect and checks the gold of your character. [Testing a Mod Without Writing Code](scenarios.md) lists everything you can write there.
+- **See only the errors that your mod adds**, without loading a save: [`python -m puppetking errors`](mods.md#showing-only-the-new-errors).
+- **Get ready for the next game update**: [When Crusader Kings III Updates](game-updates.md).
+- **Write tests in Python**: [Writing a Script in Python](scripts.md) and [Testing a Mod with pytest](pytest.md).
+- Browse all the guides in the [Documentation Index](README.md).
+
+## When It Does Not Work
+
+Two commands help with most problems.
+
+**Is it Puppet King or my mod?** This one tries each part of Puppet King in the real game, with a table of what works:
+
+```bat
+python -m puppetking selfcheck --save "MySave_1180_03_02"
+```
+
+Close the game first, allow several minutes, and leave the computer alone until the end. Your current mod list is loaded too: to leave your mods out, choose a playset without mods in the launcher first. See [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
+
+**I want to report a problem.** This one prepares one file to attach to a [bug report](https://github.com/aThorigny/puppetking/issues/new/choose), from the folder of the test:
+
+```bat
+python -m puppetking support-file puppetking-results\my_mod
+```
+
+Nothing is sent. Run it soon after the problem, before you start the game again, and read the files of the zip before you share it. See [How do I report a problem?](faq.md#how-do-i-report-a-problem)
+
+### `python` or `pip` Is Not Found
+
+- **`python` is not recognized, or opens the Microsoft Store**: close the Command Prompt and open a new one. If nothing changes, press the Windows key, type `Manage app execution aliases`, open it, and check that the lines about Python are on. Then do [step 1](#1-install-python) again.
+- **`python --version` still shows an old number**: another Python comes first. In step 2, type `py -3.14 -m venv .venv && .venv\Scripts\activate` instead. Once `(.venv)` is shown, `python` is the right one.
+- **`py install` answers `can't open file`**: an older Python launcher is in the way. In **Installed apps**, look for `Python launcher` and uninstall it.
+- **`pip` is not recognized**: type `python -m pip` instead of `pip`.
+- **`No module named puppetking`**: the environment is off. Go to your `ck3-tests` folder and type `.venv\Scripts\activate`.
+- **`activate` is refused because running scripts is disabled**: you are in PowerShell. Open a Command Prompt instead (`cmd`, as in [step 1](#1-install-python)).
+- **`invalid choice: 'saves'` or `'init'`**: your version is older than this guide. Type `python -m pip install --upgrade puppetking`.
+
+### The Game Is Not Found
+
+- **`ck3.exe` is `[MISSING]`**: give its place, without quotes, then run `doctor` again. The setting lasts until you close the terminal.
+
+  ```bat
+  set CK3_EXE=D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3.exe
+  ```
+
+- **`user directory` is `[MISSING]`**: start the game once, and quit. It creates the folder.
+- **`init` does not list your mod**: it reads the `mod` folder of the user directory, where the CK3 launcher writes a `.mod` file for each mod. Open the launcher and check that the mod is there.
+
+### The Save Is Refused
+
+`python -m puppetking saves` gives the reason under each refused save. An Ironman save can never be used, and cannot be converted: start a new game without Ironman. If the message says that the save is not found, copy its name from that list, without `.ck3`.
+
+### The Game Is Already Running
+
+`CK3 is already running` means that Puppet King started nothing, to leave your own game alone. Quit the game, wait a few seconds, and try again. If no game is open on the screen, look for `ck3.exe` in the Task Manager: a game that is still closing counts.
+
+### The Console Does Not Open
+
+`command not received by the game` right after the game has loaded often means that another key opens the console on your keyboard. By default, Puppet King uses the key left of `1`. [Find the code of your key](keyboard.md#find-the-code-of-your-console-key), then add it to the command:
+
+```bat
+python -m puppetking run my_mod.ck3test.toml --console-scancode 0x2B
+```
+
+### `debug.log` Is Silent
+
+The game sometimes stops writing the log in which Puppet King reads its answers. This says nothing about your mod. Puppet King goes on without that log when it can; otherwise the message says so. Run the test again: each run starts the game anew, with a new log.
+
+### The Antivirus Shows a Warning
+
+Puppet King types commands into the window of the game, as a program that drives another one does, and some security programs may distrust that. It is plain Python code, without any `.exe` file, and [Security Policy](../SECURITY.md#transparency-about-windows-hooks-and-input-injection) says what it does and when. Do not turn your antivirus off. Check that the warning names the Python of your `ck3-tests` folder, and [open an issue](https://github.com/aThorigny/puppetking/issues/new/choose) with the exact text of the warning.
+
+### My Files Were Not Put Back
+
+This can happen when the computer stops during a test. The next test is then refused, and the message gives the command to type. Close the game, then see what would change:
+
+```bat
+python -m puppetking restore puppetking-results\my_mod
+```
+
+If the list is right, do it:
+
+```bat
+python -m puppetking restore puppetking-results\my_mod --apply
+```
+
+If you played since, read [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script) first: it says where your newer files go.
+
+## Looking for Something Else?
+
+Parts of this page moved to their own guides:
+
+- <a id="2-check-your-environment-with-doctor"></a><a id="check-that-everything-works-in-the-game"></a>[Checking Your Setup](setup-checks.md): every line of `doctor`, and the steps of `selfcheck`.
+- <a id="list-your-saves"></a><a id="how-to-get-a-readable-save"></a>[Which Saves Work](saves.md#which-saves-work): formats, the `saves` command, and how to get a readable save.
+- <a id="3-run-your-first-script"></a><a id="4-where-to-find-the-produced-files"></a><a id="5-test-an-effect-file"></a>[Writing a Script in Python](scripts.md): a first script, the files it writes, and testing an effect file.
+- <a id="prerequisites"></a><a id="1-install-puppet-king"></a>[Extras](scripts.md#optional-extras): screen reading, pytest, and the MCP server.

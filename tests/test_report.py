@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
+from puppetking import tiger
 from puppetking.guardian import Report
 from puppetking.keep_open import KeptOpen
 from puppetking.report import (
@@ -22,6 +24,7 @@ from puppetking.report import (
     write_report,
 )
 from puppetking.run_results import error_line, read_results, write_results
+from puppetking.trace import LogPlace, LogSilence
 
 
 def test_render_passed_and_failed_tests_with_relative_captures(tmp_path: Path):
@@ -236,6 +239,7 @@ def test_write_report_writes_utf8_and_creates_directory(tmp_path: Path):
     assert "café_1066" in content
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="file names have no case on Windows only")
 def test_sanitize_case_insensitive_boundaries_and_other_absolute_paths(tmp_path: Path):
     output_dir = tmp_path / "Results"
     home = Path.home()
@@ -1098,3 +1102,66 @@ def test_a_failed_write_leaves_the_earlier_results(tmp_path, monkeypatch):
         write_results(path, _run_info(save="two"), [], tmp_path)
     assert read_results(path).save == "one"
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def _silence_line(tmp_path: Path, *silences: LogSilence) -> str | None:
+    run = RunInfo("0.4.0", "s", "1066.9.15", "1067.9.15", silences=list(silences))
+    lines = [line for line in render(run, [], tmp_path).splitlines() if "debug.log" in line]
+    assert len(lines) <= 1
+    return lines[0] if lines else None
+
+
+def test_report_says_from_which_step_debug_log_was_silent(tmp_path: Path):
+    advance = LogPlace("advance 360", "t.py::a", 2)
+    missing = (
+        "Console replies and log lines are missing there; game errors are still complete."
+    )
+    assert _silence_line(tmp_path, LogSilence(advance)) == (
+        f"- debug.log: silent from step 2 of `t.py::a` (`advance 360`) to the end. {missing}"
+    )
+    assert _silence_line(
+        tmp_path,
+        LogSilence(advance, advance),
+        LogSilence(LogPlace("observe", "t.py::b", 1), LogPlace("save x", "t.py::b", 3)),
+    ) == (
+        "- debug.log: silent during step 2 of `t.py::a` (`advance 360`), then from step 1 of "
+        f"`t.py::b` (`observe`) to step 3 of `t.py::b` (`save x`). {missing}"
+    )
+    assert _silence_line(tmp_path, LogSilence(LogPlace("step 3: advance = 90"))) == (
+        f"- debug.log: silent from `step 3: advance = 90` to the end. {missing}"
+    )
+
+
+def test_report_without_silence_says_nothing_of_debug_log(tmp_path: Path):
+    assert _silence_line(tmp_path) is None
+
+
+def test_render_remarks_of_ck3_tiger(tmp_path: Path):
+    def remark(key: str, message: str) -> tiger.Remark:
+        return tiger.Remark("error", "strong", key, message, (tiger.Place("events/a.txt", 4),))
+
+    remarks = [
+        remark("first", "```\n# Not a title <b> `x`"),
+        remark("second", r'see "C:\Users\Jane Doe\mod\a.txt"'),
+        *(remark(f"more-{n}", "again") for n in range(20)),
+    ]
+    mod = tiger.ModCheck("mod/x.mod", "My mod", tuple(remarks))
+    info = RunInfo(
+        puppetking_version="0.2.0",
+        save="S",
+        start_date=None,
+        end_date=None,
+        loading_errors=["an error of the game"],
+        tiger=tiger.TigerCheck((mod,), "1.21.0", "1.21.2"),
+    )
+    md = render(info, [], tmp_path)
+    start = md.index("\n## Mod files checked by ck3-tiger\n")
+    section = md[start : md.index("\n## Game errors during loading\n")]
+    assert "an error of the game" not in section
+    assert "\n````text\n" in section and section.endswith("\n````\n")
+    assert "\n# Not a title" not in section and "] first: ``` # Not a title" in section
+    assert "come from ck3-tiger, not from the game, and can be wrong" in section
+    assert "Jane" not in md and "<abs>/a.txt" in section
+    assert section.count("  [error, strong]") == 20 and "... and 2 more." in section
+    info.tiger = None
+    assert "ck3-tiger" not in render(info, [], tmp_path)

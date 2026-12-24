@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
@@ -84,16 +83,11 @@ def test_no_keyboard_without_standard_input(monkeypatch):
     assert keep_open._has_keyboard() is False
 
 
-def test_guard_watches_the_game_and_its_backup(monkeypatch, tmp_path: Path):
-    seen = []
-    monkeypatch.setattr(keep_open.restore_watch, "start", lambda watch: seen.append(watch))
-    game = types.SimpleNamespace(
-        process=types.SimpleNamespace(pid=42),
-        guardian=types.SimpleNamespace(user_dir=tmp_path / "u", backup_dir=tmp_path / "o" / "b"),
-        output=tmp_path / "o",
-    )
-    assert keep_open.guard(game) is None
-    (watch,) = seen
-    assert watch.game_pid == 42
-    assert watch.user_dir == str((tmp_path / "u").resolve())
-    assert watch.backup_dir == str((tmp_path / "o" / "b").resolve())
+def test_a_game_is_watched_while_the_other_process_lives():
+    watcher = types.SimpleNamespace(is_alive=lambda: True)
+    game = types.SimpleNamespace(_watcher=watcher)
+    assert keep_open.is_watched(game)
+    watcher.is_alive = lambda: False
+    assert not keep_open.is_watched(game)
+    game._watcher = None
+    assert not keep_open.is_watched(game)

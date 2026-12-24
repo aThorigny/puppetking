@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -37,6 +39,12 @@ _sleep = time.sleep
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _STILL_ACTIVE = 259
+
+
+def _unix_time(value: Any) -> float:
+    """Convert a ``FILETIME``, which counts 100 ns intervals since 1601-01-01."""
+    ticks = (value.dwHighDateTime << 32) | value.dwLowDateTime
+    return round(ticks / 10_000_000 - 11_644_473_600, 3)
 
 
 def _windows_process_start(pid: int) -> float | None:
@@ -70,11 +78,30 @@ def _windows_process_start(pid: int) -> float | None:
             ctypes.byref(user_time),
         ):
             return None
-        ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
-        # FILETIME counts 100 ns intervals since 1601-01-01; convert to Unix seconds.
-        return round(ticks / 10_000_000 - 11_644_473_600, 3)
+        return _unix_time(creation)
     finally:
         kernel32.CloseHandle(handle)
+
+
+def process_end(process: subprocess.Popen) -> float | None:
+    """Return when ``process``, which has exited, ended; ``None`` when that is not known.
+
+    Only Windows says it, for as long as ``process`` holds its handle.
+    """
+    if os.name != "nt" or process.poll() is None:
+        return None
+    from ctypes import wintypes
+
+    with suppress(OSError, AttributeError, TypeError, ValueError):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [
+            ctypes.POINTER(wintypes.FILETIME)
+        ] * 4
+        times = [wintypes.FILETIME() for _ in range(4)]
+        handle = int(process._handle)  # type: ignore[attr-defined]
+        if kernel32.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)):
+            return _unix_time(times[1])
+    return None
 
 
 def _proc_process_start(pid: int) -> float | None:
@@ -175,7 +202,7 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
     path = Path(folder) / STATUS_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
@@ -187,8 +214,8 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
             current = _process_start(pid)
             reused = (
                 current is not None
-                and isinstance(started, (int, float))
-                and abs(current - float(started)) > 0.01
+                and (recorded := _number(started)) is not None
+                and abs(current - recorded) > 0.01
             )
             stale = current is None or reused
         else:
@@ -197,8 +224,19 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
     return data
 
 
-def _scenario_text(scenario: Mapping[str, Any] | None) -> str | None:
-    if not scenario:
+def _number(value: object) -> float | None:
+    """Return a number of the file as a finite float, or ``None``: the file may be damaged."""
+    if not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _scenario_text(scenario: object) -> str | None:
+    if not isinstance(scenario, dict) or not scenario:
         return None
     index = scenario.get("index")
     total = scenario.get("total")
@@ -213,10 +251,10 @@ def format_status(data: Mapping[str, Any]) -> list[str]:
     if scenario:
         lines.append(f"scenario: {scenario}")
     step = data.get("step")
-    if step:
+    if isinstance(step, dict) and step:
         text = f"step: {step.get('label')} (started {step.get('started')}"
-        expected = step.get("expected_s")
-        if isinstance(expected, (int, float)):
+        expected = _number(step.get("expected_s"))
+        if expected is not None:
             text += f", usually {format_duration(expected)}"
         lines.append(text + ")")
     remaining = data.get("remaining")
@@ -224,8 +262,8 @@ def format_status(data: Mapping[str, Any]) -> list[str]:
     if remaining is not None:
         counts += f", remaining: {remaining}"
     lines.append(counts)
-    eta = data.get("eta_s")
-    if isinstance(eta, (int, float)):
+    eta = _number(data.get("eta_s"))
+    if eta is not None:
         basis = data.get("eta_basis")
         suffix = f" ({basis})" if basis else ""
         lines.append(f"time left: about {format_duration(eta)}{suffix}")
