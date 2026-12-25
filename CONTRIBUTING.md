@@ -81,6 +81,7 @@ Any feature with a graphical part (a report, a viewer, a chart, a window...) get
 - Branch from an up-to-date `main`, one branch per issue.
 - Name: `<type>/<issue-number>-<short-topic>`, for example `feat/14-markdown-report` or `fix/21-qwerty-console-key`.
 - Never commit directly to `main`; it is protected.
+- Fixes for a version already published, when `main` holds unfinished work, go to a branch named `release/<major>.<minor>` made from its tag, for example `release/0.3` from `v0.3.0`. The CI only runs by itself on `main`, on `release/**`, and on pull requests.
 
 ### 3. Commits
 
