@@ -1,9 +1,10 @@
 """Ask the running game a question, without writing a save.
 
 Each question is a temporary effect file in ``<CK3 user directory>/run``, written by
-``live_script`` and run from the console. The answer is read from ``debug.log``, and
-``error.log`` is checked before it is trusted. Use it through ``Game.is_true``,
-``Game.value``, ``Game.values`` and ``Game.explain``.
+``live_script`` and run from the console. The answer and the mistakes found by the game
+are both read from ``error.log``: ``debug.log`` holds lines back while the game is
+paused, and can go silent [T]. Use it through ``Game.is_true``, ``Game.value``,
+``Game.values`` and ``Game.explain``.
 """
 
 from __future__ import annotations
@@ -16,14 +17,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import live_script
-from .debug_log import LogTimeout
-from .game import _PROBE_LINE_WAIT, _RESPONSE_PROBE_AFTER, PilotError
+from .game import PilotError
 
 if TYPE_CHECKING:
     from .game import Game
 
-# Seconds left to error.log after the last line of debug.log [?].
-_ERROR_LOG_WAIT = 5.0
+# Seconds left to a mistake reported just after the last line of the file. None was ever
+# seen there [?]: one that comes later is raised by the next question.
+_AFTER_END = 0.5
 _COMMAND_TIMEOUT = 15.0
 
 
@@ -62,7 +63,9 @@ class LiveQueries:
         if log is None:
             return
         log.read()
-        start = min(self._scan_from, len(log.lines))
+        if len(log.lines) < self._scan_from:  # the file was emptied: all its lines are new
+            self._scan_from = 0
+        start = self._scan_from
         new = log.lines[start:]
         kept: list[str] = []
         for span in live_script.split_entries(new):
@@ -72,7 +75,7 @@ class LiveQueries:
                 kept += lines
             elif token in self._entries:
                 self._entries[token].append("\n".join(lines))
-            elif token in self._answered and live_script.MARK not in "\n".join(lines):
+            elif token in self._answered and not live_script.has_ended(token, ["\n".join(lines)]):
                 self._late.append(" ".join(" ".join(lines).split()))
         log.lines[start:] = kept
 
@@ -80,8 +83,8 @@ class LiveQueries:
         if self._late:
             late, self._late = self._late, []
             raise LiveQueryError(
-                "the game reported an error about an earlier question after it was "
-                f"answered, so that answer cannot be trusted: {late[0]}"
+                "the game wrote about an earlier question after it was answered, "
+                f"so that answer cannot be trusted: {late[0]}"
             )
 
     # --- files ---
@@ -135,9 +138,7 @@ class LiveQueries:
             game._log(f"live query {script.token} {number}: {question.label}")
         try:
             try:
-                lines = self._send(script, timeout)
-                self._wait_for_errors(script)
-                results = live_script.read(script, lines, self._entries[script.token])
+                results = live_script.read(script, self._send(script, timeout))
             finally:
                 self._entries = {}
                 self._remove_files()
@@ -153,69 +154,34 @@ class LiveQueries:
         return results
 
     def _send(self, script: live_script.Script, timeout: float) -> list[str]:
-        """Run the file and return the ``debug.log`` lines written since."""
-        game, log = self._game, self._game.debug_log
-        log.read()
-        start = len(log.lines)
+        """Run the file and return the ``error.log`` entries about it."""
+        game, entries = self._game, self._entries[script.token]
         deadline = time.monotonic() + timeout
-        line_wait = game._probe_line_wait()
         game._run(f"run {script.filename}", _COMMAND_TIMEOUT, probe=True)
-
-        def wait(seconds: float) -> None:
-            log.wait_for(
-                script.end_pattern, max(seconds, 0.01), start=start, check_alive=game._ensure_alive
-            )
-
-        try:
-            wait(min(_RESPONSE_PROBE_AFTER, deadline - time.monotonic()))
-        except LogTimeout:
-            # The paused game holds these lines back until another command [T].
-            probe = game._send_probe(_COMMAND_TIMEOUT, avoid="")
-            confirmed = time.monotonic()
-            left = deadline - confirmed
-            try:
-                wait(min(left, line_wait) if line_wait == _PROBE_LINE_WAIT else left)
-            except LogTimeout:
-                waited = time.monotonic() - confirmed
-                if waited >= line_wait and not game._was_logged(probe, start):
-                    game._note_silence()
-                    game._missed_probe = (probe, start)
-                    raise LiveQueryError(
-                        f"{_labels(script.questions)}: debug.log is silent, so the answer could "
-                        "not be read; launch the game again to ask questions"
-                    ) from None
-                raise LiveQueryError(self._no_end(script, log.lines[start:], timeout)) from None
-        return log.lines[start:]
-
-    def _no_end(self, script: live_script.Script, lines: list[str], timeout: float) -> str:
-        started = any(f"{live_script.MARK}|{script.token}|" in line for line in lines)
-        what = "stopped before the end of" if started else "did not run"
-        reply = next((line for line in reversed(lines) if "console_" in line), None)
+        while True:
+            now = time.monotonic()  # before reading, so that a late line is not missed
+            self._sweep()
+            if live_script.has_ended(script.token, entries):
+                break
+            game._ensure_alive()
+            if now >= deadline:
+                raise LiveQueryError(self._no_end(script, entries, timeout))
+            time.sleep(0.2)
+        time.sleep(_AFTER_END)
         self._sweep()
-        errors = self._entries[script.token]
-        details = [f"last console reply: {reply.split(']: ')[-1]!r}"] if reply else []
-        details += [f"game error: {' '.join(errors[0].split())}"] if errors else []
+        return entries
+
+    def _no_end(self, script: live_script.Script, entries: list[str], timeout: float) -> str:
+        started = any(live_script.said(script.token, entry) is not None for entry in entries)
+        what = "stopped before the end of" if started else "did not run"
+        errors = [e for found in live_script.game_errors(script, entries).values() for e in found]
+        details = [f"game error: {errors[0]}"] if errors else ["no game error"]
         if not started:
             details.append("the game may be waiting on event windows")
         return (
             f"{_labels(script.questions)}: the game {what} the question file "
-            f"within {timeout:.0f} s ({'; '.join(details) or 'no game error'})"
+            f"within {timeout:.0f} s, as read in error.log ({'; '.join(details)})"
         )
-
-    def _wait_for_errors(self, script: live_script.Script) -> None:
-        """Wait for our mark in ``error.log``: errors about the questions come before it."""
-        deadline = time.monotonic() + _ERROR_LOG_WAIT
-        while True:
-            self._sweep()
-            if any(script.error_mark in entry for entry in self._entries[script.token]):
-                return
-            self._game._ensure_alive()
-            if time.monotonic() >= deadline:
-                raise live_script.AnswerError(
-                    f"error.log was not up to date after {_ERROR_LOG_WAIT:.0f} s, "
-                    "so a mistake in the question could go unseen"
-                )
-            time.sleep(0.2)
 
 
 def _labels(questions: Sequence) -> str:

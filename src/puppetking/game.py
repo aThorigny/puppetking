@@ -1250,10 +1250,13 @@ class Game:
         """Return the first text written to ``debug.log`` after line ``index``, if any.
 
         A silent ``debug.log`` still gets the errors of the game. An error is taken for the
-        reply only if a normal line came after it, or if ``trusted``.
+        reply only if a normal line came after it, or if ``trusted``. The lines that Puppet
+        King writes to ``error.log``, which the game copies there, are never a reply.
         """
         lines = self.debug_log.lines
         for i in range(index + 1, len(lines)):
+            if live_script.is_marked(lines[i]) or f"{error_log_probe.MARK}|" in lines[i]:
+                continue
             if match := _LOG_REPLY.search(lines[i]):
                 if match.group(1).startswith("Running console command: "):
                     return None  # the next command: the reply was lost

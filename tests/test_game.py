@@ -1363,6 +1363,15 @@ def test_response_names_a_log_silent_before_the_reply(console, errors):
     assert _silent_response(game, "AI.Enabled") >= 60
 
 
+@pytest.mark.parametrize("mark", ["PUPPETKING|1a2b3c4d|1|is=yes", "PUPPETKING_DATE|1a2b|end=yes"])
+def test_response_never_takes_a_line_of_puppet_king_for_the_reply(console, mark):
+    game, log, _ = console
+    log.errors = f"[21:04:12][E][jomini_effect_impl.cpp:444]: file: run/x.txt line: 9: {mark}\n"
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Enabled"
+
+
 def test_response_fails_sooner_once_the_silence_is_known(console):
     game, log, typed = console
     log.silent = True

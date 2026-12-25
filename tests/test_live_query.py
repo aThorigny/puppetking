@@ -38,9 +38,10 @@ class _Console:
         self.files_seen: list[bytes] = []
         self.hold_back = True  # the paused game keeps debug.log lines back [T]
         self.held: list[str] = []
-        self.silent = False
-        self.edit_debug = lambda lines: lines
+        self.silent = False  # only errors reach debug.log then [T]
         self.edit_errors = lambda lines: lines
+        self.late: list[tuple[float, list[str]]] = []  # lines error.log gets later
+        self.delay = 0.0  # seconds before error.log gets anything
         self.on_run = lambda: None
         self._buffer = ""
         self._mtime = time.time_ns()
@@ -52,6 +53,12 @@ class _Console:
 
     def text(self, text):
         self._buffer += text
+
+    def tick(self):
+        """Write to error.log the lines whose time has come."""
+        for item in [item for item in self.late if item[0] <= time.monotonic()]:
+            self.late.remove(item)
+            self._append("error.log", item[1])
 
     def _append(self, name, lines):
         with (self.user_dir / "logs" / name).open("a", encoding="utf-8") as f:
@@ -71,10 +78,12 @@ class _Console:
             data = (self.user_dir / "run" / name).read_bytes()
             self.files_seen.append(data)
             debug, errors = self.engine.run(name, data)
-            lines += self.edit_debug(debug)
-            self._append("error.log", self.edit_errors(errors))
+            lines += debug
+            self.late.append((time.monotonic() + self.delay, self.edit_errors(errors)))
+            self.tick()
         lines.append("[12:00:00][D][console.cpp:2]: console_success: Executing effect")
         if self.silent:
+            self._append("debug.log", [line for line in lines if "][E][" in line])
             return
         self.held += lines
         if not self.hold_back or not command.startswith("run "):
@@ -91,7 +100,6 @@ def engine():
 def game(tmp_path, monkeypatch, engine):
     now = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(time, "sleep", lambda s: now.__setitem__(0, now[0] + max(s, 0.0)))
     user_dir = tmp_path / "ck3"
     (user_dir / "logs").mkdir(parents=True)
     for name in ("debug.log", "error.log"):
@@ -105,6 +113,12 @@ def game(tmp_path, monkeypatch, engine):
         error_log=DebugLog(user_dir / "logs" / "error.log"),
     )
     game._keys = _Console(user_dir, engine)
+
+    def sleep(seconds):
+        now[0] += max(seconds, 0.0)
+        game._keys.tick()
+
+    monkeypatch.setattr(time, "sleep", sleep)
     return game
 
 
@@ -120,19 +134,37 @@ def test_is_true_returns_a_bool_and_removes_its_file(game, engine):
     assert all(data.startswith(b"\xef\xbb\xbf") for data in game._keys.files_seen)
 
 
-def test_held_back_lines_are_released_by_one_probe(game, engine):
-    engine.truth = {"a = yes": True}
-    assert game.is_true("a = yes")
-    assert len(game._keys.typed) == 2
-    assert game._keys.typed[1] in game_mod._DATE_PROBES
+@pytest.mark.parametrize("debug_log", ["working", "held back", "silent"])
+def test_debug_log_changes_nothing(game, engine, debug_log):
+    engine.truth = {"a = yes": True, "b = yes": False}
+    engine.numbers = {"gold": Decimal("28.51557")}
+    game._keys.hold_back = debug_log == "held back"
+    game._keys.silent = debug_log == "silent"
+    started = time.monotonic()
+    assert game.is_true("a = yes") is True
+    assert game.is_true("b = yes") is False
+    assert game.value("gold") == 28.51557
+    assert game.values({"x": "gold"}) == {"x": 28.51557}
+    assert game.explain("a = yes b = yes").blocking == ["b = yes"]
+    assert len(game._keys.typed) == 5  # no probe: one command each
     assert all(entry.probe for entry in game.history)
+    assert game._silent_from is None
+    assert time.monotonic() - started < 5 * 6.5
+    assert game.errors() == []
 
 
-def test_no_probe_when_the_answer_is_already_there(game, engine):
+def test_debug_log_is_not_even_read(game, engine, monkeypatch):
     engine.truth = {"a = yes": True}
-    game._keys.hold_back = False
+    monkeypatch.setattr(game, "debug_log", None)
     assert game.is_true("a = yes")
-    assert len(game._keys.typed) == 1
+
+
+def test_a_question_does_not_hide_a_known_silence(game, engine):
+    engine.truth = {"a = yes": True}
+    game._keys.silent = True
+    game._note_silence()
+    assert game.is_true("a = yes")
+    assert game._debug_log_is_silent()
 
 
 def test_scope_is_passed_on(game, engine):
@@ -170,47 +202,107 @@ def test_invalid_condition_sends_nothing(game):
     assert game._keys.typed == []
 
 
-def test_silent_log_is_named_and_the_next_question_fails_sooner(game, engine):
+def test_late_error_log_is_waited_for(game, engine):
     engine.truth = {"a = yes": False}
-    game._keys.silent = True
-    waits = []
-    for _ in range(2):
-        started = time.monotonic()
-        with pytest.raises(LiveQueryError, match="debug.log is silent.*launch the game again"):
-            game.is_true("a = yes", timeout=30)
-        waits.append(time.monotonic() - started)
-        assert _run_files(game) == []
-    assert waits[0] >= 30 and waits[1] < 15
-    game._keys.silent = False
-    assert game.is_true("a = yes") is False
+    game._keys.delay = 25
+    assert game.is_true("a = yes", timeout=30) is False
+    assert len(game._keys.typed) == 1
 
 
-def test_a_short_wait_is_not_called_a_silence(game, engine):
+def test_answer_after_the_timeout_is_an_error_and_never_used_later(game, engine):
     engine.truth = {"a = yes": False}
-    game._keys.silent = True
-    with pytest.raises(LiveQueryError) as short:
-        game.is_true("a = yes", timeout=15)
-    assert "silent" not in str(short.value) and game._silent_from is None
+    game._keys.delay = 40
+    with pytest.raises(LiveQueryError, match="did not run.*event windows"):
+        game.is_true("a = yes", timeout=30)
+    assert _run_files(game) == []
+    game._keys.delay = 0
+    time.sleep(20)
+    engine.truth = {"a = yes": True}
+    assert game.is_true("a = yes") is True
+    assert game.errors() == []
+
+
+def test_lines_that_come_one_by_one(game, engine):
+    engine.truth = {"a = yes": True, "b = yes": False}
+
+    def one_by_one(lines):
+        start = time.monotonic()
+        game._keys.late += [(start + 0.7 * i, [line]) for i, line in enumerate(lines, start=1)]
+        return []
+
+    game._keys.edit_errors = one_by_one
+    assert game.is_true("a = yes b = yes") is False
+
+
+def test_error_log_emptied_between_two_questions(game, engine):
+    engine.truth = {"a = yes": True}
+    log = game.error_log.path
+    game._keys._append("error.log", [f"[12:00:00][E][mod.cpp:1]: old {n}" for n in range(30)])
+    assert len(game.errors()) == 30
+    log.write_text("[12:00:01][E][mod.cpp:1]: new\n", encoding="utf-8")
+    assert game.is_true("a = yes") is True
+    assert game.errors() == ["[12:00:01][E][mod.cpp:1]: new"]
+
+
+def test_one_end_line_is_enough(game, engine):
+    engine.truth = {"a = yes": True}
+    game._keys.edit_errors = lambda lines: lines[:-1]  # held back until the next line
+    assert game.is_true("a = yes") is True
 
 
 def test_file_that_did_not_run_raises_with_hints(game, engine):
     engine.truth = {"a = yes": False}
-    game._keys.edit_debug = lambda lines: []
+    game._keys.edit_errors = lambda lines: []
     with pytest.raises(LiveQueryError, match="did not run.*event windows"):
         game.is_true("a = yes", timeout=30)
 
 
 def test_answer_without_its_last_line_raises(game, engine):
     engine.truth = {"a = yes": False}
-    game._keys.edit_debug = lambda lines: lines[:-1]
+    game._keys.edit_errors = lambda lines: lines[:-2]
     with pytest.raises(LiveQueryError, match="stopped before the end"):
         game.is_true("a = yes", timeout=30)
 
 
-def test_error_log_that_does_not_follow_raises(game, engine):
+@pytest.mark.parametrize("number", range(1, 5))
+def test_missing_or_repeated_line_raises(game, engine, number):
     engine.truth = {"a = yes": False}
-    game._keys.edit_errors = lambda lines: []
-    with pytest.raises(LiveQueryError, match="error.log was not up to date"):
+    missing = number == 2  # "player=yes"
+    game._keys.edit_errors = lambda lines: lines[: number - 1] + lines[number:]
+    with pytest.raises(LiveQueryError, match="no played character" if missing else None):
+        game.is_true("a = yes")
+    game._keys.edit_errors = lambda lines: [*lines[:number], *lines[number - 1 :]]
+    with pytest.raises(LiveQueryError, match="answered twice"):
+        game.is_true("a = yes")
+    assert game.errors() == []
+
+
+@pytest.mark.parametrize("wait", [0.2, 0.7])
+def test_mistake_written_just_after_the_answers_is_found(game, engine, wait):
+    engine.truth = {"a = yes": False}
+
+    def after(lines):
+        name = game._keys.typed[-1].removeprefix("run ")
+        late = [f'[12:00:00][E][x]: Error: "odd" in file: "run/{name}" near line: 9']
+        game._keys.late.append((time.monotonic() + wait, late))
+        return lines
+
+    # the answers are first read 0.3 s after Enter
+    game._keys.edit_errors = after
+    with pytest.raises(LiveQueryError, match="odd"):
+        game.is_true("a = yes")
+    assert game.errors() == []
+
+
+def test_answer_written_again_after_it_was_read_is_told_at_the_next_question(game, engine):
+    engine.truth = {"a = yes": True}
+    seen = []
+    game._keys.edit_errors = lambda lines: seen.append(lines) or lines
+    assert game.is_true("a = yes")
+    game._keys._append("error.log", [seen[0][-1]])  # the second end line: normal
+    assert game.is_true("a = yes")
+    game._keys._append("error.log", [seen[0][2]])
+    with pytest.raises(LiveQueryError, match="earlier question.*is=yes"):
         game.is_true("a = yes")
 
 
@@ -360,8 +452,8 @@ def test_explain_asks_everything_in_one_file(game, engine):
     assert game.timings[-1].label == "explain a = yes b = yes"
 
 
-def test_explain_reports_a_silent_game(game, engine):
+def test_explain_reports_a_game_that_does_not_answer(game, engine):
     engine.truth = {"a = yes": True, "b = yes": False}
-    game._keys.silent = True
+    game._keys.edit_errors = lambda lines: []
     with pytest.raises(LiveQueryError):
         game.explain("a = yes b = yes", timeout=30)

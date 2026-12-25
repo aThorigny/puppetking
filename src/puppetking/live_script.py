@@ -1,7 +1,8 @@
 """Build the effect file behind a live question, and read the game's answer.
 
 A question becomes a small file for the console command ``run <file>``. The file
-only evaluates conditions and writes marked lines to ``debug.log``::
+only evaluates conditions and writes marked lines to ``error.log``, which the game
+fills at once, even when it is paused or when ``debug.log`` is silent [T]::
 
     PUPPETKING|<token>|<question number>|<word>=<value>
 
@@ -19,8 +20,16 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 MARK = "PUPPETKING"
+END = "end=yes"
 FILE_PREFIX = "puppetking_q_"
 _FILE_RE = re.compile(re.escape(FILE_PREFIX) + r"([0-9a-f]+)")
+_MARK_RE = re.compile(re.escape(MARK) + r"\|([0-9a-f]+)\|")
+# "[14:56:43][E][jomini_effect_impl.cpp:444]: file: run/<file> line: 9: <text>" [T]
+_SAID_RE = re.compile(
+    r"\[\d+:\d+:\d+\]\[E\]\[[^\]]*\]: "
+    rf"(?:file: run/{re.escape(FILE_PREFIX)}(?P<file>[0-9a-f]+)\.txt line: \d+: )?"
+    rf"{re.escape(MARK)}\|(?P<token>[0-9a-f]+)\|(?P<text>.*)"
+)
 _ERROR_LINE_RE = re.compile(r"\bline:?\s*(\d+)")
 
 # A comment always runs to the end of its line, so that no word of it is read as script.
@@ -172,7 +181,7 @@ class Writer:
     number: int
 
     def say(self, text: str) -> str:
-        return f'debug_log = "{MARK}|{self.token}|{self.number}|{text}"'
+        return f'error_log = "{MARK}|{self.token}|{self.number}|{text}"'
 
     @property
     def variable(self) -> str:
@@ -274,16 +283,6 @@ class Script:
     def filename(self) -> str:
         return f"{FILE_PREFIX}{self.token}.txt"
 
-    @property
-    def end_pattern(self) -> str:
-        """Regex of the last line written to ``debug.log``."""
-        return re.escape(f"{MARK}|{self.token}|0|end=yes") + r"\s*$"
-
-    @property
-    def error_mark(self) -> str:
-        """Text written to ``error.log`` after the last question."""
-        return f"{MARK}|{self.token}|errors"
-
 
 def build(token: str, questions: Iterable) -> Script:
     """Write the file that asks ``questions``, numbered from 1.
@@ -329,8 +328,7 @@ def build(token: str, questions: Iterable) -> Script:
         lines += ["#", "#"]
         spans.append(range(first, len(lines) + 1))
     # Twice: CK3 can hold back the last line of a log until it writes another one.
-    error_mark = f'error_log = "{MARK}|{token}|errors"'
-    lines += [error_mark, error_mark, frame.say("end=yes")]
+    lines += [frame.say(END), frame.say(END)]
     return Script(token, "\n".join(lines) + "\n", tuple(spans), player_lines, items)
 
 
@@ -348,28 +346,52 @@ def split_entries(lines: Sequence[str]) -> list[range]:
 
 def token_in(entry: str) -> str | None:
     """Return the token of the question file or mark named by a log entry, if any."""
-    match = _FILE_RE.search(entry) or re.search(re.escape(MARK) + r"\|([0-9a-f]+)\|", entry)
+    match = _FILE_RE.search(entry) or _MARK_RE.search(entry)
     return match.group(1) if match else None
 
 
-def answers(script: Script, log_lines: Iterable[str]) -> list[dict[str, str]]:
+def is_marked(line: str) -> bool:
+    """Is this line of either log one that a question wrote? Errors of the game are not."""
+    return _MARK_RE.search(line) is not None
+
+
+def said(token: str, entry: str) -> str | None:
+    """Return ``<question number>|<word>=<value>`` if ``entry`` is a line written by the file.
+
+    Anything else that names the file or its marks is an error reported by the game, even
+    when it quotes a marked line.
+    """
+    match = _SAID_RE.fullmatch(entry.rstrip())
+    if match is None or match["token"] != token or match["file"] not in (None, token):
+        return None
+    return match["text"]
+
+
+def has_ended(token: str, entries: Iterable[str]) -> bool:
+    """Was the last line of the file written?"""
+    return any(said(token, entry) == f"0|{END}" for entry in entries)
+
+
+def answers(script: Script, entries: Iterable[str]) -> list[dict[str, str]]:
     """Return the words written for each question; index 0 is the frame of the file.
 
-    Raises :class:`AnswerError` if a marked line cannot be read or comes twice.
+    Raises :class:`AnswerError` if a marked line cannot be read or comes twice. Only the
+    last line of the file is written twice.
     """
     found: list[dict[str, str]] = [{} for _ in range(len(script.questions) + 1)]
-    prefix = f"{MARK}|{script.token}|"
-    for line in log_lines:
-        _, mark, rest = line.partition(prefix)
-        if not mark or script.error_mark in line:
-            continue  # the game copies the lines of error.log into debug.log [T]
-        number, _, text = rest.strip().partition("|")
-        word, equals, value = text.partition("=")
-        if not number.isdecimal() or int(number) >= len(found) or not equals:
-            raise AnswerError(f"unreadable line in debug.log: {line!r}")
+    ends = 0
+    for entry in entries:
+        text = said(script.token, entry)
+        if text is None:
+            continue
+        number, _, rest = text.partition("|")
+        word, equals, value = rest.partition("=")
+        if re.fullmatch("[0-9]+", number) is None or int(number) >= len(found) or not equals:
+            raise AnswerError(f"unreadable line in error.log: {entry!r}")
         words = found[int(number)]
-        if word in words:
-            raise AnswerError(f"the game answered twice: {line!r}")
+        ends += text == f"0|{END}"
+        if word in words and not (text == f"0|{END}" and ends == 2):
+            raise AnswerError(f"the game answered twice: {entry!r}")
         words[word] = value
     return found
 
@@ -377,11 +399,11 @@ def answers(script: Script, log_lines: Iterable[str]) -> list[dict[str, str]]:
 def game_errors(script: Script, entries: Iterable[str]) -> dict[int, list[str]]:
     """Sort the ``error.log`` entries about ``script`` by question number.
 
-    Entries that cannot be linked to a question are under ``0``.
+    The answers are left out. Entries that cannot be linked to a question are under ``0``.
     """
     result: dict[int, list[str]] = {}
     for entry in entries:
-        if script.error_mark in entry:
+        if said(script.token, entry) is not None:
             continue
         numbers = {int(n) for n in _ERROR_LINE_RE.findall(entry)}
         if numbers and all(n in script.player_lines for n in numbers):
@@ -392,12 +414,17 @@ def game_errors(script: Script, entries: Iterable[str]) -> dict[int, list[str]]:
     return result
 
 
-def read(script: Script, log_lines: Iterable[str], entries: Iterable[str]) -> list[object]:
-    """Return one result per question: its value, or an :class:`AnswerError`."""
-    words = answers(script, log_lines)
+def read(script: Script, entries: Sequence[str]) -> list[object]:
+    """Return one result per question: its value, or an :class:`AnswerError`.
+
+    ``entries`` are the ``error.log`` entries that name the file or its marks.
+    """
     errors = game_errors(script, entries)
     if 0 in errors:
         raise AnswerError(f"game error: {errors[0][0]}")
+    words = answers(script, entries)
+    if words[0].get("start") != "yes" or words[0].get("end") != "yes":
+        raise AnswerError("the game did not write the first and last lines of the file")
     results: list[object] = []
     for number, question in enumerate(script.questions, start=1):
         try:
