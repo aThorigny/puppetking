@@ -7,6 +7,7 @@ import json
 import os
 import re
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -782,3 +783,28 @@ def _date_prefix() -> str:
     """Read in the source: the module needs Windows."""
     source = Path(guardian_mod.__file__).with_name("error_log_probe.py")
     return re.search(r'^FILE_PREFIX = "(.+)"$', source.read_text(encoding="utf-8"), re.M).group(1)
+
+
+def test_a_failed_launch_waits_for_the_process_that_watches_over_the_backup(tmp_path, monkeypatch):
+    """Otherwise ``record_watcher`` could write ``snapshot.json`` again in a deleted backup."""
+    guard = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    _write(guard.user_dir / "dlc_load.json", "{}")
+    guard.protect()
+    began, still_there = threading.Event(), []
+    write = guardian_mod._write_snapshot
+
+    def slowly(backup_dir, data):
+        if threading.current_thread() is watcher:
+            began.set()
+            time.sleep(0.3)
+            still_there.append((backup_dir / "snapshot.json").is_file())
+        write(backup_dir, data)
+
+    monkeypatch.setattr(guardian_mod, "_write_snapshot", slowly)
+    watcher = threading.Thread(target=guardian_mod.record_watcher, args=(guard.backup_dir,))
+    watcher.start()
+    assert began.wait(10)
+    assert guard.undo_mod_list() is None
+    watcher.join(10)
+    assert still_there and all(still_there), "deleted by the failed launch"
+    assert not guard.backup_dir.exists()
