@@ -35,7 +35,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 
 ## Reference
 
-- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Track`, `CleanupPolicy`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`), pytest options, and commands.
+- [API Reference](api.md) — public classes, methods, helper functions, and exceptions (`Game`, `Save`, `Character`, `SaveDiff`, `SoftCheck`, `Track`, `CleanupPolicy`, `Series`, `Screen`, `Mouse`, `Loan`, `Guardian`, `Report`, `PilotError`, `MouseRefused`), pytest options, and commands.
 - [Keyboard Handling](keyboard.md) — Unicode console input, named shortcuts from `shortcuts.shortcuts`, and `console_scancode` overrides.
 - [Measured Game Facts](measured-facts.md) — verified game-file facts (`[V]`), in-game measurements (`[T]` on CK3 1.21.1.1 or 1.21.2), and open measurements (`[?]`).
 

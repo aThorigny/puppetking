@@ -115,6 +115,15 @@ def test_a_whole_session(run, mode):
     run(scenario, mode=mode)
 
 
+def test_a_refused_mouse_is_explained_without_the_name_of_the_error(run):
+    refused = type("MouseRefused", (RuntimeError,), {})("mouse loan refused by user")
+
+    async def scenario(agent, server):
+        assert server.explain(refused) == "mouse loan refused by user"
+
+    run(scenario)
+
+
 def test_the_agent_cannot_go_beyond_the_limits(run, user_dir):
     async def scenario(agent, server):
         for save in ("MyRealCampaign", "start/MyRealCampaign", "../MyRealCampaign", "/etc/passwd"):

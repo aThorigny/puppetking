@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from experiment_game import START, FakeGame, give, read_gold
+from experiment_game import START, FakeGame, Refused, give, read_gold
 
 from puppetking import experiment as exp
 from puppetking.experiment_stats import CLEAR, NOT_ENOUGH, NOT_VISIBLE
@@ -224,6 +224,10 @@ def test_a_wrong_final_date_fails(tmp_path, run) -> None:
         {"repeat": 0},
         {"repeat": 2.5},
         {"vary_start": -1},
+        {"mouse_wait": -1},
+        {"mouse_wait": True},
+        {"mouse_wait": float("nan")},
+        {"mouse_wait": "30"},
     ],
 )
 def test_bad_arguments_are_refused_before_anything_is_sent(tmp_path, run, options) -> None:
@@ -312,6 +316,157 @@ def test_the_file_is_plain_json_lines(tmp_path, run) -> None:
     assert header["setup"]["arms"] == ["témoin"]
     assert header["setup"]["date"] == START
     assert record["round"] == 0 and record["ok"] is True
+
+
+# --- mouse in use ------------------------------------------------------------
+def test_a_refused_run_waits_and_is_made_again(tmp_path, run, lines) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload = {n: Refused("in use") for n in (2, 3, 4, 5)}
+    game.mouse.waits = [True] * 4
+    result = run(game)
+    assert (len(result.runs), result.failed, result.stopped) == (12, (), None)
+    assert game.reloads == 16
+    assert "".join(r.arm[0] for r in result.runs[:4]) == "cggc", "same order"
+    assert sum("the mouse is in use" in line for line in lines) == 1, "said once"
+    assert len(exp.read_experiment(tmp_path / "e.jsonl").runs) == 12
+    assert all(idle == exp.MOUSE_REST for _, idle in game.mouse.asked)
+
+
+def test_the_time_spent_waiting_is_not_part_of_the_run(tmp_path, run, monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(exp.timing, "_clock", lambda: now[0])
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[1] = Refused("in use")
+
+    def wait(timeout, idle, *, stop=None):
+        now[0] += 600
+        return True
+
+    game.mouse.wait_until_free = wait
+    assert run(game, repeat=1).runs[0].seconds == 0
+
+
+def test_a_mouse_in_use_for_too_long_stops_the_experiment(tmp_path, run, lines) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[3] = Refused("in use")
+    game.mouse.waits = [False]
+    result = run(game)
+    assert len(result.runs) == 2 and not result.failed
+    assert "not free long enough within 30 min" in result.stopped
+    assert "same path to continue" in result.stopped
+    assert lines[-1] == f"Stopped: {result.stopped}"
+    assert game.mouse.asked[0][0] == pytest.approx(1800, abs=5)
+
+    again = FakeGame(tmp_path)
+    result = run(again)
+    assert (len(result.runs), again.reloads, result.stopped) == (12, 10, None)
+
+
+def test_the_limit_covers_the_waits_and_the_tries(tmp_path, run, monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(exp.timing, "_clock", lambda: now[0])
+    game = FakeGame(tmp_path)
+    game.mouse.waits = [True] * 50
+
+    def reload():
+        game.reloads += 1
+        now[0] += 40
+        raise Refused("in use")
+
+    game.reload = reload
+    result = run(game, mouse_wait=100)
+    assert "within 2 min" in result.stopped
+    assert [timeout for timeout, _ in game.mouse.asked] == [100, 60, 20]
+    assert game.reloads == 4
+    assert result.runs == []
+
+
+def test_no_wait_at_all(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[1] = Refused("in use")
+    result = run(game, mouse_wait=0)
+    assert result.stopped and result.runs == [] and game.mouse.asked == []
+
+
+def test_the_experiment_stops_when_the_game_exits_during_the_wait(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[1] = Refused("in use")
+
+    def wait(timeout, idle, *, stop):
+        assert not stop()
+        game.exited = True
+        assert stop()
+        return False
+
+    game.mouse.wait_until_free = wait
+    result = run(game)
+    assert (result.stopped, result.runs) == ("the game has exited", [])
+
+
+@pytest.mark.parametrize("during_the_wait", [True, False])
+def test_pause_stops_the_experiment_at_once(tmp_path, run, lines, during_the_wait) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[2] = Refused("in use" if during_the_wait else "pause")
+    game.mouse.waits = [Refused("pause")]
+    result = run(game)
+    assert game.reloads == 2
+    assert len(result.runs) == 1 and not result.failed
+    assert result.stopped.startswith("Pause was pressed")
+    assert lines[-1] == f"Stopped: {result.stopped}"
+    assert len(game.mouse.asked) == during_the_wait
+
+    result = run(FakeGame(tmp_path))
+    assert (len(result.runs), result.stopped) == (12, None)
+
+
+def _menus_left_open(refusal: str) -> RuntimeError:
+    error = RuntimeError("the pause or load menu may still be open")
+    error.__cause__ = Refused(refusal)
+    return error
+
+
+def test_menus_left_open_after_a_refusal_are_a_failed_run(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[2] = _menus_left_open("in use")
+    result = run(game)
+    assert (len(result.runs), len(result.failed), result.stopped) == (12, 1, None)
+    assert game.mouse.asked == []
+
+
+def test_menus_left_open_after_pause_also_stop_the_experiment(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[2] = _menus_left_open("pause")
+    result = run(game)
+    assert (len(result.runs), len(result.failed)) == (2, 1)
+    assert result.stopped.startswith("Pause was pressed")
+
+
+def test_a_wait_does_not_hide_real_failures(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    menu = RuntimeError("menu")
+    game.fail_on_reload = {1: menu, 2: menu, 3: Refused("in use"), 4: menu}
+    game.mouse.waits = [True]
+    result = run(game)
+    assert "3 failed runs in a row" in result.stopped
+    assert game.reloads == 4
+
+
+def test_ctrl_c_during_the_wait_keeps_the_finished_runs(tmp_path, run, lines) -> None:
+    game = FakeGame(tmp_path)
+    game.fail_on_reload[2] = Refused("in use")
+    game.mouse.waits = [KeyboardInterrupt()]
+    with pytest.raises(KeyboardInterrupt):
+        run(game)
+    assert "continue later" in lines[-1]
+    assert len(exp.read_experiment(tmp_path / "e.jsonl").runs) == 1
+
+
+def test_a_game_that_never_lends_the_mouse_is_refused_first(tmp_path, run) -> None:
+    game = FakeGame(tmp_path)
+    game.mouse.policy = "keyboard_only"
+    with pytest.raises(ValueError, match="keyboard_only"):
+        run(game)
+    assert game.calls == [] and not (tmp_path / "e.jsonl").exists()
 
 
 # --- same chance after a reload ----------------------------------------------

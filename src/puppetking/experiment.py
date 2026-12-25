@@ -10,7 +10,8 @@ Four rules keep the result honest:
 
 - the arms take turns (A, B, B, A, ...), so a change over the night (a slower
   computer, a longer save list) does not fall on one arm only;
-- a failed run is kept, counted, and shown; it is never silently replaced;
+- a failed run is kept, counted, and shown; it is never silently replaced (a run that
+  could not start because the person was using the mouse is not a failure: it waits);
 - the in-game date is checked before every measure;
 - runs that are copies of each other do not count as separate measurements.
 
@@ -68,6 +69,12 @@ STOP_AFTER = 3
 
 RELOAD_SECONDS = (36, 72)
 """Measured range of one ``Game.reload()`` (docs/measured-facts.md, CK3 1.21.1.1)."""
+
+MOUSE_REST = 10
+"""Seconds without any mouse movement before a refused run is tried again.
+
+Longer than the 2 s that a loan asks for: a run needs several loans in a row.
+"""
 
 _BACKUP_FILE = "_guardian_backup/snapshot.json"
 _PROBED_ADVANCE_DAYS = 10  # Game.advance() checks the date by itself above this
@@ -475,6 +482,7 @@ def compare(
     repeat: int = 10,
     vary_start: int = 0,
     path: str | Path | None = None,
+    mouse_wait: float = 30 * 60,
     printer: Callable[[str], None] = print_line,
 ) -> Experiment:
     """Run every arm ``repeat`` times from the starting save and compare them.
@@ -500,8 +508,20 @@ def compare(
     after 3 failed runs in a row or when the game has exited; ``stopped`` then
     says why. ``game.reload()`` borrows the mouse several times per run and
     needs the ``screen`` extra and an English user interface.
+
+    When the mouse is in use, nothing is recorded: the experiment waits until it is
+    free and makes the same run again. It stops if that takes more than
+    ``mouse_wait`` seconds, or as soon as ``Pause`` is pressed during that wait or
+    a loan. A game launched with ``mouse_policy="keyboard_only"`` is refused.
     """
     _check_plan(arms, days, repeat, vary_start)
+    if isinstance(mouse_wait, bool) or not isinstance(mouse_wait, Real) or not mouse_wait >= 0:
+        raise ValueError("mouse_wait must be a number of seconds of at least 0")
+    if getattr(getattr(game, "mouse", None), "policy", None) == "keyboard_only":
+        raise ValueError(
+            'compare reloads the save with the mouse: launch the game with mouse_policy="shared" '
+            'or "autonomous", not "keyboard_only"'
+        )
     if not game.save_name or not game.save_date:
         raise ValueError("compare needs a game started by Game.launch: starting save unknown")
     setup = {
@@ -515,16 +535,40 @@ def compare(
     }
     target = Path(path) if path is not None else _new_file(game.output)
     experiment = _open(target, setup, repeat)
+    paused = False
 
     def one_run(round_index: int, arm: str) -> Run:
         def reload_and_measure() -> _Measured:
-            with game.step(f"{arm}, round {round_index + 1}"):
-                game.reload()
-                _advance(game, start_day)
-                return _prepare_and_measure(game, arms[arm], measure, days)
+            nonlocal paused
+            try:
+                with game.step(f"{arm}, round {round_index + 1}"):
+                    game.reload()
+                    _advance(game, start_day)
+                    return _prepare_and_measure(game, arms[arm], measure, days)
+            except Exception as exc:
+                paused = _pause_pressed(exc)
+                if getattr(exc, "refusal", None) in ("in use", "pause"):
+                    raise _MouseNotLent from exc
+                raise
 
         start_day = round_index * vary_start
-        return _record(round_index, arm, start_day, game.output, reload_and_measure)
+        deadline: float | None = None
+        while True:
+            try:
+                return _record(round_index, arm, start_day, game.output, reload_and_measure)
+            except _MouseNotLent:
+                if paused:
+                    raise _Stop(_PAUSE_REASON) from None
+            if deadline is None:
+                deadline = timing._clock() + mouse_wait
+                printer(
+                    f"{arm}, round {round_index + 1}: the mouse is in use. This run starts again "
+                    f"once the mouse has not moved for {MOUSE_REST} s. Press Pause to stop."
+                )
+            _wait_for_mouse(game, deadline, mouse_wait)
+
+    def stop_reason() -> str | None:
+        return _exit_reason(game) or (_PAUSE_REASON if paused else None)
 
     left = len(_missing_runs(experiment, repeat))
     if left:
@@ -540,7 +584,51 @@ def compare(
                 "(measured on CK3 1.21.1.1), so the runs of one arm should be copies of each "
                 "other: repeat=2 is enough to check it."
             )
-    return _run_all(experiment, repeat, one_run, printer, lambda: _exit_reason(game))
+    return _run_all(experiment, repeat, one_run, printer, stop_reason)
+
+
+_CONTINUE = "call again with the same path to continue"
+_PAUSE_REASON = f"Pause was pressed; {_CONTINUE}"
+
+
+class _MouseNotLent(BaseException):
+    """The run could not be made because the person kept the mouse: not a failed run."""
+
+
+class _Stop(Exception):
+    """The experiment stops before the current run is made; the message says why."""
+
+
+def _pause_pressed(exc: BaseException) -> bool:
+    """Whether ``exc`` comes from a press of ``Pause``, even wrapped in another error."""
+    found: BaseException | None = exc
+    while found is not None:
+        # Not isinstance: importing MouseRefused would load the Windows-only modules.
+        if getattr(found, "refusal", None) == "pause":
+            return True
+        found = found.__cause__ or found.__context__
+    return False
+
+
+def _wait_for_mouse(game: Game, deadline: float, limit: float) -> None:
+    """Return once the mouse is free; raise ``_Stop`` if the experiment must stop."""
+    assert game.mouse is not None  # noqa: S101  it has just refused a loan
+    left = deadline - timing._clock()
+    free = False
+    if left > 0:
+        try:
+            free = game.mouse.wait_until_free(
+                left, MOUSE_REST, stop=lambda: _exit_reason(game) is not None
+            )
+        except Exception as exc:
+            if _pause_pressed(exc):
+                raise _Stop(_PAUSE_REASON) from exc
+            raise
+    if not free:
+        raise _Stop(
+            _exit_reason(game)
+            or f"the mouse was not free long enough within {format_duration(limit)}; {_CONTINUE}"
+        )
 
 
 def compare_launches(
@@ -787,6 +875,10 @@ def _run_all(
                 "the same path or output folder to continue later."
             )
             raise
+        except _Stop as stop:
+            experiment.stopped = str(stop)
+            printer(f"Stopped: {stop}")
+            break
         experiment.runs.append(run)
         _append(experiment.path, run.to_dict())
         printer(_progress(experiment, run, total, len(todo) - index))

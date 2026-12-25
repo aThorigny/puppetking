@@ -104,8 +104,9 @@ class AgentServer:
     def explain(self, exc: BaseException) -> str:
         """Return a short message without personal folders for an exception."""
         known = (PolicyError, SessionError, SaveError)
+        plain = ("PilotError", "WaitTimeout", "MouseRefused")  # by name: they need Windows
         text = str(exc)
-        if not isinstance(exc, known) and type(exc).__name__ not in ("PilotError", "WaitTimeout"):
+        if not isinstance(exc, known) and type(exc).__name__ not in plain:
             text = f"{type(exc).__name__}: {text}"
         return self.clean(text, 1500)
 

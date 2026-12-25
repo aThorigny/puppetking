@@ -7,10 +7,12 @@ import time
 from typing import ClassVar
 
 import pytest
+from experiment_game import FakeGame, read_gold
 
 from puppetking import mouse as mouse_mod
+from puppetking.experiment import compare
 from puppetking.game import PilotError
-from puppetking.mouse import Mouse
+from puppetking.mouse import Mouse, MouseRefused
 
 
 class _FakeHooks:
@@ -403,3 +405,230 @@ def test_loan_scroll_raises_when_loan_expires_between_notches(monkeypatch):
 
     wheel_msgs = [msg for msg in state["messages"] if msg[1] == mouse_mod.WM_MOUSEWHEEL]
     assert len(wheel_msgs) == 1
+
+
+# --- why a loan was refused --------------------------------------------------
+@pytest.fixture
+def lend(monkeypatch):
+    """Build a mouse on a fake clock; ``events`` maps a time to what the person does then."""
+    _FakeHooks.instances.clear()
+    monkeypatch.setattr(_FakeHooks, "initial_last_activity", 0.0)
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    state = _wire_fake_mouse(monkeypatch)
+    now = [1000.0]
+
+    def build(events=None, policy="shared", moving_until=0.0):
+        pending = sorted((events or {}).items())
+
+        def sleep(seconds: float) -> None:
+            now[0] += seconds
+            hooks = _FakeHooks.instances[-1]
+            if now[0] < 1000 + moving_until:
+                hooks.last_activity = now[0]
+            while pending and now[0] >= 1000 + pending[0][0]:
+                pending.pop(0)[1](hooks)
+
+        monkeypatch.setattr(mouse_mod.time, "monotonic", lambda: now[0])
+        monkeypatch.setattr(mouse_mod.time, "sleep", sleep)
+        if moving_until:
+            monkeypatch.setattr(_FakeHooks, "initial_last_activity", 1000.0)
+        notes: list[str] = []
+        lent = Mouse(hwnd=123, policy=policy, log=notes.append)
+        lent.notes, lent.state, lent.now = notes, state, now
+        return lent
+
+    return build
+
+
+def _press_pause(hooks) -> None:  # what the keyboard hook does
+    hooks.aborted = True
+    hooks.active = False
+
+
+def _clicks(lent) -> int:
+    return sum(msg[1] == mouse_mod.WM_LBUTTONDOWN for msg in lent.state["messages"])
+
+
+def test_a_mouse_in_use_says_so(lend):
+    lent = lend(moving_until=100)
+    with pytest.raises(MouseRefused, match="still in use after 30 s") as exc_info:
+        with lent.borrow("click"):
+            pytest.fail("the mouse must not be lent")
+    assert exc_info.value.refusal == "in use"
+    assert isinstance(exc_info.value, PilotError)
+    assert lent.now[0] == pytest.approx(1030, abs=0.1)
+    assert (lent.loan_changes, lent.state["beeps"]) == (0, 0)
+
+
+def test_a_mouse_released_in_time_is_lent(lend):
+    lent = lend(moving_until=10)
+    with lent.borrow("click") as loan:
+        loan.click(5, 5)
+    assert _clicks(lent) == 1
+
+
+def test_keyboard_only_has_its_own_refusal(lend):
+    with pytest.raises(MouseRefused) as exc_info, lend(policy="keyboard_only").borrow("click"):
+        pass
+    assert exc_info.value.refusal == "keyboard_only"
+
+
+@pytest.mark.parametrize(
+    ("at", "moving_until"),
+    [(1.0, 10), (0.5, 0), (2.98, 0)],
+    ids=["while waiting for the mouse", "during the notice", "at the end of the notice"],
+)
+def test_pause_before_the_loan_refuses_it(lend, at, moving_until):
+    lent = lend({at: _press_pause}, moving_until=moving_until)
+    with pytest.raises(MouseRefused, match="refused by user") as exc_info:
+        with lent.borrow("click"):
+            pytest.fail("the mouse must not be lent")
+    assert exc_info.value.refusal == "pause"
+    assert lent.now[0] < 1000 + at + 0.1, "at once"
+
+
+def test_pause_just_before_the_loan_starts_is_not_lost(lend, monkeypatch):
+    lent = lend(policy="autonomous")
+
+    def position():
+        _press_pause(_FakeHooks.instances[-1])
+        return (500, 300)
+
+    monkeypatch.setattr(mouse_mod, "cursor_position", position)
+    with pytest.raises(MouseRefused), lent.borrow("click"):
+        pytest.fail("the mouse must not be lent")
+    assert _FakeHooks.instances[-1].active is False
+
+
+@pytest.mark.parametrize("policy", ["shared", "autonomous"])
+def test_pause_during_a_loan_ends_it(lend, policy):
+    lent = lend(policy=policy)
+    with pytest.raises(MouseRefused, match="Pause") as exc_info:
+        with lent.borrow("click") as loan:
+            loan.click(5, 5)
+            _press_pause(_FakeHooks.instances[-1])
+            loan.click(6, 6)
+    assert exc_info.value.refusal == "pause"
+    assert _clicks(lent) == 1
+    assert lent.state["cursor"] == (500, 300)
+
+
+def test_pause_after_the_last_click_is_not_lost(lend):
+    lent = lend()
+    with pytest.raises(MouseRefused, match="cut by Pause key: click") as exc_info:
+        with lent.borrow("click") as loan:
+            loan.click(5, 5)
+            _press_pause(_FakeHooks.instances[-1])
+    assert exc_info.value.refusal == "pause"
+    assert _clicks(lent) == 1
+    assert lent.state["cursor"] == (500, 300)
+    assert lent.loan_changes == 2
+    assert _FakeHooks.instances[-1].active is False
+
+
+def test_a_mouse_freed_by_pause_during_a_move_is_a_pause(lend, monkeypatch):
+    lent = lend(policy="autonomous")
+    with pytest.raises(MouseRefused) as exc_info:
+        with lent.borrow("click") as loan:
+
+            def moved_by_the_person(x, y):
+                _press_pause(_FakeHooks.instances[-1])
+                lent.state["cursor"] = (1, 1)
+
+            monkeypatch.setattr(mouse_mod, "set_cursor_position", moved_by_the_person)
+            loan.move(5, 5)
+    assert exc_info.value.refusal == "pause"
+    assert "not at expected position" in str(exc_info.value)
+
+
+def test_pause_does_not_hide_another_error(lend):
+    with pytest.raises(ZeroDivisionError), lend().borrow("click"):
+        _press_pause(_FakeHooks.instances[-1])
+        _ = 1 / 0
+
+
+def test_a_loan_that_lasted_too_long_is_not_a_refusal(lend):
+    with pytest.raises(PilotError, match="max_duration") as exc_info:
+        mouse_mod.Loan(123, _FakeHooks(), _set_event()).move(5, 5)
+    assert not isinstance(exc_info.value, MouseRefused)
+
+
+def _set_event() -> threading.Event:
+    event = threading.Event()
+    event.set()
+    return event
+
+
+def test_an_old_pause_does_not_refuse_the_next_loan(lend):
+    lent = lend()
+    with pytest.raises(MouseRefused), lent.borrow("first"):
+        _press_pause(_FakeHooks.instances[-1])
+    with lent.borrow("second") as loan:
+        loan.click(5, 5)
+    assert _clicks(lent) == 1
+
+
+# --- waiting without borrowing -----------------------------------------------
+def test_wait_until_free_waits_for_the_whole_rest(lend):
+    lent = lend(moving_until=60)
+    assert lent.wait_until_free(300, 10) is True
+    assert lent.now[0] == pytest.approx(1070, abs=0.2)
+    assert _FakeHooks.instances[-1].active is False
+    assert (lent.state["messages"], lent.state["beeps"], lent.loan_changes) == ([], 0, 0)
+
+
+def test_wait_until_free_gives_up_after_the_limit(lend):
+    lent = lend(moving_until=1000)
+    assert lent.wait_until_free(300, 10) is False
+    assert lent.now[0] == pytest.approx(1300, abs=0.1)
+
+
+def test_wait_until_free_can_be_stopped(lend):
+    lent = lend(moving_until=1000)
+    assert lent.wait_until_free(300, 10, stop=lambda: lent.now[0] > 1020) is False
+    assert lent.now[0] == pytest.approx(1020, abs=0.1)
+
+
+def test_wait_until_free_stops_at_once_on_pause(lend):
+    lent = lend({5: _press_pause}, moving_until=1000)
+    with pytest.raises(MouseRefused) as exc_info:
+        lent.wait_until_free(300, 10)
+    assert exc_info.value.refusal == "pause"
+    assert lent.now[0] == pytest.approx(1005, abs=0.1)
+
+
+def test_pause_between_the_refusal_and_the_wait_is_not_lost(lend):
+    lent = lend(moving_until=1000)
+    with pytest.raises(MouseRefused), lent.borrow("click"):
+        pass
+    _press_pause(_FakeHooks.instances[-1])
+    with pytest.raises(MouseRefused) as exc_info:
+        lent.wait_until_free(300, 10)
+    assert exc_info.value.refusal == "pause"
+
+
+# --- an experiment with the real mouse class ---------------------------------
+@pytest.mark.parametrize(
+    ("events", "moving_until", "runs", "stopped"),
+    [
+        ({}, 100, 2, None),
+        ({}, 5000, 0, "not free long enough within 30 min"),
+        ({60: _press_pause}, 5000, 0, "Pause was pressed"),
+    ],
+    ids=["in use then free", "in use for too long", "Pause while waiting"],
+)
+def test_an_experiment_waits_for_the_mouse(lend, tmp_path, events, moving_until, runs, stopped):
+    lent = lend(events, moving_until=moving_until)
+    game = FakeGame(tmp_path)
+    game.mouse, reload = lent, game.reload
+
+    def reload_with_the_mouse():
+        with lent.borrow("reload") as loan:
+            loan.click(5, 5)
+        reload()
+
+    game.reload = reload_with_the_mouse
+    result = compare(game, {"a": None, "b": None}, read_gold, days=1, repeat=1)
+    assert (len(result.runs), result.failed) == (runs, ())
+    assert _clicks(lent) == runs
+    assert (stopped in result.stopped) if stopped else result.stopped is None
