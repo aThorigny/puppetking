@@ -44,7 +44,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `ai` | `False` | When `False`, passes `-disable_ai` to `ck3.exe`. |
 | `mods` | `()` | Mod descriptors in `mod/<name>.mod` format (as in `dlc_load.json`, `[T]` CK3 1.21.1.1), written to `enabled_mods` before launch (preserving existing `disabled_dlcs`). After loading, each mod is confirmed by a `<name>|<mod>|Enabled` line in `debug.log`; otherwise `PilotError` is raised naming the missing mod(s), the game is closed, and player files are restored. On exit, an existing `dlc_load.json` is restored, and one created by Puppet King (when the player had none) is moved to `<output>/dlc_load.created.json` (listed under `Removed` in the report). |
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. |
-| `load_timeout` | `600` | Maximum seconds to wait for `Setting idler 'In Game'` in `logs/debug.log`. |
+| `load_timeout` | `600` | Maximum seconds to wait for `Setting idler 'In Game'` in `logs/debug.log`. The launch fails sooner if the game [stays on its main menu](faq.md#why-does-the-game-stay-on-its-main-menu). |
 | `mouse_policy` | `"shared"` | Mouse loan policy: `"shared"`, `"autonomous"`, or `"keyboard_only"`. |
 | `background` | `True` | Captures the current foreground window before launch and attempts to restore it once CK3 takes focus. |
 | `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
@@ -55,7 +55,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 
 The launch is refused when the game and Puppet King would not use the same user folder: a `-userdir=` option that names another folder than the one in use, or `CK3_USER_DIR` set to another folder than the default one without `user_dir` or `-userdir=`. Links are followed and case is ignored.
 
-Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists although the files of that run were put back, or was made by an earlier version, or `PilotError` if a pre-launch safety check fails (including [files left by an earlier run](safety.md#files-left-by-an-earlier-run), and kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
+Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists although the files of that run were put back, or was made by an earlier version, or `PilotError` if a pre-launch safety check fails (including [files left by an earlier run](safety.md#files-left-by-an-earlier-run), and kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, the game stays on its main menu, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
 ### `Game` Attributes
 
