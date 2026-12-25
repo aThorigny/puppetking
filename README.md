@@ -201,8 +201,7 @@ All assumptions about CK3 behavior (launch flags, `debug.log` lines, background 
 
 Where Puppet King is heading, in short:
 
-- 🚀 **Now (v0.3)**: tests without code, an HTML report with step-by-step replay, save reading and checks, value tracking, and finding which mods reproduce an error. The script recorder and the MCP server for AI agents are first versions, still experimental.
-- 🔧 **In progress (v0.4)**: player files that come back even after a sudden stop, right answers when the game's log goes silent, a patch-day safety net, faster runs, repeated and compared experiments, one option for the user folder and for the console key, and the last real-game trials of the experimental parts. Two studies: a session without a game window, and multiplayer detection.
+- 🚀 **Now (v0.4)**: player files that come back even when a script is killed, answers when the game's log goes silent, a check to run after each game update, faster commands, and repeated and compared experiments, on top of the tests without code and the HTML report of v0.3. The script recorder and the MCP server for AI agents are still experimental.
 - 🧭 **Next (v0.5)**: a first test of your own mod in minutes, without writing code, and work on reloading a save in other game languages, if their menus can be read reliably. Two studies come first, and a feature follows only if the measurements allow it: trying every event of a mod, and checking a change without starting the game again.
 - 🔭 **Later**: unattended overnight batches, a ready-to-use GitHub Action, a community examples gallery, a documentation site, and maybe other Paradox games.
 
