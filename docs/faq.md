@@ -63,7 +63,9 @@ If a CK3 patch changes any of those behaviors and breaks Puppet King, please ope
 
 ## What should I do if CK3 or my Python script crashes?
 
-Your original files remain backed up in `<output>/_guardian_backup/`, and Puppet King will refuse to start a new run on the same CK3 user folder, even with another `output` directory, until the backup is restored (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
+Close Crusader Kings III. If only your script was stopped, a second process puts your files back by itself a few seconds later, and `pilot_log.txt` in the output folder says so: see [When Python Is Killed](safety.md#when-python-is-killed).
 
-1. Close Crusader Kings III completely.
+If that process was stopped too, or the computer was, your original files remain backed up in `<output>/_guardian_backup/`, and Puppet King will refuse to start a new run on the same CK3 user folder, even with another `output` directory, until the backup is restored (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
+
+1. Make sure that Crusader Kings III is closed.
 2. Run `python -m puppetking restore "<output>"` to see what would be put back, then the same command with `--apply`. See [Save Safety and Crash Recovery](safety.md#recovery-after-a-crash-or-interrupted-script).
