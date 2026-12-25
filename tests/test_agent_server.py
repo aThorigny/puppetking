@@ -483,6 +483,7 @@ def test_files_come_back_when_the_client_is_killed(tmp_path, user_dir):
         ["--save", "PK_*", "--output", "OUT", "--allow-command", "quit"],
         ["--save", "PK_*", "--output", "OUT", "--max-days", "0"],
         ["--save", "PK_*", "--output", "OUT", "--option=-userdir=OTHER/"],
+        ["--save", "PK_*", "--output", "OUT", "--user-dir", "OTHER"],
     ],
 )
 def test_bad_options_stop_the_server(tmp_path, user_dir, arguments, capsys):
@@ -500,13 +501,15 @@ def test_options_reach_the_policy(tmp_path):
         parser.parse_args(
             ["--save", "A", "--save", "B", "--output", str(tmp_path), "--mod", "mod/a.mod",
              "--allow-command", "add_trait", "--mouse", "shared", "--max-days", "10",
-             "--option=-userdir=C:/x/", "--console-scancode", "0x2B"]
+             "--option=-userdir=C:/x/", "--console-scancode", "0x2B",
+             "--user-dir", str(tmp_path / "user")]
         )  # fmt: skip
     )
     assert policy.saves == ("A", "B") and policy.mods == ("mod/a.mod",)
     assert "add_trait" in policy.commands and "effect" in policy.commands
     assert policy.mouse_allowed and policy.max_days == 10 and policy.console_scancode == 0x2B
     assert policy.game_options == ("-userdir=C:/x/",)
+    assert policy.user_dir == tmp_path / "user"
 
 
 def test_userdir_option_must_be_the_protected_folder(tmp_path, user_dir):
@@ -515,5 +518,18 @@ def test_userdir_option_must_be_the_protected_folder(tmp_path, user_dir):
 
     server_mod.check_user_dir(policy(f"-userdir={user_dir}/"), user_dir)
     server_mod.check_user_dir(policy("-debug_mode"), user_dir)
-    with pytest.raises(server_mod.PolicyError, match="CK3_USER_DIR"):
+    with pytest.raises(server_mod.PolicyError, match="--user-dir"):
         server_mod.check_user_dir(policy(f"-userdir={tmp_path / 'other'}/"), user_dir)
+
+
+def test_user_dir_must_be_the_protected_folder(tmp_path, user_dir):
+    def policy(folder, *options):
+        return Policy(
+            output=tmp_path / "out", saves=("PK_*",), game_options=options, user_dir=folder
+        )
+
+    server_mod.check_user_dir(policy(user_dir), user_dir)
+    with pytest.raises(server_mod.PolicyError, match="Puppet King protects"):
+        server_mod.check_user_dir(policy(tmp_path), user_dir)
+    with pytest.raises(server_mod.PolicyError, match="cannot be used together"):
+        server_mod.check_user_dir(policy(user_dir, f"-userdir={user_dir}/"), user_dir)

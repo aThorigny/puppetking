@@ -39,6 +39,7 @@ class Header:
     version: str = ""
     day: str = ""
     finished: bool = True
+    user_dir: str | None = None
 
 
 @dataclass(frozen=True)
@@ -195,6 +196,8 @@ def _render_python(path: Path, header: Header, items: Sequence[Item]) -> str:
         arguments.append(f"mods={header.mods!r}")
     if header.ai:
         arguments.append("ai=True")
+    if header.user_dir is not None:
+        arguments.append(f"user_dir={header.user_dir!r}")
     out += ["", "from puppetking import Game", ""]
     out.append(f"with Game.launch({', '.join(arguments)}) as game:")
     body = _body(lines, lambda step: [f"game.{step.action}({step.value!r})"])

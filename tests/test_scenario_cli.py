@@ -14,6 +14,7 @@ from scenario_fakes import FakeGame, fixture_save
 
 import puppetking.scenario_cli as cli
 from puppetking.guardian import Report
+from puppetking.user_folder import UserFolderError, choose_user_folder
 
 PASSING = """\
 name = "Gold event"
@@ -42,9 +43,16 @@ class Launcher:
         self.fail_on: dict[str, BaseException] = {}
         self.exit_code: int | None = None
 
-    def launch(self, save, *, output, ai, mods, options, series):
+    def launch(self, save, *, output, ai, mods, options, series, user_dir):
         self.launches.append(
-            {"save": save, "output": output, "ai": ai, "mods": mods, "options": options}
+            {
+                "save": save,
+                "output": output,
+                "ai": ai,
+                "mods": mods,
+                "options": options,
+                "user_dir": user_dir,
+            }
         )
         assert series.current_scenario is not None
         if self.launch_error is not None:
@@ -76,7 +84,10 @@ def launcher(tmp_path, monkeypatch) -> Launcher:
     fake = Launcher()
     module = types.ModuleType("puppetking.game")
     module.Game = fake
-    module.find_user_dir = lambda: user_dir
+    module.PilotError = UserFolderError
+    module.launch_user_dir = lambda wanted, options: choose_user_folder(
+        wanted, options, find=lambda: user_dir, default=lambda: user_dir
+    )
     monkeypatch.setitem(sys.modules, "puppetking.game", module)
     monkeypatch.setattr(cli, "missing_screen_modules", list)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
@@ -98,7 +109,7 @@ def _run(*paths: str, **kwargs) -> tuple[int, str, str]:
 
 
 def test_a_passing_scenario(launcher, tmp_path):
-    code, out, err = _run(_write("gold", PASSING), options=["-userdir=C:/x/"])
+    code, out, err = _run(_write("gold", PASSING), options=["-debug_mode"])
     assert (code, err) == (0, "")
     folder = Path("puppetking-results") / "gold"
     assert launcher.launches == [
@@ -107,7 +118,8 @@ def test_a_passing_scenario(launcher, tmp_path):
             "output": folder,
             "ai": False,
             "mods": ("mod/my_mod.mod",),
-            "options": ("-userdir=C:/x/",),
+            "options": ("-debug_mode",),
+            "user_dir": None,
         }
     ]
     assert launcher.games[0].closed == 1
@@ -260,6 +272,7 @@ def test_command_line(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "run_files", fake_run_files)
     command = "run a.ck3test.toml b --save s --option=-x --no-failure-save --check --output o"
+    command += " --user-dir u"
     assert main.main(command.split()) == 7
     assert seen == {
         "paths": ["a.ck3test.toml", "b"],
@@ -269,6 +282,7 @@ def test_command_line(monkeypatch, capsys):
         "series_name": "scenarios",
         "check_only": True,
         "failure_save": False,
+        "user_dir": "u",
     }
 
     def interrupted(paths, **kwargs):
@@ -306,3 +320,19 @@ def test_report_says_from_which_step_debug_log_was_silent(launcher, monkeypatch)
     report = Path("puppetking-results/gold/report.md").read_text(encoding="utf-8")
     (line,) = [line for line in report.splitlines() if line.startswith("- debug.log: ")]
     assert line.startswith("- debug.log: silent from `step 3: run observe` to the end.")
+
+
+def test_the_chosen_user_folder_is_used(launcher, tmp_path):
+    other = (tmp_path / "user").rename(tmp_path / "other")
+    (tmp_path / "user").mkdir()
+    file = _write("gold", PASSING)
+    assert _run(file)[0] == cli.EXIT_INVALID  # the save is not in the usual folder
+    assert _run(file, user_dir=str(other))[0] == 0
+    assert [launch["user_dir"] for launch in launcher.launches] == [str(other)]
+
+
+@pytest.mark.parametrize("kwargs", [{"user_dir": "missing"}, {"options": ["-userdir=x/"]}])
+def test_a_user_folder_that_cannot_be_used_launches_nothing(launcher, kwargs):
+    code, _, err = _run(_write("gold", PASSING), **kwargs)
+    assert code == cli.EXIT_INVALID and "The game was not launched" in err
+    assert launcher.launches == []

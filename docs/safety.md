@@ -12,6 +12,7 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
 5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup. The message gives the command that restores it.
 6. **`save games` cannot be opened**, for example a link to a drive that is not connected: `Guardian.protect()` raises `NotADirectoryError`, because it could not tell your saves from those of the run afterwards.
+7. **The game would use another user folder**: a `-userdir=` option, or `CK3_USER_DIR`, names a folder that the game and Puppet King would not share, or the folder does not exist. The game would then write in a folder that is not backed up: with `CK3_USER_DIR` alone, that is your own one in Documents, because the game does not read this variable. See [Running Tests on a Separate Copy of the Game](#running-tests-on-a-separate-copy-of-the-game).
 
 ## Console Commands That Write a Save
 
@@ -108,6 +109,7 @@ You can also do it from Python:
 ```python
 from puppetking import Guardian, find_user_dir
 
+# With user_dir=, give that folder instead of find_user_dir().
 guardian = Guardian.resume(find_user_dir(), r"<output>\_guardian_backup")
 with guardian.locked():
     report = guardian.restore(r"<output>")
@@ -134,8 +136,8 @@ If `dlc_load.json` was absent before launch and created during the interrupted r
 To keep automated runs completely separate from your Steam installation and personal user folder, you can run them against a separate copy of the game:
 
 1. Copy the game installation folder to another location (this is a manual copy; Puppet King does not copy the game for you).
-2. Set `CK3_EXE` to the copy's `ck3.exe` and `CK3_USER_DIR` to a dedicated test user directory.
-3. Pass `--ck3-option=-userdir=<that same folder>/` (with a trailing slash): CK3 stores saves, settings, logs, and mods in that directory (`[T]` CK3 1.21.1.1, Windows 11; the form without a trailing slash is not measured `[?]`). `CK3_USER_DIR` and `-userdir=` must point to the **same** folder, otherwise Puppet King looks for the save and `debug.log` in the wrong place (only the [MCP server](mcp.md) checks that they match).
+2. Set `CK3_EXE` to the copy's `ck3.exe`, and create a folder for the test user files.
+3. Give that folder to each launch: `user_dir=` in `Game.launch()` and `check_load()`, `--user-dir` for the `run`, `record`, and `mcp` commands, or `--ck3-user-dir` with pytest. The game then stores saves, settings, logs, and mods there (`-userdir=<folder>/`, `[T]` CK3 1.21.1.1, Windows 11), and Puppet King reads, backs up, and restores the same folder.
 4. Do not rely on `userdir.txt`: a `userdir.txt` file placed next to `ck3.exe` or at the game root directory is ignored (`[T]` CK3 1.21.1.1, Windows 11).
 5. To create a clean test save, launch the copy once with `-userdir=<that same folder>/ -skip -bookmark=<bookmark> -play=<title>` (without `-userdir=`, the game uses your normal user directory) (starts a new game without the main menu, `[T]` CK3 1.21.1.1, Windows 11), then save the game.
 
@@ -146,12 +148,12 @@ $env:CK3_EXE = "C:/ck3-test/game/binaries/ck3.exe"
 ```
 
 ```powershell
-$env:CK3_USER_DIR = "C:/ck3-test/user"
+python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-user-dir C:/ck3-test/user
 ```
 
-```powershell
-python -m pytest --run-game --ck3-save MyMod_Test_1066_09_15 --ck3-option=-userdir=C:/ck3-test/user/
-```
+You can also pass `-userdir=<folder>/` as a game option and set `CK3_USER_DIR` to the same folder. One without the other is refused before the launch, unless it names the folder in Documents.
+
+To [recover after a crash](#recovery-after-a-crash-or-interrupted-script), name the folder too: `python -m puppetking restore "<output>" --user-dir C:/ck3-test/user`.
 
 ## Cleaning Old Runs
 

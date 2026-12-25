@@ -27,11 +27,12 @@ from .game import (
     _undo_launch,
     _write_mod_list,
     find_exe,
-    find_user_dir,
     is_game_running,
+    launch_user_dir,
 )
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .system_tool import system_tool
+from .user_folder import refuse_two_folders
 
 _HISTORY_DONE_MARKER = "Completed running through post-history."
 
@@ -145,26 +146,21 @@ def check_load(
     """Launch CK3 without a window, wait for it to finish history and exit, and report results.
 
     With ``user_dir``, the game runs with ``-userdir=<user_dir>/`` and that folder is used
-    instead of the player's one.
+    instead of the player's one. The launch is refused when the game and Puppet King would use
+    two different folders.
     """
     options_tuple = tuple(options)
     for opt in options_tuple:
         if opt.lower().startswith("-loadsave"):
             raise ValueError(f"check_load never loads a save; refusing option {opt!r}")
-        if user_dir is not None and opt.lower().startswith("-userdir"):
-            raise ValueError(f"user_dir and option {opt!r} cannot be used together")
+    refuse_two_folders(user_dir, options_tuple)
     if is_game_running():
         raise PilotError(
             "CK3 is already running: refusing to start a second instance "
             "(active player session?)."
         )
     exe = find_exe()
-    if user_dir is None:
-        user_dir = find_user_dir()
-    else:
-        user_dir = Path(user_dir).resolve()
-        # The trailing slash is part of the measured form [T] (CK3 1.21.1.1).
-        options_tuple = (f"-userdir={user_dir.as_posix()}/", *options_tuple)
+    user_dir, options_tuple = launch_user_dir(user_dir, options_tuple)
     output_path = Path(output).resolve()
     save_games_dir = (user_dir / "save games").resolve()
     if output_path == save_games_dir or save_games_dir in output_path.parents:

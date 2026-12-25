@@ -55,3 +55,10 @@ def watchers(monkeypatch) -> list[FakeWatcher]:
 
     monkeypatch.setattr("puppetking.restore_watch.start", start)
     return started
+
+
+@pytest.fixture(autouse=True)
+def _default_user_dir(request, monkeypatch):
+    """Ignore the CK3_USER_DIR of this computer, except in the tests that launch the game."""
+    if request.node.get_closest_marker("game") is None:
+        monkeypatch.delenv("CK3_USER_DIR", raising=False)

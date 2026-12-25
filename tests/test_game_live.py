@@ -28,7 +28,8 @@ from typing import Any
 
 import pytest
 
-from puppetking import Game, Guardian, find_exe, find_user_dir, save_date
+from puppetking import Game, Guardian, find_exe, save_date
+from puppetking.game import launch_user_dir
 from puppetking.dates import add_days, to_days
 from puppetking.keys import user32
 
@@ -120,9 +121,14 @@ class Session:
 
 
 @pytest.fixture(scope="module")
-def session(request: pytest.FixtureRequest, ck3_save: str) -> Iterator[Session]:
+def session(
+    request: pytest.FixtureRequest,
+    ck3_save: str,
+    ck3_user_dir: Path | None,
+    ck3_options: tuple[str, ...],
+) -> Iterator[Session]:
     """Fingerprint the player files, then launch the game through the plugin fixture."""
-    user_dir = find_user_dir()
+    user_dir, _ = launch_user_dir(ck3_user_dir, ck3_options)
     loaded_save = user_dir / "save games" / f"{ck3_save}.ck3"
     player_files = _player_files(user_dir, loaded_save)
     stamp = time.strftime("%Y%m%d-%H%M%S")

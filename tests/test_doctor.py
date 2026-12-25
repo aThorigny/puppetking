@@ -123,3 +123,22 @@ def test_doctor_says_once_when_the_version_was_never_measured(
     lines = [line for line in buf.getvalue().splitlines() if "CK3 version" in line]
     assert lines == [f"[{status:<7}] CK3 version: {detail}"]
     assert buf.getvalue().count("never measured") == (status == "NOTICE")
+
+
+@pytest.mark.parametrize("same", [False, True])
+def test_doctor_reports_a_folder_the_game_would_not_use(tmp_path, monkeypatch, same):
+    usual, other = tmp_path / "usual", tmp_path / "other"
+    usual.mkdir()
+    other.mkdir()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: usual)
+    monkeypatch.setattr(game_mod, "find_exe", lambda: tmp_path / "binaries" / "ck3.exe")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setenv("CK3_USER_DIR", str(usual if same else other))
+    buf = io.StringIO()
+    cli_mod.run_doctor(out=buf)
+    lines = [line for line in buf.getvalue().splitlines() if "CK3_USER_DIR" in line]
+    if same:
+        assert lines == []
+    else:
+        assert len(lines) == 1 and lines[0].startswith("[NOTICE ]")
+        assert str(usual) in lines[0] and str(other) in lines[0] and "--user-dir" in lines[0]

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import puppetking
+from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
 from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
@@ -39,7 +40,7 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, P
     _write(exe, "")
     output = tmp_path / "out"
     monkeypatch.setattr(load_check_mod, "find_exe", lambda: exe)
-    monkeypatch.setattr(load_check_mod, "find_user_dir", lambda: user_dir)
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setattr(load_check_mod, "is_game_running", lambda: False)
     clock = [0.0]  # fake clock: sleeping advances it, so polling loops end at once
 
@@ -629,3 +630,26 @@ def test_check_load_timeout_has_its_own_error(tmp_path, monkeypatch):
     _patch_popen(monkeypatch, user_dir=user_dir, timeout_once=True)
     with pytest.raises(load_check_mod.LoadTimeout, match="player files restored"):
         check_load(output=output, timeout=1)
+
+
+@pytest.mark.parametrize("variable", [False, True])
+def test_check_load_refuses_a_folder_the_game_would_not_use(tmp_path, monkeypatch, variable):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+    other = tmp_path / "other"
+    other.mkdir()
+    if variable:
+        monkeypatch.setenv("CK3_USER_DIR", str(other))
+    options = () if variable else (f"-userdir={other}/",)
+    with pytest.raises(PilotError) as caught:
+        check_load(output=output, options=options)
+    assert str(other) in str(caught.value) and str(user_dir) in str(caught.value)
+    assert calls == [] and not output.exists()
+
+
+def test_check_load_refuses_a_missing_user_dir(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir)
+    with pytest.raises(PilotError, match="not found"):
+        check_load(output=output, user_dir=tmp_path / "missing")
+    assert calls == [] and not (tmp_path / "missing").exists()

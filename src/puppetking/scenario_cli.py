@@ -109,6 +109,7 @@ def run_files(
     series_name: str = DEFAULT_SERIES,
     check_only: bool = False,
     failure_save: bool = True,
+    user_dir: str | Path | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -133,14 +134,18 @@ def run_files(
             out.write(f"OK {scenario.path}: {len(scenario.steps)} step(s)\n")
         return 0
 
-    from .game import Game, find_user_dir
+    from .game import Game, PilotError, launch_user_dir
 
-    user_dir = find_user_dir()
+    try:
+        folder_in_use, _ = launch_user_dir(user_dir, options)
+    except (PilotError, ValueError) as exc:
+        err.write(f"{exc}\nThe game was not launched.\n")
+        return EXIT_INVALID
     ready = True
     for scenario in scenarios:
         missing = missing_screen_modules() if scenario.screen_line is not None else []
         try:
-            check_setup(scenario, user_dir, save=save, missing_screen=missing)
+            check_setup(scenario, folder_in_use, save=save, missing_screen=missing)
         except ScenarioFileError as exc:
             err.write(f"{exc}\n")
             ready = False
@@ -158,7 +163,9 @@ def run_files(
         series_name, scenarios=names, output=root, printer=lambda line: _write_line(out, line)
     ) as series:
         for scenario, name, folder in zip(scenarios, names, folders, strict=True):
-            runner = _Runner(scenario, root / folder, save or scenario.save or "", options, out)
+            runner = _Runner(
+                scenario, root / folder, save or scenario.save or "", options, out, user_dir
+            )
             try:
                 with series.scenario(name):
                     runner.run(Game, series, failure_save=failure_save)
@@ -211,12 +218,14 @@ class _Runner:
         save: str,
         options: Sequence[str],
         out: TextIO,
+        user_dir: str | Path | None = None,
     ) -> None:
         self.scenario = scenario
         self.output = output
         self.out = out
         self.save = save
         self.options = tuple(options)
+        self.user_dir = user_dir
         self.info = RunInfo(
             puppetking_version=__version__, save=save, start_date=None, end_date=None
         )
@@ -236,6 +245,7 @@ class _Runner:
                     mods=self.scenario.mods,
                     options=self.options,
                     series=series,
+                    user_dir=self.user_dir,
                 )
             except Exception as exc:
                 self.info.launch_error = f"{type(exc).__name__}: {exc}"

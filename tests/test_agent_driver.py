@@ -15,7 +15,7 @@ from puppetking import keys as keys_mod  # noqa: E402
 from puppetking.agent import driver  # noqa: E402
 from puppetking.agent import keeper as keeper_mod  # noqa: E402
 from puppetking.agent.driver import GameBackend  # noqa: E402
-from puppetking.agent.policy import Policy  # noqa: E402
+from puppetking.agent.policy import Policy, PolicyError  # noqa: E402
 from puppetking.agent.session import AgentSession, SessionError  # noqa: E402
 from puppetking.system_tool import system_tool  # noqa: E402
 
@@ -95,7 +95,7 @@ def machine(tmp_path, monkeypatch):
             state.exit, state.started = 0, False
         return SimpleNamespace(stdout="", returncode=0)
 
-    monkeypatch.setenv("CK3_USER_DIR", str(user_dir))
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
     monkeypatch.setenv("CK3_EXE", str(tmp_path / "ck3.exe"))
     fake_subprocess = SimpleNamespace(
         Popen=popen, run=run, TimeoutExpired=game_mod.subprocess.TimeoutExpired
@@ -114,9 +114,9 @@ def machine(tmp_path, monkeypatch):
 def session(tmp_path, machine):
     before = player_files(machine.user_dir)
     policy = Policy(
-        output=tmp_path / "out", saves=("PK_*",), game_options=("-userdir=X/",), mods=()
+        output=tmp_path / "out", saves=("PK_*",), game_options=("-debug_x",), mods=()
     )
-    session = AgentSession(policy, GameBackend())
+    session = AgentSession(policy, GameBackend(policy))
     session.start()
     yield session
     session.shutdown(20)
@@ -136,7 +136,7 @@ def test_a_session_with_the_real_game_class(session, machine, watchers):
     result = finish(session.launch(START, False, ()))
     assert result["date"] == "1066.9.15"
     assert f"-loadsave={START}" in machine.args and "-disable_ai" in machine.args
-    assert machine.args[-1] == "-userdir=X/"
+    assert machine.args[-1] == "-debug_x"
     game = session.game
     assert isinstance(game, driver.AgentGame) and game.mouse.policy == "keyboard_only"
 
@@ -208,4 +208,27 @@ def test_a_running_game_is_refused(session, monkeypatch):
     monkeypatch.setattr(driver, "is_game_running", lambda: True)
     with pytest.raises(SessionError, match="already running"):
         finish(session.launch(START, False, ()))
-    assert GameBackend().is_running()
+    assert GameBackend(session.policy).is_running()
+
+
+def test_the_chosen_user_folder_is_used_everywhere(tmp_path, machine, monkeypatch):
+    other = tmp_path / "usual"
+    other.mkdir()
+    policy = Policy(output=tmp_path / "out", saves=("PK_*",), user_dir=machine.user_dir)
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: other)
+    backend = GameBackend(policy)
+    assert backend.user_dir() == machine.user_dir
+    session = AgentSession(policy, backend)
+    session.start()
+    try:
+        finish(session.launch(START, False, ()))
+        assert f"-userdir={machine.user_dir.as_posix()}/" in machine.args
+        assert session.game.guardian.user_dir == machine.user_dir
+    finally:
+        session.shutdown(20)
+
+
+def test_a_folder_that_the_game_would_not_use_is_refused(tmp_path, machine, monkeypatch):
+    monkeypatch.setenv("CK3_USER_DIR", str(tmp_path))
+    with pytest.raises(PolicyError, match="--user-dir"):
+        GameBackend(Policy(output=tmp_path / "out", saves=("PK_*",)))

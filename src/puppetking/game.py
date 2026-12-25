@@ -39,6 +39,7 @@ from .save import _HEADER_RE
 from .console_rules import can_be_typed
 from .status import _append_log
 from .system_tool import system_tool
+from .user_folder import UserFolderError, choose_user_folder, refuse_two_folders
 
 if TYPE_CHECKING:
     from .cleanup import CleanupPolicy
@@ -292,12 +293,33 @@ def _known_documents_dir() -> Path:
     return Path.home() / "Documents"
 
 
+def default_user_dir() -> Path:
+    """Return the CK3 user directory in Documents: the one of a game without ``-userdir=``."""
+    return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
+
+
 def find_user_dir() -> Path:
     """Locate the CK3 user directory via ``CK3_USER_DIR`` or Windows Known Folder."""
     env_dir = os.environ.get("CK3_USER_DIR")
     if env_dir:
         return Path(env_dir)
-    return _known_documents_dir() / "Paradox Interactive" / "Crusader Kings III"
+    return default_user_dir()
+
+
+def launch_user_dir(
+    user_dir: str | Path | None = None, options: Iterable[str] = ()
+) -> tuple[Path, tuple[str, ...]]:
+    """Return the user directory of a launch, and the options that make the game use it.
+
+    Raises ``ValueError`` when ``user_dir`` and ``options`` contradict each other, or
+    ``PilotError`` when the game would use another directory or when it does not exist.
+    """
+    try:
+        return choose_user_folder(
+            user_dir, options, find=find_user_dir, default=default_user_dir
+        )
+    except UserFolderError as exc:
+        raise PilotError(str(exc)) from None
 
 
 def detect_ocr_language(user_dir: Path) -> str:
@@ -642,6 +664,7 @@ class Game:
         ocr_language: str = "auto",
         series: Series | None = None,
         cleanup: CleanupPolicy | None = None,
+        user_dir: str | Path | None = None,
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
 
@@ -654,18 +677,25 @@ class Game:
 
         When ``cleanup`` is given, files of old runs are deleted from ``output``
         before the launch. A cleanup that fails is logged and never stops the run.
+
+        With ``user_dir``, an existing folder, the game runs with ``-userdir=<user_dir>/``
+        and Puppet King reads, backs up and restores that folder. The launch is refused when
+        the game and Puppet King would use two different ones.
         """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
                 f"unknown mouse policy: {mouse_policy!r} (expected: {', '.join(mouse.POLICIES)})"
             )
         _validate_console_scancode(console_scancode)
+        options = tuple(options)
+        refuse_two_folders(user_dir, options)
         if is_game_running():
             raise PilotError(
                 "CK3 is already running: refusing to start a second instance "
                 "(active player session?)."
             )
-        exe, user_dir = find_exe(), find_user_dir()
+        exe = find_exe()
+        user_dir, options = launch_user_dir(user_dir, options)
         save_file = user_dir / "save games" / f"{save}.ck3"
         if not save_file.is_file():
             raise PilotError(f"save file not found: {save_file}")
@@ -724,7 +754,7 @@ class Game:
         args = [str(exe), "-gdpr-compliant", "-debug_mode", f"-loadsave={save}"]
         if not ai:
             args.append("-disable_ai")
-        args += list(options)
+        args += options
         debug_log = DebugLog(user_dir / "logs" / "debug.log")
         error_log = error_log_probe.ErrorLog(user_dir / "logs" / "error.log")
         watcher = None

@@ -39,3 +39,18 @@ def test_main_help_says_where_to_start(capsys):
     text = _help(capsys)
     assert "Start with 'doctor'" in text
     assert all(re.search(rf"^    {command}\b", text, re.MULTILINE) for command in COMMANDS)
+
+
+@pytest.mark.parametrize("command", ["run", "record", "mcp", "restore"])
+def test_the_user_folder_has_one_option_name(command, capsys):
+    if command == "mcp":
+        pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra")
+    assert "--user-dir FOLDER" in _help(capsys, command)
+
+
+@pytest.mark.parametrize("argv", [["run", "a"], ["record", "a.py", "--save", "s"]])
+def test_an_empty_user_folder_is_refused(argv, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.main([*argv, "--user-dir", ""])
+    assert stop.value.code == 2
+    assert "the folder is empty" in capsys.readouterr().err

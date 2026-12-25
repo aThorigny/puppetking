@@ -99,7 +99,7 @@ Pour contribuer ou lancer les tests, clonez plutôt le dépôt et suivez [`CONTR
    python -m puppetking doctor
    ```
 
-   Assurez-vous que `ck3.exe` et le dossier utilisateur CK3 affichent `[OK]` (définissez `CK3_EXE` ou `CK3_USER_DIR` si besoin).
+   Assurez-vous que `ck3.exe` et le dossier utilisateur CK3 affichent `[OK]` (définissez `CK3_EXE` si besoin ; pour un autre dossier utilisateur, voir [Running Tests on a Separate Copy of the Game](docs/safety.md#running-tests-on-a-separate-copy-of-the-game)).
 
 2. **Préparez une sauvegarde non Ironman** : vérifiez que CK3 est fermé et choisissez une sauvegarde non Ironman dans votre dossier `save games`.
 
