@@ -207,6 +207,13 @@ def test_player_files_go_through_the_guardian(session):
     assert "Save made while recording" in session.out.getvalue()
 
 
+def test_the_chosen_console_key_is_used_and_kept_in_a_script(session):
+    session.target = session.tmp_path / "gold.py"
+    assert session.record("observe", console_scancode=0x2B) == 0
+    assert session.launches[0]["console_scancode"] == 0x2B
+    assert "console_scancode=0x2b" in session.text
+
+
 def test_the_chosen_user_folder_is_followed_and_kept_in_a_script(session):
     session.target = session.tmp_path / "gold.py"
     usual, session.user_dir = session.user_dir, session.user_dir.rename(session.tmp_path / "other")
@@ -431,6 +438,7 @@ def test_command_line(monkeypatch, capsys):
                 "output": "puppetking-results",
                 "overwrite": True,
                 "user_dir": "u",
+                "console_scancode": 0x29,
             },
         )
     ]

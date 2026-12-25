@@ -110,12 +110,14 @@ class FakeGame:
 
     @classmethod
     def launch(
-        cls, save, *, output, mods=(), options=(), series=None, cleanup=None, user_dir=None
+        cls, save, *, output, mods=(), options=(), series=None, cleanup=None, user_dir=None,
+        console_scancode=0x29,
     ):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         cls.series = series
         cls.cleanup = cleanup
         cls.wanted_user_dir = user_dir
+        cls.console_scancode = console_scancode
         cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
@@ -390,6 +392,18 @@ def test_fixture_value(ck3_options):
         "--ck3-option=-debug_mode",
     )
     result.assert_outcomes(passed=1)
+    assert fake_game == []
+
+
+def test_console_scancode_option(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    for given, used in {"0x2B": 0x2B, "43": 43, "0x29": 0x29}.items():
+        run("--run-game", "--ck3-save", "s", "--ck3-console-scancode", given)
+        assert FakeGame.console_scancode == used
+    fake_game.clear()
+    for wrong in ("0x80", "0", "key"):
+        result = run("--run-game", "--ck3-save", "s", "--ck3-console-scancode", wrong)
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert fake_game == []
 
 

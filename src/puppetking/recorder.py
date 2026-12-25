@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from . import __version__, dates
+from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .debug_log import LogTimeout
 from .recording import (
     HistoryFollower,
@@ -312,6 +313,7 @@ def record(
     output: str | Path = DEFAULT_OUTPUT,
     overwrite: bool = False,
     user_dir: str | Path | None = None,
+    console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -351,6 +353,7 @@ def record(
         day=time.strftime("%Y-%m-%d"),
         finished=False,
         user_dir=None if user_dir is None else folder_in_use.as_posix(),
+        console_scancode=console_scancode,
     )
     _say(out, "Starting the game. Wait for the message that says you can type.")
     history = HistoryFollower(folder_in_use / "console_history.txt")
@@ -364,6 +367,7 @@ def record(
                 options=tuple(options),
                 background=False,
                 user_dir=user_dir,
+                console_scancode=console_scancode,
             )
         except Exception as exc:  # noqa: BLE001 - shown to the person, nothing to record
             err.write(f"The game did not start: {exc}\n")

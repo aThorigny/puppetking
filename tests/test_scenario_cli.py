@@ -43,7 +43,7 @@ class Launcher:
         self.fail_on: dict[str, BaseException] = {}
         self.exit_code: int | None = None
 
-    def launch(self, save, *, output, ai, mods, options, series, user_dir):
+    def launch(self, save, *, output, ai, mods, options, series, user_dir, console_scancode):
         self.launches.append(
             {
                 "save": save,
@@ -52,6 +52,7 @@ class Launcher:
                 "mods": mods,
                 "options": options,
                 "user_dir": user_dir,
+                "console_scancode": console_scancode,
             }
         )
         assert series.current_scenario is not None
@@ -120,6 +121,7 @@ def test_a_passing_scenario(launcher, tmp_path):
             "mods": ("mod/my_mod.mod",),
             "options": ("-debug_mode",),
             "user_dir": None,
+            "console_scancode": 0x29,
         }
     ]
     assert launcher.games[0].closed == 1
@@ -272,7 +274,7 @@ def test_command_line(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "run_files", fake_run_files)
     command = "run a.ck3test.toml b --save s --option=-x --no-failure-save --check --output o"
-    command += " --user-dir u"
+    command += " --user-dir u --console-scancode 43"
     assert main.main(command.split()) == 7
     assert seen == {
         "paths": ["a.ck3test.toml", "b"],
@@ -283,6 +285,7 @@ def test_command_line(monkeypatch, capsys):
         "check_only": True,
         "failure_save": False,
         "user_dir": "u",
+        "console_scancode": 43,
     }
 
     def interrupted(paths, **kwargs):
@@ -336,3 +339,8 @@ def test_a_user_folder_that_cannot_be_used_launches_nothing(launcher, kwargs):
     code, _, err = _run(_write("gold", PASSING), **kwargs)
     assert code == cli.EXIT_INVALID and "The game was not launched" in err
     assert launcher.launches == []
+
+
+def test_the_chosen_console_key_is_used(launcher):
+    assert _run(_write("gold", PASSING), console_scancode=0x2B)[0] == 0
+    assert launcher.launches[0]["console_scancode"] == 0x2B
