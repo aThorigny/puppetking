@@ -886,6 +886,236 @@ def _ck3_like_history(hist: Path, typed: list[str], mtime: list[int]):
     return _on_enter
 
 
+_LINE_CHECK = 'effect debug_log = "puppetking line 1"'
+
+
+class _ConsoleLine:
+    """A console whose line keeps what is typed until Backspace or Enter, as in CK3.
+
+    The console key adds a character when it opens the console and when it closes it.
+    ``receive`` says what the game makes of a line: ``None`` when Enter is lost.
+    """
+
+    def __init__(self, hist: Path):
+        self.hist = hist
+        self.line = ""
+        self.sent: list[str] = []
+        self.backspaces: list[int] = []
+        self.receive = lambda line: line
+        self._count = 0
+        self._mtime = 1_700_000_000_000_000_000
+
+    def key(self, sc: int) -> None:
+        if sc == game_mod.keys.SC_BACKSPACE:
+            self.line = self.line[:-1]
+            self._count += 1
+        elif sc == game_mod.keys.SC_ENTER:
+            self.sent.append(self.line)
+            received = self.receive(self.line)
+            if received is not None:
+                self.line = ""
+                self._write(received)
+        else:
+            self.line += "²"
+
+    def text(self, s: str) -> None:
+        self.backspaces.append(self._count)
+        self._count = 0
+        self.line += s
+
+    def _write(self, line: str) -> None:
+        with self.hist.open("a", encoding="utf-8") as f:
+            f.write(f"{line}\n")
+        self._mtime += 1_000_000_000
+        os.utime(self.hist, ns=(self._mtime, self._mtime))
+
+
+def _game_with_console_line(tmp_path, monkeypatch) -> tuple[Game, _ConsoleLine]:
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "console_history.txt", "")
+    _write(tmp_path / "debug.log", "")
+    orig_sleep = time.sleep
+    monkeypatch.setattr(game_mod.time, "sleep", lambda s: orig_sleep(min(s, 0.001)))
+    guardian = Guardian(user_dir, tmp_path / "backups")
+    game = Game(
+        _FakeRunningProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    console = _ConsoleLine(user_dir / "console_history.txt")
+    game._keys = console
+    return game, console
+
+
+def test_few_backspaces_after_a_confirmed_command(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.line = "x" * 60  # nobody knows what is there before the first command
+    for days in (1, 2, 3):
+        game.run(f"tick_day {days}")
+    assert console.sent == ["tick_day 1", "tick_day 2", "tick_day 3"]
+    assert console.backspaces == [80, 4, 4]
+
+
+def test_backspaces_cover_every_command_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.receive = lambda line: None
+    commands = [f'effect debug_log = "{n}{"x" * 178}"' for n in range(2)]
+    assert all(len(command) == 200 for command in commands)
+    for command in commands:
+        with pytest.raises(PilotError, match="nothing in console_history.txt"):
+            game.run(command, timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 2")
+    game.run("tick_day 3")
+    assert console.sent == ["tick_day 1", *commands, "tick_day 2", "tick_day 3"]
+    assert console.backspaces == [80, 4, 203, 405, 4]
+
+
+def test_at_least_80_backspaces_after_a_short_command_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 2")
+    assert console.backspaces == [80, 4, 80]
+
+
+def test_command_interrupted_while_typed_is_not_confirmed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    type_text = console.text
+
+    def _interrupted(s: str) -> None:
+        type_text(s[:5])
+        raise KeyboardInterrupt
+
+    console.text = _interrupted
+    with pytest.raises(KeyboardInterrupt):
+        game.run("observe")
+    console.text = type_text
+    with pytest.raises(PilotError, match="did not confirm 'observe'"):
+        game.run("save after")
+    game.run("tick_day 2")
+    assert console.sent == ["tick_day 1", "tick_day 2"]
+    assert console.backspaces == [80, 4, 80]
+
+
+def test_full_clearing_when_somebody_else_may_have_typed(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    game.run("tick_day 1")
+    console.line += "typed by hand"
+    game._forget_console_line()
+    game.run("tick_day 2")
+    assert console.sent == ["tick_day 1", "tick_day 2"]
+    assert console.backspaces == [80, 80]
+
+
+@pytest.mark.parametrize("save", ["save after", "SAVE after"])
+def test_run_refuses_save_until_another_command_is_confirmed(tmp_path, monkeypatch, save):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    console.receive = lambda line: line
+    with pytest.raises(PilotError, match="not sent: the game did not confirm 'observe'"):
+        game.run(save)
+    assert console.sent == ["observe"]
+    game.run("tick_day 1")
+    game.run(save)
+    assert console.sent == ["observe", "tick_day 1", save]
+    assert console.backspaces == [80, 89, 80]  # all of them before a save, whatever is known
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_save_first_proves_that_the_line_is_empty(tmp_path, monkeypatch, answers):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("observe", timeout=0.02)
+    if answers:
+        console.receive = lambda line: line
+    else:
+        clock = [time.time()]
+        monkeypatch.setattr(game_mod.time, "time", lambda: clock.append(clock[-1] + 5) or clock[-1])
+    with pytest.raises(PilotError) as failure:
+        game.save("after", timeout=0.02)
+    if answers:  # this fake game writes no save
+        assert "not written" in str(failure.value)
+        assert console.sent == ["observe", _LINE_CHECK, "save after"]
+        assert game.history[0].probe
+    else:
+        assert "not received" in str(failure.value)
+        assert console.sent == ["observe", _LINE_CHECK]
+
+
+def test_late_first_copy_is_not_taken_for_the_second_one(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 1", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("tick_day 1")
+    assert console.sent == ["tick_day 1", _LINE_CHECK, "tick_day 1"]
+
+
+def test_command_not_typed_twice_when_the_game_stays_silent(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 1", timeout=0.02)
+    with pytest.raises(PilotError, match="'tick_day 1' not sent again: the game does not answer"):
+        game.run("tick_day 1", timeout=0.02)
+    assert console.sent == ["tick_day 1", _LINE_CHECK]
+
+
+def test_days_of_an_advance_confirmed_too_late_also_get_their_time(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: None
+    with pytest.raises(PilotError):
+        game.run("tick_day 10", timeout=0.02)
+    console.receive = lambda line: line
+    game.run("observe")  # proves that tick_day was read before
+    assert game._days_end is not None
+    assert game._days_end - time.monotonic() > 4
+
+
+def test_next_command_leaves_time_for_the_days_of_a_short_advance(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    now = [100.0]
+    slept: list[float] = []
+    monkeypatch.setattr(game_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(game_mod.time, "sleep", slept.append)
+    longest = {}
+    short = ("tick_day 10", "tick_day 1", "tick_day 30", "AI.Enabled", "observe")
+    for command in (*short, "tick_day 2", "debug_mode"):
+        slept.clear()
+        game.run(command)
+        longest[command] = max(slept)
+    # The wait comes before the command that follows tick_day; opening the console takes 0.5 s.
+    assert longest == {
+        "tick_day 10": 0.5,
+        "tick_day 1": 5.0,
+        "tick_day 30": 1.0,
+        "AI.Enabled": 5.0,
+        "observe": 0.5,
+        "tick_day 2": 0.5,
+        "debug_mode": 1.0,
+    }
+
+
+def test_altered_command_is_reported_and_not_sent_again(tmp_path, monkeypatch):
+    game, console = _game_with_console_line(tmp_path, monkeypatch)
+    console.receive = lambda line: line.replace("gold", "god")
+    with pytest.raises(PilotError) as failure:
+        game.run("effect add_gold = 100", timeout=0.02)
+    message = str(failure.value)
+    assert "command not received by the game: effect add_gold = 100" in message
+    assert "it received 'effect add_god = 100' instead; it was not sent again" in message
+    assert console.sent == ["effect add_gold = 100"]
+    assert game.history == []
+
+
 def test_run_duplicate_sends_separator_first(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     hist = user_dir / "console_history.txt"
