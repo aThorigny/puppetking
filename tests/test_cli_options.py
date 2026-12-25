@@ -10,8 +10,20 @@ pytest.importorskip("winreg", reason="the main command line needs Windows")
 
 from puppetking import __main__ as cli
 
-COMMANDS = ["run", "record", "errors", "find-mod", "clean", "unpack", "mcp", "estimate", "timings"]
-COMMANDS += ["compare-runs"]
+COMMANDS = [
+    "run",
+    "record",
+    "selfcheck",
+    "errors",
+    "find-mod",
+    "clean",
+    "unpack",
+    "mcp",
+    "estimate",
+    "timings",
+    "compare-runs",
+]
+LAUNCHES = [["run", "a"], ["record", "a.py", "--save", "s"], ["selfcheck", "--save", "s"]]
 
 
 def _help(capsys, *argv: str) -> str:
@@ -41,14 +53,14 @@ def test_main_help_says_where_to_start(capsys):
     assert all(re.search(rf"^    {command}\b", text, re.MULTILINE) for command in COMMANDS)
 
 
-@pytest.mark.parametrize("command", ["run", "record", "mcp", "restore"])
+@pytest.mark.parametrize("command", ["run", "record", "selfcheck", "mcp", "restore"])
 def test_the_user_folder_has_one_option_name(command, capsys):
     if command == "mcp":
         pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra")
     assert "--user-dir FOLDER" in _help(capsys, command)
 
 
-@pytest.mark.parametrize("argv", [["run", "a"], ["record", "a.py", "--save", "s"]])
+@pytest.mark.parametrize("argv", LAUNCHES)
 def test_an_empty_user_folder_is_refused(argv, capsys):
     with pytest.raises(SystemExit) as stop:
         cli.main([*argv, "--user-dir", ""])
@@ -56,7 +68,7 @@ def test_an_empty_user_folder_is_refused(argv, capsys):
     assert "the folder is empty" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["run", "a"], ["record", "a.py", "--save", "s"]])
+@pytest.mark.parametrize("argv", LAUNCHES)
 @pytest.mark.parametrize("value", ["", "x", "0", "0x80", "-1", "2B"])
 def test_a_wrong_console_key_is_refused_before_the_launch(argv, value, capsys):
     with pytest.raises(SystemExit) as stop:
@@ -65,7 +77,7 @@ def test_a_wrong_console_key_is_refused_before_the_launch(argv, value, capsys):
     assert "is not a key code between" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", ["run", "record", "mcp"])
+@pytest.mark.parametrize("command", ["run", "record", "selfcheck", "mcp"])
 def test_the_console_key_has_one_option_name(command, capsys):
     if command == "mcp":
         pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra")

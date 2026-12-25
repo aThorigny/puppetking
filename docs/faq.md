@@ -55,7 +55,7 @@ Mod loading via `dlc_load.json` was measured in game (`[T]` CK3 1.21.1.1): pass 
 
 Puppet King relies on concrete CK3 behaviors (launch flags, `logs/debug.log` markers, console key handling, `game/gui/shortcuts.shortcuts`, capture margins), all documented with the version they were measured on (**CK3 1.21.1.1** or **1.21.2**) in [Measured Game Facts](measured-facts.md). The in-game test suite was last run on CK3 1.21.2.
 
-On any other version, Puppet King still launches the game. `python -m puppetking doctor`, the first lines of a pytest run with `--run-game`, and `pilot_log.txt` then say that this version was never measured, and give the command that checks it: the in-game test suite, `tests/test_game_live.py`, which is in the source code of Puppet King.
+On any other version, Puppet King still launches the game. `python -m puppetking doctor`, the first lines of a pytest run with `--run-game`, and `pilot_log.txt` then say that this version was never measured, and give the command that checks it, `python -m puppetking selfcheck --save NAME`: see [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game).
 
 If a CK3 patch changes any of those behaviors and breaks Puppet King, please open a [Game update compatibility](https://github.com/aThorigny/puppetking/issues/new?template=game_update.yml) issue with the new CK3 version, what broke, and the output of `python -m puppetking doctor`.
 
