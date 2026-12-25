@@ -145,9 +145,21 @@ def read_record(folder: Path) -> Record | None:
             None if ended is None else float(ended),
             None if left is None else str(left),
         )
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ):
         return None
-    return record if math.isfinite(record.alive) and math.isfinite(record.end) else None
+    if not (math.isfinite(record.alive) and math.isfinite(record.end)):
+        return None
+    if not record.user_dir.is_absolute() or "\0" in str(record.user_dir):
+        return None
+    return record
 
 
 def leave_to_the_person(folder: Path, reason: str) -> None:
@@ -336,12 +348,12 @@ class Orders:
             game = data["game"]
             return cls(
                 data["attempt"],
-                ProcessId(*data["server"]),
-                None if game is None else ProcessId(*game),
+                ProcessId.from_json(*data["server"]),
+                None if game is None else ProcessId.from_json(*game),
                 data["state"],
                 data["tied"],
             )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return None
 
 

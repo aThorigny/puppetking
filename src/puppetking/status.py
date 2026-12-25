@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import subprocess
 import sys
@@ -201,7 +202,7 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
     path = Path(folder) / STATUS_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
@@ -213,8 +214,8 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
             current = _process_start(pid)
             reused = (
                 current is not None
-                and isinstance(started, (int, float))
-                and abs(current - float(started)) > 0.01
+                and (recorded := _number(started)) is not None
+                and abs(current - recorded) > 0.01
             )
             stale = current is None or reused
         else:
@@ -223,8 +224,19 @@ def read_status(folder: str | Path) -> dict[str, Any] | None:
     return data
 
 
-def _scenario_text(scenario: Mapping[str, Any] | None) -> str | None:
-    if not scenario:
+def _number(value: object) -> float | None:
+    """Return a number of the file as a finite float, or ``None``: the file may be damaged."""
+    if not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _scenario_text(scenario: object) -> str | None:
+    if not isinstance(scenario, dict) or not scenario:
         return None
     index = scenario.get("index")
     total = scenario.get("total")
@@ -239,10 +251,10 @@ def format_status(data: Mapping[str, Any]) -> list[str]:
     if scenario:
         lines.append(f"scenario: {scenario}")
     step = data.get("step")
-    if step:
+    if isinstance(step, dict) and step:
         text = f"step: {step.get('label')} (started {step.get('started')}"
-        expected = step.get("expected_s")
-        if isinstance(expected, (int, float)):
+        expected = _number(step.get("expected_s"))
+        if expected is not None:
             text += f", usually {format_duration(expected)}"
         lines.append(text + ")")
     remaining = data.get("remaining")
@@ -250,8 +262,8 @@ def format_status(data: Mapping[str, Any]) -> list[str]:
     if remaining is not None:
         counts += f", remaining: {remaining}"
     lines.append(counts)
-    eta = data.get("eta_s")
-    if isinstance(eta, (int, float)):
+    eta = _number(data.get("eta_s"))
+    if eta is not None:
         basis = data.get("eta_basis")
         suffix = f" ({basis})" if basis else ""
         lines.append(f"time left: about {format_duration(eta)}{suffix}")
