@@ -5,6 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -426,3 +429,20 @@ def test_steps_after_the_series_ended_are_ignored(tmp_path, clock):
     assert len(lines) == count
     assert (out / "status.json").read_text(encoding="utf-8") == before
     assert _status(out)["state"] == "finished"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows says when a process ended")
+def test_process_end_is_the_time_of_the_exit():
+    before = time.time()
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"])  # noqa: S603
+    process.wait(60)
+    after = time.time()
+    time.sleep(0.5)
+    ended = status_mod.process_end(process)
+    assert before < ended <= after + 0.1
+
+
+def test_process_end_is_unknown_while_the_process_runs():
+    running = type("Running", (), {"poll": lambda self: None})()
+    assert status_mod.process_end(running) is None
+    assert status_mod.process_end(type("Fake", (), {"poll": lambda self: 0})()) is None

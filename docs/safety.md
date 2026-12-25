@@ -146,7 +146,12 @@ with guardian.locked():
 - The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`. If the loaded save was in a subfolder, had the same name as an autosave, and both are replaced, the loaded save keeps its name there and the autosave is renamed with `_kept1` (or the next free number).
 - New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
 
-The command and `report.kept` and `report.moved` list these files. The same applies when `game.close()` raised an error without restoring (another CK3 window was open, the game did not exit, or another process held the backup) and you call it again. A save made since could then be yours, even under a name that the run typed with `save <name>`: it is not noted as written by a run, so a later run that writes the same name keeps it as `<name>_kept<N>.ck3`.
+The command and `report.kept` and `report.moved` list these files. The same applies in two cases to `game.close()`:
+
+- it raised an error without restoring (another CK3 window was open, the game did not exit, or another process held the backup) and you call it again;
+- the game of the run had ended by itself, and a save or a settings file changed more than 2 minutes after that end: you may have played before the script was closed.
+
+A save made since could then be yours, even under a name that the run typed with `save <name>`: it is not noted as written by a run, so a later run that writes the same name keeps it as `<name>_kept<N>.ck3`.
 
 If `dlc_load.json` was absent before launch and created during the interrupted run, the restoration also moves it out to `<output>/dlc_load.created.json`.
 

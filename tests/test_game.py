@@ -156,6 +156,38 @@ def test_close_restores_nothing_when_windows_cannot_tell_if_ck3_runs(tmp_path, m
     assert kept.read_text(encoding="utf-8") == "being played"
 
 
+def _closed_after_the_player_played(tmp_path, monkeypatch, *, minutes):
+    """Close a run whose game ended ``minutes`` before the player's last autosave."""
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    autosave = guardian.saves_dir / "autosave.ck3"
+    _write(autosave, "before")
+    guardian.protect()
+    _write(autosave, "played since")
+    ended = guardian_mod.latest_change(guardian.user_dir) - minutes * 60
+    monkeypatch.setattr(game_mod, "process_end", lambda process: ended)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    game = Game(
+        _FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, tmp_path / "out", None
+    )
+    report = game.close()
+    assert autosave.read_text(encoding="utf-8") == "before"
+    assert report.restored == ["autosave.ck3"] and report.anomalies == []
+    return tmp_path / "out" / "_replaced_by_restore" / "autosave.ck3", report
+
+
+def test_close_keeps_what_the_player_did_after_the_game_had_ended(tmp_path, monkeypatch):
+    kept, report = _closed_after_the_player_played(tmp_path, monkeypatch, minutes=10)
+    assert kept.read_text(encoding="utf-8") == "played since"
+    assert report.kept == [kept]
+    assert "you may have played since" in (tmp_path / "out" / "pilot_log.txt").read_text("utf-8")
+
+
+def test_close_keeps_no_file_written_by_the_game_as_it_ended(tmp_path, monkeypatch):
+    kept, report = _closed_after_the_player_played(tmp_path, monkeypatch, minutes=1)
+    assert not kept.exists() and report.kept == []
+
+
 def test_close_changes_nothing_after_another_process_restored(tmp_path, monkeypatch):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     autosave = guardian.saves_dir / "autosave.ck3"
@@ -199,8 +231,10 @@ def test_close_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
     assert game.close().restored == ["autosave.ck3"]
 
 
-@pytest.mark.parametrize("refusal", [None, "another CK3", "still open", "locked"])
-def test_a_second_close_records_no_save_as_written_by_the_run(tmp_path, monkeypatch, refusal):
+@pytest.mark.parametrize("refusal", [None, "another CK3", "still open", "locked", "played"])
+def test_no_save_the_player_may_have_written_counts_as_one_of_the_run(
+    tmp_path, monkeypatch, refusal
+):
     guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
     typed = guardian.saves_dir / "Typed.ck3"
     guardian.saves_dir.mkdir(parents=True)
@@ -216,7 +250,10 @@ def test_a_second_close_records_no_save_as_written_by_the_run(tmp_path, monkeypa
     def _does_not_exit(*args, **kwargs):
         raise PilotError("the game did not exit")
 
-    if refusal is not None:
+    if refusal == "played":  # before the first close(), which then raises nothing
+        _write(typed, "written by the player since")
+        monkeypatch.setattr(game_mod, "process_end", lambda process: time.time() - 600)
+    elif refusal is not None:
         with monkeypatch.context() as patch, ExitStack() as stack:
             if refusal == "another CK3":
                 patch.setattr(game_mod, "is_game_running", lambda: True)

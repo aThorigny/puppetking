@@ -34,12 +34,12 @@ from typing import TYPE_CHECKING, Any, Self
 from . import dates, keys, output_files, restore_watch, timing
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
-from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
 from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
-from .status import _append_log
+from .status import _append_log, process_end
 from .system_tool import system_tool
 from .user_folder import UserFolderError, choose_user_folder, refuse_two_folders
 
@@ -2193,7 +2193,9 @@ class Game:
                 self.screen.close()
             for capture in getattr(self.screen, "captures", ()):
                 self._record_output(Path(capture.path), "capture")
-        if self.process.poll() is None:
+        if self.process.poll() is not None:
+            self._note_played_since(process_end(self.process))
+        else:
             # Force-terminate: closing the window opens a confirmation modal that
             # posted messages cannot click.
             subprocess.run(  # noqa: S603  fixed argument list, no shell
@@ -2224,6 +2226,20 @@ class Game:
                 f"player files not restored: {exc}, or follow the recovery guide in "
                 "docs/safety.md"
             ) from exc
+
+    def _note_played_since(self, ended: float | None) -> None:
+        """Keep the current files if one changed long after the game of the run ended.
+
+        The player may have played in the meantime: see ``Guardian.resume``.
+        """
+        if ended is None or not played_since(self.guardian.user_dir, ended):
+            return
+        self.guardian.keep_replaced = True
+        with suppress(OSError):
+            self._log(
+                "a save or a settings file changed after the game had closed: you may have played "
+                "since, so each file replaced now is kept in the output folder"
+            )
 
     def _restore(self) -> Report:
         """Restore the player files; the caller holds the lock of the backup."""

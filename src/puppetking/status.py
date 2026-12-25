@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -37,6 +38,12 @@ _sleep = time.sleep
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _STILL_ACTIVE = 259
+
+
+def _unix_time(value: Any) -> float:
+    """Convert a ``FILETIME``, which counts 100 ns intervals since 1601-01-01."""
+    ticks = (value.dwHighDateTime << 32) | value.dwLowDateTime
+    return round(ticks / 10_000_000 - 11_644_473_600, 3)
 
 
 def _windows_process_start(pid: int) -> float | None:
@@ -70,11 +77,30 @@ def _windows_process_start(pid: int) -> float | None:
             ctypes.byref(user_time),
         ):
             return None
-        ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
-        # FILETIME counts 100 ns intervals since 1601-01-01; convert to Unix seconds.
-        return round(ticks / 10_000_000 - 11_644_473_600, 3)
+        return _unix_time(creation)
     finally:
         kernel32.CloseHandle(handle)
+
+
+def process_end(process: subprocess.Popen) -> float | None:
+    """Return when ``process``, which has exited, ended; ``None`` when that is not known.
+
+    Only Windows says it, for as long as ``process`` holds its handle.
+    """
+    if os.name != "nt" or process.poll() is None:
+        return None
+    from ctypes import wintypes
+
+    with suppress(OSError, AttributeError, TypeError, ValueError):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [
+            ctypes.POINTER(wintypes.FILETIME)
+        ] * 4
+        times = [wintypes.FILETIME() for _ in range(4)]
+        handle = int(process._handle)  # type: ignore[attr-defined]
+        if kernel32.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)):
+            return _unix_time(times[1])
+    return None
 
 
 def _proc_process_start(pid: int) -> float | None:
