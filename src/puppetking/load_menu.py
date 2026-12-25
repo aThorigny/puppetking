@@ -18,6 +18,11 @@ name, and if two readings agree.
 The whole window is read first. If that does not settle it, only the line of the panel is
 read again, larger. The name is accepted if the readings that agree with it outnumber the
 readings that do not, and if none of them looks like another save or is a longer name.
+
+The panel lets the map show through, and what is behind the name changes the larger
+readings: the ``Filename:`` label or a thin letter may be lost. When this is all that is
+missing, the block of text around the name is read twice more in black and white, with its
+contrast stretched. Both readings must then agree with the expected name.
 """
 
 from __future__ import annotations
@@ -51,6 +56,13 @@ _SHAPES = (("rn", "m"), ("vv", "w"), ("5", "s"), ("8", "b"), ("2", "z"), ("g", "
 # Signs read in place of a letter on the panel, with what they stand for. [T] CK3 1.21.2,
 # 1366x768 window: "pk_/ab" for "pk_lab" at the size on screen, "pk_/Gb" enlarged.
 _UNSURE = {"/": "1il|", "G": "a"}
+# Seen in place of the same letters on another part of the map, the thin one also lost: "pk_Gb"
+# and "pk_/cb" for "pk_lab" [T]. Never counts for a name, nor as the sign of another save.
+_FAINT = {"1il|": "/?", "a": "[Ggco]"}
+# Zoom, then what is read above, below and right of the top left corner of the label, in
+# heights of the label. [T] Among the most reliable of the settings tried on images of the menu.
+_CONTRAST_BLOCKS = ((2, 3.0, 3.0, 17.5), (3, 5.0, 4.5, 21.8))
+_CONTRAST_CUTOFF = (5, 0)  # percent of the darkest and lightest pixels ignored
 
 
 def _is_label(text: str) -> bool:
@@ -190,6 +202,16 @@ def may_be(read: str, expected: str) -> bool:
     return re.fullmatch(_loosely(expected), read) is not None
 
 
+def _is_faint(read: str, expected: str) -> bool:
+    """Return True if ``read`` is ``expected`` but for the letters the map can blur."""
+    parts = []
+    for piece in re.findall(r"_+|[^_]", expected.casefold()):
+        blurred = next((signs for letters, signs in _FAINT.items() if piece in letters), None)
+        exact = f"(?i:{_pattern(piece).pattern})"
+        parts.append(exact if blurred is None else f"(?:{exact}|{blurred})")
+    return re.fullmatch("".join(parts), read) is not None
+
+
 def fits_another(read: str, expected: str, known: Iterable[str]) -> bool:
     """Return True if a save of ``known`` other than ``expected`` can give ``read``.
 
@@ -250,6 +272,16 @@ def is_unsure_name(read: str, expected: str, known: Iterable[str]) -> bool:
     )
 
 
+def advice(expected: str, known: Iterable[str]) -> str:
+    """What to say of the name when it was not read clearly: the end of the error, or nothing."""
+    known = list(known)
+    if has_neighbour(expected, known) or any(_is_longer(name, expected) for name in known):
+        return "; another save has a very close name: give the starting save a name of its own"
+    if any(letter in _LOOK_ALIKE[1] for letter in expected.casefold()):
+        return "; a save name without l, i or 1, such as 'demo', is easier to read"
+    return ""
+
+
 def _is_longer(read: str, expected: str) -> bool:
     """Return True if ``read`` is ``expected`` with something before or after it."""
     if re.fullmatch(f"(?s:.+){_loosely(expected)}|{_loosely(expected)}(?s:.+)", read):
@@ -283,6 +315,48 @@ class Selection:
         return any(split_label(line) is not None for _, lines in self.readings for line in lines)
 
 
+def _confirmed(
+    screen: Screen,
+    image: Image.Image,
+    items: list[Item],
+    expected: str,
+    known: list[str],
+    result: Selection,
+) -> bool:
+    """Read the name twice more, with more contrast, and return True if this settles it.
+
+    Only if the whole window gave the expected name, and if the other readings differ from it
+    by nothing more than the letters the map can blur: another letter is a refusal.
+    """
+
+    def agrees(name: str) -> bool:
+        return is_name(name, expected, known) or is_unsure_name(name, expected, known)
+
+    first, zones = panel_names(items), _contrast_zones(items, image.size)
+    if (
+        not zones
+        or len(first) != 1
+        or not agrees(first[0])
+        or has_neighbour(expected, known)
+        or not all(agrees(name) or _is_faint(name, expected) for name in result.names)
+        or any(
+            fits_another(name, expected, known)
+            for name in result.names
+            if not is_name(name, expected, known)
+        )
+    ):
+        return False
+    settled = True
+    for zoom, zone in zones:
+        larger = screen._ocr_boxes(_contrasted(image, zone, zoom))
+        lines = [line for line, _ in larger]
+        result.readings.append((f"{zone} x{zoom}, more contrast", lines))
+        names = panel_names(larger)
+        result.names += names
+        settled = settled and len(names) == 1 and agrees(names[0])
+    return settled and 2 * sum(map(agrees, result.names)) > len(result.names)
+
+
 def _zoomed(screen: Screen, image: Image.Image, zone: Box, factor: float) -> list[Item]:
     """Read ``zone`` (left, top, right, bottom) enlarged, with positions in ``image``."""
     part = image.crop(zone)
@@ -308,6 +382,38 @@ def _panel_zone(items: list[Item], size: tuple[int, int]) -> Box:
         if split_label(line) is not None and h > 0:
             return max(0, x - h // 2), max(0, y - h), width, min(height, y + 2 * h)
     return width // 2, 0, width, height
+
+
+def _contrast_zones(items: list[Item], size: tuple[int, int]) -> list[tuple[int, Box]]:
+    """Blocks of text around the label, with their zoom, without the portrait on the right."""
+    for line, box in items:
+        x, y, _w, h = box
+        if split_label(line) is None or h <= 0:
+            continue
+        # A long name is never cut: nothing is read on the row beyond these zones.
+        end = max(o[0] + o[2] for _, o in items if o[0] >= x and _same_row(box, o)) + 8 * h
+        return [
+            (
+                zoom,
+                (
+                    max(0, x - h // 2),
+                    max(0, y - round(above * h)),
+                    min(size[0], max(x + round(right * h), end)),
+                    min(size[1], y + round(below * h)),
+                ),
+            )
+            for zoom, above, below, right in _CONTRAST_BLOCKS
+        ]
+    return []
+
+
+def _contrasted(image: Image.Image, zone: Box, zoom: int) -> Image.Image:
+    """The ``zone`` of ``image`` enlarged, in black and white, with its contrast stretched."""
+    from PIL import Image, ImageOps  # optional dependency, already needed to get an image
+
+    grey = ImageOps.autocontrast(image.crop(zone).convert("L"), cutoff=_CONTRAST_CUTOFF)
+    size = grey.width * zoom, grey.height * zoom
+    return grey.convert("RGB").resize(size, Image.Resampling.LANCZOS)
 
 
 def read_selection(
@@ -347,6 +453,8 @@ def read_selection(
             clear = 1 if part_of_another else 0
             accepted = 2 * agree > total and agree >= 2 and len(sure) >= clear
         result.accepted = accepted and not doubt
+        if not (result.accepted or doubt or part_of_another):
+            result.accepted = _confirmed(screen, image, items, expected, known, result)
     if result.accepted and result.load is None:
         zone = (image.size[0] // 2, 0, *image.size)
         larger = _zoomed(screen, image, zone, _ZOOMS[0])

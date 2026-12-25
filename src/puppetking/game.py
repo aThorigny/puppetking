@@ -1974,6 +1974,8 @@ class Game:
             problem = (
                 "save name not read clearly on" if unsure else "wrong save selected in"
             ) + f" the load menu: Filename {read}, expected {self.save_name!r}"
+            if unsure:
+                problem += load_menu.advice(self.save_name, known)
         else:
             problem = "no 'Filename:' line on the load menu"
         error = PilotError if label_read else _NameNotShown

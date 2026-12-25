@@ -3712,7 +3712,7 @@ def test_reload_says_when_an_italic_name_may_be_another_save(tmp_path, monkeypat
     game, _ = _game_for_reload(tmp_path, monkeypatch, panel_lines=["Fi/ename: pk_/ab", "Load"])
     for name in ("pk_lab", "pk_tab"):
         _write(game.guardian.saves_dir / f"{name}.ck3", "x")
-    with pytest.raises(PilotError, match="save name not read clearly.*'pk_/ab'"):
+    with pytest.raises(PilotError, match="not read clearly.*'pk_/ab'.*a name of its own"):
         game.reload()
     assert len(game.mouse.clicks) == 2
 
