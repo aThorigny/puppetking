@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 import os
 import shutil
@@ -19,7 +20,7 @@ from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
 from puppetking import load_check
 from puppetking import safe_move
-from puppetking.debug_log import DebugLog, LogTimeout
+from puppetking.debug_log import DebugLog, LogSilent, LogTimeout
 from puppetking.game import (
     Game,
     HistoryEntry,
@@ -1118,6 +1119,222 @@ def test_response_times_out_after_single_probe_when_reply_never_arrives(tmp_path
     assert typed == [game_mod._DATE_PROBES[0]]
     assert "no reply line" in msg
     assert "even after one 'effect debug_log_date = yes' probe" in msg
+
+
+class _ConsoleLog:
+    """What a paused CK3 writes to debug.log: the last reply is held back [T]."""
+
+    def __init__(self) -> None:
+        self.silent = False
+        self.silent_after_line = False  # stop between the line of a command and its reply
+        self.replies: dict[str, str] = {}
+        self.held: list[str] = []
+        self.errors = ""  # still written to debug.log during a silence [T]
+        self.delay = 0.0  # seconds before the lines reach the file: a slow computer
+        self.late: list[tuple[float, str]] = []
+
+    def __call__(self, cmd: str, log_path: Path) -> None:
+        with io.StringIO() as f:
+            if not self.silent:
+                f.writelines(self.held)
+                f.write(f"[21:04:12][D][console.cpp:94]: Running console command: {cmd}\n")
+                reply = self.replies.get(cmd, "ok")
+                self.held = [f"[21:04:12][D][console.cpp:94]: console_success: {reply}\n"]
+                if self.silent_after_line:
+                    self.silent, self.held = True, []
+            f.write(self.errors)
+            self.late.append((time.monotonic() + self.delay, f.getvalue()))
+        self.write(log_path)
+
+    def write(self, log_path: Path) -> None:
+        with log_path.open("a", encoding="utf-8") as file:
+            while self.late and self.late[0][0] <= time.monotonic():
+                file.write(self.late.pop(0)[1])
+
+
+@pytest.fixture
+def console(tmp_path, monkeypatch) -> tuple[Game, _ConsoleLog, list[str]]:
+    log = _ConsoleLog()
+    game, _, typed = _game_with_probe_harness(tmp_path, monkeypatch, on_command=log)
+    game.error_log = DebugLog(tmp_path / "error.log")
+    read = game.debug_log.read
+    monkeypatch.setattr(game.debug_log, "read", lambda: (log.write(game.debug_log.path), read())[1])
+    return game, log, typed
+
+
+def _silent_response(game: Game, command: str, timeout: float = 60) -> float:
+    """Expect ``LogSilent`` and return the seconds it took."""
+    started = time.monotonic()
+    with pytest.raises(LogSilent, match="debug.log is silent.*launch the game again"):
+        game.response(command, timeout=timeout)
+    return time.monotonic() - started
+
+
+def test_response_names_a_log_silent_before_the_command(console):
+    game, log, typed = console
+    game.run("tick_day 1")
+    log.silent = True
+    game.run("AI.Enabled")
+    assert _silent_response(game, "AI.Enabled") >= 60
+    assert len(typed) == 3  # one probe
+
+
+@pytest.mark.parametrize("errors", ["", "[21:04:13][E][war.cpp:9]: bad war\n  Error: x ]: y\n"])
+def test_response_names_a_log_silent_before_the_reply(console, errors):
+    game, log, _ = console
+    log.silent_after_line = True
+    log.errors = errors  # an error of the game is not the reply
+    game.run("AI.Enabled")
+    assert _silent_response(game, "AI.Enabled") >= 60
+
+
+def test_response_fails_sooner_once_the_silence_is_known(console):
+    game, log, typed = console
+    log.silent = True
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    game.run("tick_day 1")
+    sent = len(typed)
+    assert _silent_response(game, "tick_day 1") < 15
+    assert len(typed) == sent + 1
+
+
+def test_response_works_again_when_the_log_comes_back(console):
+    game, log, _ = console
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Enabled"
+    log.silent, log.held = True, []
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    log.silent = False
+    log.replies["AI.Enabled"] = "Disabled"
+    game.run("AI.Enabled")  # its lines are fewer than its runs
+    assert game.response("AI.Enabled") == "Disabled"
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Disabled"
+
+
+def test_response_never_gives_the_reply_of_an_earlier_run(console):
+    game, log, _ = console
+    log.silent = True
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    log.silent = False
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "ok"
+    log.silent, log.held = True, []
+    game.run("AI.Enabled")
+    log.silent = False
+    with pytest.raises(LogTimeout) as lost:  # the log is written again: not a silence
+        game.response("AI.Enabled")
+    assert not isinstance(lost.value, LogSilent)
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "ok"
+
+
+def test_response_to_a_command_sent_before_the_silence(console):
+    game, log, _ = console
+    log.replies["AI.Enabled"] = "Enabled"
+    game.run("AI.Enabled")
+    game.run("tick_day 1")
+    log.silent = True
+    game.run("observe")
+    _silent_response(game, "observe")
+    assert game.response("AI.Enabled") == "Enabled"
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_response_does_not_call_a_short_wait_a_silence(console, silent):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    if silent:
+        _silent_response(game, "observe")
+    with pytest.raises(LogTimeout) as short:
+        game.response("observe", timeout=4)
+    assert not isinstance(short.value, LogSilent)
+
+
+@pytest.mark.parametrize("delay", [0, 1, 4, 6, 15, 40])
+def test_response_does_not_call_a_slow_game_silent(console, delay):
+    game, log, _ = console
+    log.delay = delay
+    log.replies = {"AI.Enabled": "Enabled", "tick_day 1": "Game ticked 1 days."}
+    for command in ("AI.Enabled", "tick_day 1", "AI.Enabled"):
+        game.run(command)
+        assert game.response(command) == log.replies[command]
+    game.run("observe")
+    try:  # the wait can be too short, but this is not a silence
+        assert game.response("observe", timeout=12) == "ok"
+    except LogTimeout as late:
+        assert not isinstance(late, LogSilent)
+    assert game._silent_from is None
+
+
+def test_response_waits_again_after_a_log_that_was_only_late(console):
+    game, log, _ = console
+    log.replies = {"AI.Enabled": "Enabled"}
+    log.delay = 90  # later than any wait: taken for a silence
+    game.run("AI.Enabled")
+    _silent_response(game, "AI.Enabled")
+    time.sleep(90)
+    log.delay = 10
+    log.replies = {"AI.Enabled": "Disabled"}
+    game.run("AI.Enabled")
+    assert game.response("AI.Enabled") == "Disabled"  # not the first reply either
+    log.silent, log.held = True, []
+    game.run("observe")
+    assert _silent_response(game, "observe") >= 60
+    assert _silent_response(game, "observe") < 15
+
+
+def test_response_to_a_command_never_sent_is_not_a_silence(console):
+    game, log, _ = console
+    log.silent = True
+    with pytest.raises(LogTimeout) as never:
+        game.response("observe", timeout=20)
+    assert not isinstance(never.value, LogSilent)
+
+
+def test_response_of_a_closed_or_blocked_game_is_not_a_silence(console, monkeypatch):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    monkeypatch.setattr(time, "time", time.monotonic)  # the clock moved by the fake sleep
+    monkeypatch.setattr(game, "_type_command", lambda command: None)  # keys not received
+    with pytest.raises(PilotError, match="not received"):
+        game.response("observe")
+    monkeypatch.setattr(game.process, "poll", lambda: 1, raising=False)
+    with pytest.raises(PilotError):
+        game.response("observe")
+
+
+def test_response_keeps_an_error_line_as_the_reply(console):
+    game, log, typed = console
+    log.replies["run x.txt"] = "Executing effect"
+    log.errors = "[21:04:13][E][x.cpp:9]: File 'run/x.txt' should be in utf8-bom encoding\n"
+    game.run("run x.txt")
+    log.errors = ""
+    assert "utf8-bom" in game.response("run x.txt")
+
+
+def test_response_never_takes_the_next_command_for_the_reply(console):
+    game, log, _ = console
+    log.silent_after_line = True
+    game.run("AI.Enabled")
+    log.silent = log.silent_after_line = False  # the reply was lost, then the log came back
+    with pytest.raises(LogTimeout, match="no reply line") as lost:
+        game.response("AI.Enabled")
+    assert not isinstance(lost.value, LogSilent)
+
+
+def test_a_silence_found_by_an_advance_is_known_to_response(console):
+    game, log, _ = console
+    log.silent = True
+    game.run("observe")
+    game._note_silence()
+    assert _silent_response(game, "observe") < 15
 
 
 def test_response_repeated_command_returns_second_reply_after_probe(tmp_path, monkeypatch):

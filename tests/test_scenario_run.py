@@ -7,6 +7,7 @@ import inspect
 import pytest
 from scenario_fakes import FakeGame
 
+from puppetking.debug_log import LogSilent
 from puppetking.scenario import parse_scenario
 from puppetking.scenario_run import ScenarioFailed, run_scenario
 
@@ -232,6 +233,16 @@ def test_reply_missing(game):
     result = _run(game, REPLY)
     assert result.checks == 2
     assert "no reply (nothing in debug.log)" in result.failure
+
+
+def test_reply_of_a_silent_log_could_not_be_checked(game):
+    game.fail_on["response"] = LogSilent("debug.log is silent: no line")
+    result = _run(game, REPLY + "[[step]]\nadvance = 1\n")
+    lines = [line for line in result.failure.splitlines() if "reply to 'tick'" in line]
+    assert len(lines) == 2
+    for line in lines:
+        assert "could not be checked: debug.log is silent, got no reply; launch the game" in line
+    assert [step.status for step in result.steps] == ["failed", "passed"]
 
 
 def test_screen(game):

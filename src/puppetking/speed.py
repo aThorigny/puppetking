@@ -12,6 +12,9 @@ by up to one second either way. ``Speed.low`` and ``Speed.high`` give that
 reading error only, not how much the speed changes from one run to the next.
 Whether the log clock and the probes themselves change the measure has not been
 checked in the game yet ``[?]``.
+
+CK3 can stop writing its normal lines to ``debug.log`` for the rest of the session. The
+speed then cannot be measured until the game is launched again.
 """
 
 from __future__ import annotations
@@ -33,6 +36,9 @@ MIN_SECONDS = 20
 _CLOCK = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]")
 _DATE = re.compile(r"DATE: yes - (\d+\.\d+\.\d+)")
 _DAY_SECONDS = 86_400
+_SILENT = (
+    "the speed could not be measured: debug.log is silent; launch the game again to measure it"
+)
 
 
 class SpeedError(RuntimeError):
@@ -72,19 +78,29 @@ def measure_speed(game: Game, days: int = 1825, *, timeout: float | None = None)
     """Advance ``days`` days and return the speed of the game.
 
     The game keeps the days it advanced. Raises ``SpeedError`` when less than
-    20 s could be measured: ask for more days. Compare speeds only between runs
-    made on the same computer, from the same date and with the same days, since
-    the game slows down as a campaign grows.
+    20 s could be measured: ask for more days. Raises it too when ``debug.log`` is
+    silent, before advancing if that was already known: launch the game again. Compare
+    speeds only between runs made on the same computer, from the same date and with the
+    same days, since the game slows down as a campaign grows.
     """
     if isinstance(days, bool) or not isinstance(days, int) or days <= 10:
         raise ValueError("days must be an integer above 10")
+    if game._debug_log_is_silent():
+        game._read_date(expected=game.date)  # debug.log shows this question if it came back
+        if game._debug_log_is_silent():
+            raise SpeedError(_SILENT)
     game.debug_log.read()
     start = len(game.debug_log.lines)
     game.advance(days, timeout=timeout)
     game.debug_log.read()
     if game.date is None:
         raise SpeedError("in-game date unknown after the advance")
-    return speed_from_log(game.debug_log.lines[start:], days, game.date)
+    try:
+        return speed_from_log(game.debug_log.lines[start:], days, game.date)
+    except SpeedError as exc:
+        if game._debug_log_is_silent():
+            raise SpeedError(_SILENT) from exc
+        raise
 
 
 def speed_from_log(lines: Iterable[str], days: int, end: str) -> Speed:

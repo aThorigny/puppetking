@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from . import live_script
 from .debug_log import LogTimeout
-from .game import _RESPONSE_PROBE_AFTER, PilotError
+from .game import _PROBE_LINE_WAIT, _RESPONSE_PROBE_AFTER, PilotError
 
 if TYPE_CHECKING:
     from .game import Game
@@ -158,6 +158,7 @@ class LiveQueries:
         log.read()
         start = len(log.lines)
         deadline = time.monotonic() + timeout
+        line_wait = game._probe_line_wait()
         game._run(f"run {script.filename}", _COMMAND_TIMEOUT, probe=True)
 
         def wait(seconds: float) -> None:
@@ -169,10 +170,20 @@ class LiveQueries:
             wait(min(_RESPONSE_PROBE_AFTER, deadline - time.monotonic()))
         except LogTimeout:
             # The paused game holds these lines back until another command [T].
-            game._send_probe(_COMMAND_TIMEOUT, avoid="")
+            probe = game._send_probe(_COMMAND_TIMEOUT, avoid="")
+            confirmed = time.monotonic()
+            left = deadline - confirmed
             try:
-                wait(deadline - time.monotonic())
+                wait(min(left, line_wait) if line_wait == _PROBE_LINE_WAIT else left)
             except LogTimeout:
+                waited = time.monotonic() - confirmed
+                if waited >= line_wait and not game._was_logged(probe, start):
+                    game._note_silence()
+                    game._missed_probe = (probe, start)
+                    raise LiveQueryError(
+                        f"{_labels(script.questions)}: debug.log is silent, so the answer could "
+                        "not be read; launch the game again to ask questions"
+                    ) from None
                 raise LiveQueryError(self._no_end(script, log.lines[start:], timeout)) from None
         return log.lines[start:]
 

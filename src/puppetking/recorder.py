@@ -137,12 +137,14 @@ class Recorder:
         kept = without_probes(history, self._launch_probes, at_end=False)
         shift = len(history) - len(kept)
         log = without_probes(self._log.events, self._launch_probes, at_end=False)
-        log = without_probes(log, self._final_probes, at_end=True)
+        typed = without_probes(log, self._final_probes, at_end=True)
+        end_logged = len(typed) < len(log) if self._final_probes else None
         return merge(
             kept,
-            log,
+            typed,
             last_before=None if shift else self.history.last_before,
             saved_dates={index - shift: date for index, date in self._saved_dates.items()},
+            end_logged=end_logged,
         )
 
     # --- end of the recording ---------------------------------------------------------

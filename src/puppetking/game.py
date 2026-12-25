@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from . import dates, keys, output_files, restore_watch, timing
-from .debug_log import DebugLog, LogTimeout
+from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
 from .measured_versions import describe_version
 from .save import _HEADER_RE
@@ -50,6 +50,11 @@ DEFAULT_STEAM_EXE = Path(
 # Prefix of a successful console reply in debug.log [T] (CK3 1.21.1.1).
 _CONSOLE_SUCCESS = "console_success: "
 _RESPONSE_PROBE_AFTER = 2.0
+# Least wait for the line of a confirmed probe before calling debug.log silent: the first time,
+# then once a silence is known. A paused game wrote it within 2 s, with every line held back
+# until then [T]; a slow computer may need more [?].
+_FIRST_PROBE_LINE_WAIT = 20.0
+_PROBE_LINE_WAIT = 5.0
 # Alternated: never a repeated command.
 _DATE_PROBES = ("effect debug_log_date = yes", "effect debug_log_date=yes")
 _DATE_LINE = r"DATE: yes - (\d+\.\d+\.\d+)"
@@ -80,6 +85,8 @@ _RELOAD_SCROLL_NOTCHES = 3  # [T] 3 notches move the list down by 2 entries (192
 _RELOAD_CLOSE_PRESSES = 3  # [T] 2 presses were needed (load screen, then pause menu), 16 Dec 2026
 _RELOAD_CLOSE_WAIT = 0.7  # seconds after each cleanup Escape [T] menus closed within 0.25 s
 _NORMAL_LOG_LINE = "][D]["  # what CK3 stops writing when debug.log goes silent [T]
+_ERROR_LINE = re.compile(r"\]\[E\]\[[^\]]*\]: (?!console_)")  # still written then [T]
+_LOG_REPLY = re.compile(r"\]: (.*)$")
 # Least seconds left to a reload before asking the game anything, when debug.log is silent. With a
 # working debug.log, 'In Game' came 7.5 s after the click [T]; not measured on a slower PC [?].
 _SILENT_RELOAD_WAIT = 30.0
@@ -486,6 +493,11 @@ class Game:
         self._dlc_load_created: Path | None = None
         # Index in debug_log.lines from which debug.log is known to be silent
         self._silent_from: int | None = None
+        # Where debug.log was last known to follow the console again, after lines were lost:
+        # index in history, index in debug_log.lines
+        self._log_restart = (0, 0)
+        # Probe that debug.log did not show when it was called silent, index in debug_log.lines
+        self._missed_probe: tuple[str, int] | None = None
         self._error_probe = error_log_probe.ErrorLogProbe(self)
         self._marks_failed = 0  # reloads in a row that could not mark the game
         self.report: Report | None = None
@@ -1044,8 +1056,8 @@ class Game:
             time.sleep(0.2)
         raise PilotError(f"command not received by the game: {command}")
 
-    def _send_probe(self, timeout: float, avoid: str) -> None:
-        """Send one date probe without waiting for its reply or DATE line.
+    def _send_probe(self, timeout: float, avoid: str) -> str:
+        """Send one date probe and return it, without waiting for its reply or DATE line.
 
         The probe text is never ``avoid`` and, when possible, differs from the last
         command in ``self.history`` so that ``run`` adds no separator before it.
@@ -1058,6 +1070,7 @@ class Game:
             text = preferred[0]
         self._next_probe = 1 - _DATE_PROBES.index(text)
         self._run(text, timeout, probe=True)
+        return text
 
     def response(self, command: str, timeout: float = 60) -> str:
         """Return the console reply to the latest ``run`` of ``command``, read from ``debug.log``.
@@ -1079,6 +1092,11 @@ class Game:
         warning or an error) is returned as it is. Raises ``LogTimeout`` if a
         line does not appear within ``timeout`` seconds, or ``PilotError`` if
         the probe command is not confirmed.
+
+        Raises ``LogSilent``, a kind of ``LogTimeout``, when the game confirmed the
+        command and the probe but wrote no line for the probe: ``debug.log`` is silent,
+        usually until the game is launched again. Later calls then send their probe at
+        once and fail within a few seconds, unless ``debug.log`` is written again.
         """
         with self._timed("response", command) as extra:
             reply = self._response(command, timeout)
@@ -1087,84 +1105,112 @@ class Game:
 
     def _response(self, command: str, timeout: float = 60) -> str:
         target = command.strip()
-        runs = sum(1 for _, cmd in self.history if cmd.strip() == target)
-        cmd_pattern = r"Running console command: " + re.escape(target) + r"\s*$"
+        sent = any(entry[1].strip() == target for entry in self.history)
+        silent = sent and self._debug_log_is_silent()
+        line_wait = self._probe_line_wait()
         deadline = time.monotonic() + timeout
-        probed = False
+        probe_at = time.monotonic() + (0.0 if silent else min(_RESPONSE_PROBE_AFTER, timeout))
+        give_up = deadline
+        probe: str | None = None
+        start, confirmed, logged = 0, 0.0, False
+        while True:
+            now = time.monotonic()  # before reading, so that a late line is not missed
+            self.debug_log.read()
+            if probe is not None and not logged:
+                logged = self._was_logged(probe, start)
+            line = self._command_line(target, after_restart=logged or not silent)
+            reply = None if line is None else self._reply_after(line, trusted=logged)
+            if reply is not None:
+                return reply.removeprefix(_CONSOLE_SUCCESS)
+            self._ensure_alive()
+            if now >= (deadline if logged else give_up):
+                break
+            if probe is None and now >= probe_at:
+                start = len(self.debug_log.lines)
+                probe = self._send_probe(min(15, deadline - now), avoid=target)
+                confirmed = time.monotonic()
+                if line_wait == _PROBE_LINE_WAIT:
+                    give_up = min(deadline, confirmed + line_wait)
+                continue
+            time.sleep(0.5)
 
-        try:
-            remaining = deadline - time.monotonic()
-            idx = self.debug_log.wait_for_nth(
-                cmd_pattern,
-                runs,
-                min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0)),
-                check_alive=self._ensure_alive,
+        what = (
+            f"no 'Running console command: {target}' line in debug.log"
+            if line is None
+            else f"no reply line after 'Running console command: {target}' in debug.log"
+        )
+        if probe is None:
+            raise LogTimeout(f"{what} within {timeout:.0f} s (no probe was sent)")
+        restart = (len(self.history), len(self.debug_log.lines))
+        if sent and not logged and now - confirmed >= line_wait:
+            self._note_silence()
+            self._missed_probe = (probe, start)
+            self._log_restart = restart
+            raise LogSilent(
+                f"debug.log is silent: {what}, even after one 'effect debug_log_date = yes' probe, "
+                "although the game confirmed both; launch the game again to read console replies"
             )
-        except LogTimeout as exc:
-            remaining = deadline - time.monotonic()
-            if not probed and remaining > 0:
-                self._send_probe(min(15, remaining), avoid=target)
-                probed = True
-                try:
-                    idx = self.debug_log.wait_for_nth(
-                        cmd_pattern,
-                        runs,
-                        max(deadline - time.monotonic(), 0.01),
-                        check_alive=self._ensure_alive,
-                    )
-                except LogTimeout as exc2:
-                    raise LogTimeout(
-                        f"no 'Running console command: {target}' line in debug.log within "
-                        f"{timeout:.0f} s (even after one 'effect debug_log_date = yes' probe) "
-                        f"({exc2})"
-                    ) from exc2
-            else:
-                raise LogTimeout(
-                    f"no 'Running console command: {target}' line in debug.log within "
-                    f"{timeout:.0f} s (no probe was sent) ({exc})"
-                ) from exc
+        if logged:  # what is missing was lost: count the next runs from here
+            self._log_restart = restart
+        raise LogTimeout(
+            f"{what} within {timeout:.0f} s (even after one 'effect debug_log_date = yes' probe)"
+        )
 
-        remaining = deadline - time.monotonic()
-        if probed:
-            reply_wait = max(remaining, 0.01)
-        else:
-            reply_wait = min(_RESPONSE_PROBE_AFTER, max(remaining, 0.0))
-        try:
-            reply = self.debug_log.wait_for(
-                r"\]: (.*)$",
-                reply_wait,
-                start=idx + 1,
-                check_alive=self._ensure_alive,
-            )
-        except LogTimeout as exc:
-            remaining = deadline - time.monotonic()
-            if not probed and remaining > 0:
-                self._send_probe(min(15, remaining), avoid=target)
-                probed = True
-                try:
-                    reply = self.debug_log.wait_for(
-                        r"\]: (.*)$",
-                        max(deadline - time.monotonic(), 0.01),
-                        start=idx + 1,
-                        check_alive=self._ensure_alive,
-                    )
-                except LogTimeout as exc2:
-                    raise LogTimeout(
-                        f"no reply line after 'Running console command: {target}' in debug.log "
-                        f"within {timeout:.0f} s "
-                        "(even after one 'effect debug_log_date = yes' probe)"
-                    ) from exc2
-            else:
-                if probed:
-                    probe_note = "even after one 'effect debug_log_date = yes' probe"
-                else:
-                    probe_note = "no probe was sent"
-                raise LogTimeout(
-                    f"no reply line after 'Running console command: {target}' in debug.log "
-                    f"within {timeout:.0f} s ({probe_note})"
-                ) from exc
+    def _probe_line_wait(self) -> float:
+        """Seconds without the line of a confirmed probe that mean a silent ``debug.log``.
 
-        return reply.group(1).removeprefix(_CONSOLE_SUCCESS)
+        Short once a silence is known, unless the probe missed then came since: ``debug.log``
+        was only late.
+        """
+        if not self._debug_log_is_silent():
+            return _FIRST_PROBE_LINE_WAIT
+        if self._missed_probe is not None and self._was_logged(*self._missed_probe):
+            return _FIRST_PROBE_LINE_WAIT
+        return _PROBE_LINE_WAIT
+
+    def _was_logged(self, command: str, start: int) -> bool:
+        """Return whether ``debug.log`` shows ``command`` from line ``start`` on."""
+        sent = re.compile(rf"Running console command: {re.escape(command)}\s*$")
+        return any(sent.search(line) for line in self.debug_log.lines[start:])
+
+    def _command_line(self, target: str, *, after_restart: bool) -> int | None:
+        """Index in ``debug.log`` of the line of the latest ``run`` of ``target``, if any.
+
+        Lines are counted, since two runs can give the same line. The lines lost during a
+        silence break that count: with ``after_restart``, the runs sent since
+        ``debug.log`` came back are also counted on their own.
+        """
+        pattern = re.compile(rf"Running console command: {re.escape(target)}\s*$")
+        found = [i for i, line in enumerate(self.debug_log.lines) if pattern.search(line)]
+        runs = [i for i, entry in enumerate(self.history) if entry[1].strip() == target]
+        if not runs:
+            return found[-1] if found else None
+        if len(found) >= len(runs):
+            return found[len(runs) - 1]
+        first_run, first_line = self._log_restart
+        recent = sum(i >= first_run for i in runs)
+        found = [i for i in found if i >= first_line]
+        if after_restart and 0 < recent <= len(found):
+            return found[recent - 1]
+        return None
+
+    def _reply_after(self, index: int, *, trusted: bool) -> str | None:
+        """Return the first text written to ``debug.log`` after line ``index``, if any.
+
+        A silent ``debug.log`` still gets the errors of the game. An error is taken for the
+        reply only if a normal line came after it, or if ``trusted``.
+        """
+        lines = self.debug_log.lines
+        for i in range(index + 1, len(lines)):
+            if match := _LOG_REPLY.search(lines[i]):
+                if match.group(1).startswith("Running console command: "):
+                    return None  # the next command: the reply was lost
+                if trusted or not _ERROR_LINE.search(lines[i]):
+                    return match.group(1)
+                if any(_NORMAL_LOG_LINE in line for line in lines[i + 1 :]):
+                    return match.group(1)
+                return None
+        return None
 
     def errors(self) -> list[str]:
         """Return the ``logs/error.log`` lines written since the game was launched.
@@ -1279,8 +1325,13 @@ class Game:
             return False
         self.debug_log.read()
         sent = f"Running console command: run {self._error_probe.last_file}"
-        if any(sent in line for line in self.debug_log.lines[self._silent_from :]):
+        found = [i for i, line in enumerate(self.debug_log.lines) if sent in line]
+        if found and found[-1] >= self._silent_from:
             self._silent_from = None
+            asked = f"run {self._error_probe.last_file}"
+            for i, entry in enumerate(self.history):
+                if entry[1] == asked:
+                    self._log_restart = (i + 1, found[-1] + 1)
             self._log("debug.log is written again: reading the date from it")
             return False
         return True
@@ -1291,6 +1342,8 @@ class Game:
             return False
         if self._silent_from is None:
             self._silent_from = len(self.debug_log.lines)
+            self._missed_probe = None
+            self._log_restart = (len(self.history), len(self.debug_log.lines))
             self._log("debug.log is silent: reading the date from error.log")
         return True
 
@@ -2009,6 +2062,7 @@ class Game:
             found = self._load_line(name, start, sent)
             if found is not None:
                 self._silent_from = None
+                self._log_restart = (len(self.history), len(self.debug_log.lines))
                 return found
             if gone and silent:
                 self._log("reload: loaded, checked through error.log")

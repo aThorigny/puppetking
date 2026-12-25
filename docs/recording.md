@@ -77,7 +77,9 @@ Then:
 - **Saves made from the game menu.** Use the `save` command.
 - **Loading another save.** A `CHECK` line shows where it happened. The commands after it are still written, but they no longer start from the right place.
 
-A `CHECK` line also appears when the game refused a command, when a scenario may not type it (it stays in the file as a comment), when `debug.log` has no trace of a command (an open event window can [silence it](measured-facts.md#launch-console-time-and-saves-t)), or when the end could not be checked.
+A `CHECK` line also appears when the game refused a command, when a scenario may not type it (it stays in the file as a comment), when `debug.log` has no trace of a command or of its reply, or when the end could not be checked.
+
+When the line says that `debug.log` was silent, the game had [stopped writing its console lines](measured-facts.md#launch-console-time-and-saves-t), as it can after a long advance or with event windows open. The commands are still recorded, without their replies. To get the replies, launch the game again and make a new recording.
 
 ## What Is Measured and What Is Assumed
 

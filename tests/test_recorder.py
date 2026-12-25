@@ -239,7 +239,8 @@ def test_silent_debug_log_is_flagged(session):
 
     assert session.record("observe", silence, "tick_day 3") == 0
     assert session.steps == [("run", "observe"), ("advance", 3)]
-    assert "debug.log has no trace of the next command" in session.text
+    assert "debug.log went silent before the reply to the next command" in session.text
+    assert "debug.log has no trace of the next command because it was silent" in session.text
     assert "end of the recording could not be checked" in session.text
     assert "WARNING: the end could not be checked" in session.out.getvalue()
 

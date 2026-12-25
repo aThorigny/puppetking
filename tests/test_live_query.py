@@ -170,12 +170,34 @@ def test_invalid_condition_sends_nothing(game):
     assert game._keys.typed == []
 
 
-def test_silent_log_raises_with_hints(game, engine):
+def test_silent_log_is_named_and_the_next_question_fails_sooner(game, engine):
     engine.truth = {"a = yes": False}
     game._keys.silent = True
+    waits = []
+    for _ in range(2):
+        started = time.monotonic()
+        with pytest.raises(LiveQueryError, match="debug.log is silent.*launch the game again"):
+            game.is_true("a = yes", timeout=30)
+        waits.append(time.monotonic() - started)
+        assert _run_files(game) == []
+    assert waits[0] >= 30 and waits[1] < 15
+    game._keys.silent = False
+    assert game.is_true("a = yes") is False
+
+
+def test_a_short_wait_is_not_called_a_silence(game, engine):
+    engine.truth = {"a = yes": False}
+    game._keys.silent = True
+    with pytest.raises(LiveQueryError) as short:
+        game.is_true("a = yes", timeout=15)
+    assert "silent" not in str(short.value) and game._silent_from is None
+
+
+def test_file_that_did_not_run_raises_with_hints(game, engine):
+    engine.truth = {"a = yes": False}
+    game._keys.edit_debug = lambda lines: []
     with pytest.raises(LiveQueryError, match="did not run.*event windows"):
         game.is_true("a = yes", timeout=30)
-    assert _run_files(game) == []
 
 
 def test_answer_without_its_last_line_raises(game, engine):

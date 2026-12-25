@@ -183,4 +183,6 @@ A save made with a mod may not load the same way without it. Use a save made wit
 
 The time is read from the clock of `debug.log`, which counts whole seconds. The range in brackets is that reading error only: two measures in a row can differ by more. A measure under 20 s is refused, with a number of days to ask for.
 
+If the measure fails because `debug.log` is silent, the game stopped writing the lines that give the time. Launch it again: a reload does not bring them back.
+
 Compare speeds only on the same computer, from the same save, and with the same number of days. Close other programs first.
