@@ -287,6 +287,7 @@ def test_without_a_window_no_worker_is_started(hwnd):
         service.grab(hwnd)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="starts a Python that needs Windows")
 def test_the_worker_ends_when_its_parent_dies(tmp_path, make_service):
     make_service("ok exit")  # installs the stand-in library
     code = (

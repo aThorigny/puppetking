@@ -34,6 +34,8 @@ CI runs on Python 3.11, 3.12, 3.13, and 3.14. On each version it also installs t
 
 All unit tests must run offline without launching Crusader Kings III (using temporary files and monkeypatched Win32 calls).
 
+Puppet King only works on Windows, but its unit tests also run on Linux and macOS: `tests/windows_stubs.py` stands in for the Windows modules there, and the few tests that need the real ones are skipped. Only the CI, on Windows, decides.
+
 ### In-game tests
 
 Tests that launch the real game are marked `game` and are skipped by default. CI never runs them. The maintainer runs them by hand before each release:
