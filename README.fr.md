@@ -61,9 +61,9 @@ Comme Playwright, il veut être deux choses à la fois :
 
 ## Ce qu'il fait aujourd'hui
 
-- 🔁 **Expériences reproductibles** : relancez dix fois le même scénario à partir de la même sauvegarde et comparez les résultats.
+- 🔁 **Expériences reproductibles** : repartez de la même sauvegarde autant de fois qu'il le faut, comparez deux cas, et soyez prévenu quand les essais ne sont que des [copies les uns des autres](docs/experiments.md#does-the-game-replay-the-same-chance).
 - ⚙️ **Aucun clic manuel** : les commandes console, l'avance du temps et les sauvegardes tournent en arrière-plan pendant que vous continuez à utiliser votre PC.
-- 🛡️ **Votre vraie partie est protégée** : `Guardian` relève l'état de `save games` et copie la sauvegarde chargée, les autosaves et les fichiers du lanceur avant le démarrage, puis les restaure à la sortie. Si une session est coupée net, la copie reste dans `output` pour la [reprise](docs/safety.md#recovery-after-a-crash-or-interrupted-script).
+- 🛡️ **Votre vraie partie est protégée** : `Guardian` relève l'état de `save games` et copie la sauvegarde chargée, les autosaves et les fichiers du lanceur avant le démarrage, puis les restaure à la sortie. Si votre script est arrêté net, un second programme les restaure une fois le jeu fermé ; s'il n'y arrive pas, la copie reste dans `output` pour la [reprise](docs/safety.md#recovery-after-a-crash-or-interrupted-script).
 - 📁 **Sauvegardes rangées à part** : les sauvegardes produites pendant la session sont déplacées dans votre dossier `output`, hors de `save games` et du Steam Cloud.
 - 📝 **Des tests sans code, ou avec pytest** : décrivez un test dans un petit fichier TOML, ou écrivez-le en Python.
 - 🎞️ **Un rapport à rejouer** : `report.html` liste les tests d'une série et rejoue un échec étape par étape.
@@ -152,6 +152,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Ne voir que les **nouvelles erreurs** de vos mods, ou trouver quels mods font planter le jeu au chargement (pas encore essayé sur un vrai plantage) | `python -m puppetking errors` (avec une référence), `python -m puppetking find-mod` | [Mods](docs/mods.md) |
 | Lire une sauvegarde, vérifier son contenu, comparer deux sauvegardes | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Sauvegardes](docs/saves.md) |
 | Comparer des valeurs à un fichier de référence, ou les suivre dans le temps en CSV ou en graphique | `ck3_snapshot`, `track_values` | [Valeurs](docs/values.md) |
+| **Comparer deux cas** sur plusieurs essais, par exemple avec et sans un événement, et mesurer la vitesse du jeu | `compare`, `compare_launches`, `measure_speed` | [Expériences](docs/experiments.md) |
 | Poser une question au jeu en cours, ou savoir **pourquoi un évènement ne se déclenche pas** | `game.is_true`, `game.value`, `game.explain` | [Questions au jeu](docs/live-questions.md) |
 | Connaître la durée d'une série, la suivre, être prévenu sur Discord | `python -m puppetking estimate --series NOM`, `python -m puppetking status DOSSIER` | [Chronométrage](docs/timing.md) |
 | Libérer la place prise par les anciens essais | `python -m puppetking clean DOSSIER --max-runs 5` (montre le plan, ne supprime rien) | [Espace disque](docs/disk-space.md) |

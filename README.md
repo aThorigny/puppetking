@@ -61,9 +61,9 @@ Like Playwright, it is meant to be two things at once:
 
 ## What It Does Today
 
-- 🔁 **Reproducible experiments**: re-run the same scenario ten times from the exact same save and compare the resulting saves.
+- 🔁 **Reproducible experiments**: start again from the exact same save as often as you need, compare two cases, and be told when the runs are only [copies of each other](https://github.com/aThorigny/puppetking/blob/main/docs/experiments.md#does-the-game-replay-the-same-chance).
 - ⚙️ **No manual clicking**: console commands, time advance, and saves run in the background while you keep using your computer.
-- 🛡️ **Your real campaign is protected**: `Guardian` snapshots `save games` and backs up the loaded save, autosaves, and launcher files before launch, then restores them on exit. If a run is cut short, the backup stays in `output` for [recovery](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md#recovery-after-a-crash-or-interrupted-script).
+- 🛡️ **Your real campaign is protected**: `Guardian` snapshots `save games` and backs up the loaded save, autosaves, and launcher files before launch, then restores them on exit. If your script is killed, a second process restores them once the game is closed; if that fails, the backup stays in `output` for [recovery](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md#recovery-after-a-crash-or-interrupted-script).
 - 📁 **Clean output separation**: saves created during a run are moved to your `output` folder, away from `save games` and Steam Cloud.
 - 📝 **Tests without code, or with pytest**: describe a test in a small TOML file, or write it in Python.
 - 🎞️ **A report you can replay**: `report.html` lists the tests of a run and replays a failed one step by step.
@@ -152,6 +152,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | See only the **new errors** of your mods, or find which mods crash the game while it loads (not tried on a real crash yet) | `python -m puppetking errors` (with a baseline), `python -m puppetking find-mod` | [Mods](https://github.com/aThorigny/puppetking/blob/main/docs/mods.md) |
 | Read a save, check its content, compare two saves | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md) |
 | Compare values with a reference file, or follow them over time as CSV or a chart | `ck3_snapshot`, `track_values` | [Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md) |
+| **Compare two cases** over several runs, such as with and without an event, and measure the speed of the game | `compare`, `compare_launches`, `measure_speed` | [Experiments](https://github.com/aThorigny/puppetking/blob/main/docs/experiments.md) |
 | Ask the running game a question, or **why an event does not fire** | `game.is_true`, `game.value`, `game.explain` | [Live questions](https://github.com/aThorigny/puppetking/blob/main/docs/live-questions.md) |
 | Know how long a series takes, follow it, be told on Discord | `python -m puppetking estimate --series NAME`, `python -m puppetking status FOLDER` | [Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md) |
 | Free the disk space of old runs | `python -m puppetking clean FOLDER --max-runs 5` (shows the plan, deletes nothing) | [Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md) |
