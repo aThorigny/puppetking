@@ -61,8 +61,8 @@ ALIVE_SECONDS = 30.0
 ORDERS_NAME = "agent_keeper.json"
 READY_NAME = "agent_keeper_ready.json"
 POLL_SECONDS = 0.2
-#: Once the game of the session has ended, a CK3 still there after this is the player's.
-OTHER_GAME_SECONDS = 5.0
+#: How long Windows may still list the game of the session after its end, on a slow computer.
+CLOSING_SECONDS = 30.0
 _READY_SECONDS = 30.0
 _PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
 #: ``-P`` keeps the current folder out of the import path of the new process. The package
@@ -383,10 +383,14 @@ def watch(
     attempt: str,
     *,
     is_running: Callable[[], bool],
+    is_another_running: Callable[[int], bool],
     end_game: Callable[[int], None] = _end_game,
     wait: float = 60.0,
 ) -> Leftover | None:
-    """Wait for the server to finish or die; in the second case, close the game and restore."""
+    """Wait for the server to finish or die; in the second case, close the game and restore.
+
+    ``is_another_running`` says whether a game other than the given process is running.
+    """
     orders = Orders.read(folder)
     if orders is None or orders.attempt != attempt:
         return None
@@ -411,7 +415,7 @@ def watch(
         time.sleep(POLL_SECONDS)
     result = None
     if orders.state not in ("done", "leave") and needs_restore(folder / BACKUP_NAME):
-        result = _take_over(folder, orders, is_running, end_game, wait)
+        result = _take_over(folder, orders, is_running, is_another_running, end_game, wait)
         _log(folder, f"server stopped, {result.status} ({result.detail})")
     elif watching and orders.state == "leave":
         _log(folder, "ended, the server left the files to the person")
@@ -427,6 +431,7 @@ def _take_over(
     folder: Path,
     orders: Orders,
     is_running: Callable[[], bool],
+    is_another_running: Callable[[int], bool],
     end_game: Callable[[int], None],
     wait: float,
 ) -> Leftover:
@@ -440,8 +445,14 @@ def _take_over(
     started = time.monotonic()
     while (running := _is_running(is_running)) is not False:
         # Not when Windows cannot tell: that may not last.
-        others = ended and running
-        if time.monotonic() - started >= (min(wait, OTHER_GAME_SECONDS) if others else wait):
+        closing = ended and running
+        if closing and _is_running(lambda: is_another_running(game.pid)):
+            # Give up at once: a game started and closed during this wait would go unnoticed.
+            reason = "another Crusader Kings III is running"
+            with contextlib.suppress(OSError):
+                leave_to_the_person(folder, reason)
+            return Leftover(folder, "game_running", reason)
+        if time.monotonic() - started >= (min(wait, CLOSING_SECONDS) if closing else wait):
             break
         time.sleep(0.5)
     time.sleep(min(2.0, wait))  # as Game.close: let Windows release the files
@@ -595,6 +606,7 @@ def main(
     *,
     command: list[str] | None = None,
     is_running: Callable[[], bool] | None = None,
+    is_another_running: Callable[[int], bool] | None = None,
     end_game: Callable[[int], None] = _end_game,
 ) -> int:
     args = sys.argv[1:] if argv is None else argv
@@ -610,7 +622,15 @@ def main(
         return 2
     if is_running is None:
         from ..game import game_may_be_running as is_running
-    watch(Path(args[0]), args[1], is_running=is_running, end_game=end_game)
+    if is_another_running is None:
+        from ..game import is_another_game_running as is_another_running
+    watch(
+        Path(args[0]),
+        args[1],
+        is_running=is_running,
+        is_another_running=is_another_running,
+        end_game=end_game,
+    )
     return 0
 
 

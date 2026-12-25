@@ -83,7 +83,7 @@ Closing a terminal window kills Python at once, so `game.close()` never runs. Fo
 - If the script is killed (terminal closed, stop button of an editor, Task Manager), the game stays open: this process never closes it. Once you quit the game, it waits 2 seconds and does the same restore as `game.close()`. Saves you made in the meantime are moved to the output folder too. The result is written to `pilot_log.txt` there.
 - If your script stayed open after its game had ended, and a save or a settings file was changed more than 2 minutes after that end, you may have played since. This process then restores nothing: the backup is kept, and `pilot_log.txt` gives the command that shows what a restoration would change.
 - If the script was killed at the very moment the game was starting, this process may not know which game is yours. It then restores only after 30 seconds without any CK3.
-- It restores nothing while another CK3 is running, as `game.close()` does, or when Windows does not say whether one is. The backup is then kept, `pilot_log.txt` gives the command to run once CK3 is closed, and this process ends.
+- It restores nothing while another CK3 is running, as `game.close()` does, or when Windows does not say whether one is. Windows can still list a game for a while after its end: this process waits up to about 30 seconds for it, and gives up at once if you start the game again in the meantime. The backup is then kept, `pilot_log.txt` gives the command to run once CK3 is closed, and this process ends.
 
 [`--ck3-keep-open`](pytest.md#look-around-after-a-failure---ck3-keep-open), which leaves the game open after a failed test, relies on the same process: if it is not running, the game is not left open.
 
