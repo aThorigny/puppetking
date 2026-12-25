@@ -87,7 +87,7 @@ import sys
 import time
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, nullcontext, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -112,7 +112,7 @@ from puppetking.report import (
 )
 from puppetking.report_html import write_html_report
 from puppetking.run_results import RESULTS_FILE, error_line, write_results
-from puppetking.trace import StepCamera, StepCollector
+from puppetking.trace import LogPlace, LogSilence, StepCamera, StepCollector
 
 if TYPE_CHECKING:
     from puppetking.game import Game
@@ -1040,6 +1040,7 @@ class _RunCollector:
             run_info.series = _series_name(session.config)
             run_info.game_version = state.game_version
             run_info.disk = run_disk
+            run_info.silences = _log_silences(state)
             run_info.trace_mode = session.config.getoption("--ck3-trace")
             camera = state.collector.camera if state.collector is not None else None
             run_info.trace_note = state.trace_note or (camera.note if camera else None)
@@ -1214,6 +1215,22 @@ def _attach_log(state: _SessionState) -> None:
     except Exception as exc:  # noqa: BLE001 - never hide the run's own outcome
         with suppress(Exception):
             state.game._log(f"report: console replies not read: {type(exc).__name__}: {exc}")
+
+
+def _log_silences(state: _SessionState) -> list[LogSilence]:
+    """The silences of ``debug.log``, with the names of the tests as the report shows them."""
+
+    def shown(place: LogPlace) -> LogPlace:
+        record = state.records.get(place.test or "")
+        if record is None:
+            return place
+        attempt = f", attempt {record.attempt}" if record.attempt > 1 else ""
+        return replace(place, test=f"{record.nodeid}{attempt}")
+
+    return [
+        LogSilence(shown(silence.start), shown(silence.end) if silence.end else None)
+        for silence in (state.collector.silences if state.collector is not None else ())
+    ]
 
 
 def _note_game_test(state: _SessionState, nodeid: str) -> None:

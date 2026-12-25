@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
@@ -26,6 +27,7 @@ from .scenario import (
     load_scenario,
 )
 from .scenario_run import ScenarioResult, run_scenario
+from .trace import LogPlace, LogSilence, find_silences, read_commands
 
 if TYPE_CHECKING:
     from .game import Game
@@ -180,6 +182,25 @@ def _write_line(out: TextIO, line: str) -> None:
     out.flush()
 
 
+def _log_silences(game: Game) -> list[LogSilence]:
+    """The silences of ``debug.log``, by the steps of the scenario. Never raises."""
+    try:
+        game.debug_log.read()
+        spans = find_silences(game, *read_commands(game))
+        steps = [entry.step_path[0] if entry.step_path else None for entry in game.history]
+        found = []
+        for first, last in spans:
+            met = [name for name in steps[first : None if last is None else last + 1] if name]
+            if met:
+                end = None if last is None else LogPlace(met[-1])
+                found.append(LogSilence(LogPlace(met[0]), end))
+        return found
+    except Exception as exc:  # noqa: BLE001 - never hide the result of the scenario
+        with suppress(Exception):
+            game._log(f"report: silences of debug.log not read: {type(exc).__name__}: {exc}")
+        return []
+
+
 class _Runner:
     """One scenario: launch, steps, failure save, close, report."""
 
@@ -268,6 +289,7 @@ class _Runner:
             raise _Stop from exc
         for anomaly in self.info.guardian.anomalies:
             _write_line(self.out, f"WARNING: player files: {anomaly}")
+        self.info.silences = _log_silences(game)
 
     def _collect(self, game: Game) -> None:
         """Copy the commands, captures and timings of the game into the report record."""

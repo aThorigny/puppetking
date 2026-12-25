@@ -2291,6 +2291,32 @@ def test_error_while_reading_replies_changes_no_result(pytester, run, fake_game,
     assert "- `observe`" in _report(pytester)
 
 
+def test_report_says_from_which_step_debug_log_was_silent(pytester, run, fake_game):
+    pytester.makepyfile(
+        """
+def test_a(game):
+    game.run("one")
+    kept = list(game.debug_log.lines)
+    game.wait(3)
+    game.debug_log.lines[:] = kept
+
+def test_b(game):
+    game.run("two")
+    game.debug_log.lines.clear()
+    game.debug_log.lines += [
+        "[00:00:01][C][console.cpp:1]: Running console command: one",
+        "[00:00:01][C][console.cpp:2]: console_success: did one",
+    ]
+"""
+    )
+    run("--run-game", "--ck3-save", "s").assert_outcomes(passed=2)
+    (line,) = [x for x in _report(pytester).splitlines() if x.startswith("- debug.log: ")]
+    assert "silent from step 2 of `" in line
+    assert "::test_a` (`wait_until something`) to the end." in line
+    page = (pytester.path / "puppetking-results" / "report.html").read_text(encoding="utf-8")
+    assert "silent from step 2 of " in page
+
+
 # --- Captures of the steps (--ck3-trace) --------------------------------------
 
 TRACED = ("--run-game", "--ck3-save", "s", "--ck3-no-failure-capture", "--ck3-no-failure-save")

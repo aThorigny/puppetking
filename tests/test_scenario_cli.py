@@ -277,3 +277,32 @@ def test_command_line(monkeypatch, capsys):
     monkeypatch.setattr(cli, "run_files", interrupted)
     assert main.main(["run", "a"]) == 130
     assert "Interrupted" in capsys.readouterr().err
+
+
+def test_report_says_from_which_step_debug_log_was_silent(launcher, monkeypatch):
+    launch = launcher.launch
+
+    def silent_launch(save, **kwargs):
+        game = launch(save, **kwargs)
+        # The log got the first command only; the game noticed the silence at the next one.
+        written = "[00:00:01][D][console.cpp:1]: Running console command: "
+        reply = "[00:00:01][D][console.cpp:2]: console_success: "
+        game.debug_log = types.SimpleNamespace(lines=[], read=lambda: [])
+        run = game.run
+
+        def logged_run(command, **options):
+            run(command, **options)
+            if len(game.history) == 1:
+                game.debug_log.lines += [written + command, f"{reply}done"]
+            else:
+                game._silent_from = 1
+
+        game.run = logged_run
+        return game
+
+    monkeypatch.setattr(launcher, "launch", silent_launch)
+    source = PASSING.replace('save = "after"', 'run = "observe"\n[[step]]\nsave = "after"')
+    assert _run(_write("gold", source))[0] == 0
+    report = Path("puppetking-results/gold/report.md").read_text(encoding="utf-8")
+    (line,) = [line for line in report.splitlines() if line.startswith("- debug.log: ")]
+    assert line.startswith("- debug.log: silent from `step 3: run observe` to the end.")
