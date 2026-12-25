@@ -53,7 +53,7 @@ Mark a new in-game test with `@pytest.mark.game` (or `pytestmark = pytest.mark.g
 
 ### Release build tools
 
-The release workflow installs its build tools from `requirements/release.txt`, pinned with hashes for Linux and Python 3.12 (the platform of the release build job). Only wheels are accepted (`--only-binary :all:`), so installing them runs no setup script. Dependabot updates this file monthly; after editing `requirements/release.in`, regenerate it with:
+The release workflow installs its build tools from `requirements/release.txt`, pinned with hashes for Linux and Python 3.12 (the platform of the release build job). Only wheels are accepted (`--only-binary :all:`), so installing them runs no setup script. The build backend (`hatchling`) is in this file too, and the build runs with `--no-isolation`, because `python -m build` would otherwise download its latest version. Dependabot updates this file monthly; after editing `requirements/release.in`, regenerate it with:
 
 ```shell
 uv pip compile requirements/release.in --generate-hashes --python-platform linux --python-version 3.12 -o requirements/release.txt
