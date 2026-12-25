@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+from . import leftovers
 from .guardian import (
     REPLACED_DIR,
     AlreadyRestored,
@@ -21,6 +22,7 @@ from .guardian import (
     RestoreBusy,
     backup_id,
     is_network_path,
+    needs_restore,
     read_snapshot,
     recorded_process,
     same_folder,
@@ -78,6 +80,21 @@ def _refuse_if_in_use(snapshot: dict, is_game_running: Callable[[], bool]) -> No
             f"another Puppet King process (process {watcher.pid}) is already waiting to restore "
             "these files by itself: look at pilot_log.txt in a moment"
         )
+
+
+def _refuse_other_sessions(user_dir: Path, backup_dir: Path) -> None:
+    """Refuse while a session of the same user folder, with another backup, is alive."""
+    for item in leftovers.find(user_dir).leftovers:
+        if item.record is None:
+            raise Refused(
+                f"cannot tell whether another session uses {user_dir}: {item.problem}"
+            )
+        if item.process is not None and not same_folder(item.record.backup_dir, backup_dir):
+            raise Refused(
+                f"another Puppet King session uses the same CK3 user folder (process "
+                f"{item.process.pid}, output folder {item.record.backup_dir.parent}): let it "
+                "finish, or end it first"
+            )
 
 
 def _choose_user_dir(
@@ -141,13 +158,21 @@ def format_report(report: Report) -> list[str]:
 def _apply(
     guardian: Guardian, output: Path, is_game_running: Callable[[], bool], say: Callable
 ) -> int:
-    with guardian.locked(wait=0):
+    with leftovers.locked(wait=0), guardian.locked(wait=0):
         # Again: the first look was before this process was the only one allowed to restore.
         _refuse_if_in_use(read_snapshot(guardian.backup_dir), is_game_running)
+        _refuse_other_sessions(guardian.user_dir, guardian.backup_dir)
         report = guardian.restore(output)
         deleted = not report.anomalies and guardian.discard()
     for line in format_report(report):
         say(line)
+    if report.anomalies and not report.unrestored:
+        say(
+            "every backed-up file was put back, but the anomalies above cannot be repaired: the "
+            f"backup is kept in {guardian.backup_dir}. Move or delete that folder once you no "
+            "longer need it"
+        )
+        return 1
     if report.anomalies:
         say(
             f"not everything could be restored: the backup is kept in {guardian.backup_dir}. "
@@ -172,6 +197,11 @@ def _run(
     if backup_id(backup_dir) is None:
         raise Refused(f"no backup in {output}: nothing to restore there")
     snapshot = read_snapshot(backup_dir)
+    if not needs_restore(backup_dir):
+        raise Refused(
+            f"nothing to restore: every file of the backup in {backup_dir} was already put back. "
+            "You can delete that folder"
+        )
     _refuse_if_in_use(snapshot, is_game_running)
     user_dir, problem = _choose_user_dir(snapshot.get("user_dir"), args.user_dir, find_user_dir)
     say(f"backup: {backup_dir} ({snapshot.get('date', 'unknown date')})")
@@ -181,6 +211,7 @@ def _run(
         if args.apply:
             raise Refused(advice)
         say(f"note: {advice}")
+    _refuse_other_sessions(user_dir, backup_dir)
     guardian = Guardian.resume(user_dir, backup_dir)
     if args.apply:
         return _apply(guardian, output, is_game_running, say)

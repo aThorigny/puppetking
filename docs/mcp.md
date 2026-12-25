@@ -134,6 +134,8 @@ The *keeper* is a small invisible process, started with each session. It closes 
 
 In the last case of the table, if you have played in the meantime, nothing is touched, because restoring would undo your game. New launches are refused until you follow [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script); the backup is in `<output>/<session>/_guardian_backup`.
 
+A backup can also be kept although all your files were put back, because something else had changed, such as a save deleted during the session. It prevents no launch, and you can delete it. A launch is refused too when another run on the same CK3 user folder, with another output folder, still has files to put back: see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run).
+
 ### How the Keeper Outlives the Client
 
 On Windows, some clients put the server in a *job*: a group of processes that Windows stops together when the client ends, or about 2 seconds after it disconnects. The client of the official Python SDK does this (see [Measured Game Facts](measured-facts.md)). A keeper inside that group would stop before it could restore anything. So:

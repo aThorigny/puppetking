@@ -21,6 +21,10 @@ Several processes can want to restore the same backup: the session itself, the p
 that watches over it, or the ``restore`` command. Each one does it inside
 :meth:`Guardian.locked`, which lets a single process in and refuses a backup that another
 one has already dealt with.
+
+A backup can be kept although every file was put back, for example when another save changed
+during the run. Its snapshot then says so (:func:`needs_restore`), and it no longer counts as
+a restoration to do. :mod:`puppetking.leftovers` finds those of the other output folders.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ from .console_rules import SAVE_COMMANDS, command_word, split_commands
 from .restore_lock import LockBusy, file_lock
 from .safe_move import fingerprint as _fingerprint
 from .safe_move import move_file, record_run_save
-from .status import _process_start
+from .status import _append_log, _process_start
 
 # Root user-directory files that the game may rewrite during a session.
 ROOT_FILES = (
@@ -156,6 +160,19 @@ def read_snapshot(backup_dir: Path) -> dict[str, Any]:
     return data
 
 
+def needs_restore(backup_dir: Path) -> bool:
+    """True when ``backup_dir`` holds a backup whose files were not all put back.
+
+    A backup that cannot be read counts as one.
+    """
+    try:
+        return read_snapshot(backup_dir).get("restored") is not True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def recorded_process(snapshot: dict[str, Any], role: str) -> ProcessId | None:
     """Return the ``session`` or ``watcher`` process of a snapshot, if it is recorded."""
     data = snapshot.get(role)
@@ -171,7 +188,14 @@ def _write_snapshot(backup_dir: Path, data: dict[str, Any]) -> None:
     """Write ``snapshot.json`` in one step: it is never seen half written."""
     temporary = backup_dir / f"{SNAPSHOT_FILE}.tmp"
     temporary.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(temporary, backup_dir / SNAPSHOT_FILE)
+    for tries_left in reversed(range(10)):
+        try:
+            os.replace(temporary, backup_dir / SNAPSHOT_FILE)
+            return
+        except PermissionError:  # Windows refuses while another process is reading it
+            if not tries_left:
+                raise
+            time.sleep(0.05)
 
 
 def record_watcher(backup_dir: Path) -> None:
@@ -297,6 +321,8 @@ class Report:
             file of the same name was moved there, and of the files replaced by a late
             restoration (:meth:`Guardian.resume`).
         cleaned: Names of the temporary effect files deleted from ``run``.
+        unrestored: Those of the anomalies about a file that could not be put back or moved.
+            When there are none, the restoration is over, even if the backup is kept.
         already_restored: True when another process had restored the files: nothing was
             changed.
     """
@@ -308,6 +334,7 @@ class Report:
     kept: list[Path] = field(default_factory=list)
     cleaned: list[str] = field(default_factory=list)
     already_restored: bool = False
+    unrestored: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -332,9 +359,13 @@ class Preview:
 
 
 class Guardian:
-    """Back up and restore CK3 player files around an automated session."""
+    """Back up and restore CK3 player files around an automated session.
 
-    def __init__(self, user_dir: Path, backup_dir: Path):
+    ``temporary_user_dir`` is for a user folder made for a single launch, which holds no file
+    of the player: a run that was stopped there prevents no other launch.
+    """
+
+    def __init__(self, user_dir: Path, backup_dir: Path, *, temporary_user_dir: bool = False):
         self.user_dir = Path(user_dir)
         self.saves_dir = self.user_dir / "save games"
         self.backup_dir = Path(backup_dir)
@@ -342,6 +373,7 @@ class Guardian:
         self._copies: dict[Path, Path] = {}  # original -> backup copy
         self._shared: dict[Path, Path] = {}  # same, for a copy that several files name
         self._absent: list[str] = []
+        self._temporary = temporary_user_dir
         self._id: str | None = None  # the backup this guardian made or resumed
         # Set when the player may have played since the run: the files on disk can be theirs.
         self.keep_replaced = False
@@ -365,13 +397,34 @@ class Guardian:
         return [path for path in candidates if _mode(path)]
 
     def protect(self, loaded_save: Path | None = None) -> None:
-        """Snapshot and back up player files. Must be called while CK3 is closed."""
+        """Snapshot and back up player files. Must be called while CK3 is closed.
+
+        Raises :class:`~puppetking.leftovers.LeftoverFiles`, a ``FileExistsError``, when an
+        earlier run of the same user folder still has files to put back.
+        """
+        from . import leftovers  # it needs this module
+
+        if self._temporary:
+            self._protect_locked(loaded_save)
+            return
+        with leftovers.locked():  # until the record is written: see leftovers.locked
+            for line in leftovers.drop(leftovers.refuse(self.user_dir)):
+                _append_log(self.backup_dir.parent, line)
+            self._protect_locked(loaded_save)
+
+    def _protect_locked(self, loaded_save: Path | None) -> None:
         self.backup_dir.parent.mkdir(parents=True, exist_ok=True)
         with _lock(self.backup_dir, LOCK_WAIT):  # an earlier backup may be being deleted
             self._protect(loaded_save)
 
     def _protect(self, loaded_save: Path | None) -> None:
         if (self.backup_dir / SNAPSHOT_FILE).exists():
+            if not needs_restore(self.backup_dir):
+                raise FileExistsError(
+                    f"an earlier run kept its backup in {self.backup_dir}, although its files "
+                    "were all put back, because something else had changed: move or delete that "
+                    "folder, or use another output folder"
+                )
             raise FileExistsError(
                 f"a previous session was not restored ({self.backup_dir}): "
                 f"close CK3, then run: python -m puppetking restore \"{self.backup_dir.parent}\" "
@@ -403,21 +456,32 @@ class Guardian:
             self._copies[src] = dest
         me = ProcessId.current()
         identity = secrets.token_hex(16)
-        _write_snapshot(
-            self.backup_dir,
-            {
-                "id": identity,
-                "date": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "user_dir": os.path.abspath(self.user_dir),
-                "session": {"pid": me.pid, "start": me.start},
-                "saves": self._snapshot,
-                "copies": {
-                    os.path.abspath(k): os.path.abspath(v) for k, v in self._copies.items()
-                },
-                "absent": self._absent,
-            },
-        )
+        snapshot = {
+            "id": identity,
+            "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "user_dir": os.path.abspath(self.user_dir),
+            "session": {"pid": me.pid, "start": me.start},
+            "saves": self._snapshot,
+            "copies": {os.path.abspath(k): os.path.abspath(v) for k, v in self._copies.items()},
+            "absent": self._absent,
+        }
+        self._write_backup(identity, snapshot)
         self._id = identity
+
+    def _write_backup(self, identity: str, snapshot: dict[str, Any]) -> None:
+        """Record the session, then write the snapshot, which makes the backup count."""
+        from . import leftovers
+
+        if self._temporary:
+            _write_snapshot(self.backup_dir, snapshot)
+            return
+        # In this order, a stop in between leaves a record without a backup: it is dropped.
+        leftovers.write(identity, self.backup_dir, self.user_dir)
+        try:
+            _write_snapshot(self.backup_dir, snapshot)
+        except BaseException:
+            leftovers.forget(identity)
+            raise
 
     @classmethod
     def resume(cls, user_dir: Path, backup_dir: Path) -> Guardian:
@@ -507,20 +571,33 @@ class Guardian:
         Call :meth:`restore` then :meth:`discard` inside it. Raises :class:`RestoreBusy` when
         another process holds the lock for longer than ``wait`` seconds (default:
         ``LOCK_WAIT``), and :class:`AlreadyRestored` when the backup this guardian made or
-        resumed is no longer there.
+        resumed is no longer there, or when all its files were already put back.
         """
-        if self._id is None or backup_id(self.backup_dir) is None:
+        if self._id is None or not needs_restore(self.backup_dir):
             raise AlreadyRestored(self._gone())
         with _lock(self.backup_dir, LOCK_WAIT if wait is None else wait):
-            if backup_id(self.backup_dir) != self._id:
+            if backup_id(self.backup_dir) != self._id or not needs_restore(self.backup_dir):
                 raise AlreadyRestored(self._gone())
             yield
 
     def _gone(self) -> str:
-        return f"the files were already restored: no backup of this run in {self.backup_dir}"
+        return f"the files were already restored: nothing left to put back in {self.backup_dir}"
+
+    def _finish(self) -> None:
+        """Note that every file was put back: the backup no longer prevents a launch."""
+        from . import leftovers
+
+        if self._id is None:
+            return
+        with suppress(OSError, ValueError):
+            snapshot = read_snapshot(self.backup_dir)
+            _write_snapshot(self.backup_dir, {**snapshot, "id": self._id, "restored": True})
+        leftovers.forget(self._id)
 
     def discard(self) -> bool:
         """Delete the backup; return ``False`` if it is still there."""
+        from . import leftovers
+
         tries = 5  # Windows refuses while another program is reading it
         while True:
             tries -= 1
@@ -532,6 +609,8 @@ class Guardian:
                 if not tries:
                     return False
                 time.sleep(0.1)
+        if self._id is not None:
+            leftovers.forget(self._id)
         for copy in (*self._copies.values(), *self._shared.values()):
             _allow_changes(copy)
         shutil.rmtree(self.backup_dir, ignore_errors=True)
@@ -556,6 +635,7 @@ class Guardian:
                 f"your mod list was not put back ({exc}): run "
                 f'python -m puppetking restore "{self.backup_dir.parent}"'
             )
+        self._finish()  # in case the backup cannot be deleted
         self.discard()
         return None
 
@@ -682,13 +762,17 @@ class Guardian:
                 ]
         return []
 
-    def _unexpected_changes(self) -> list[str]:
-        """Files that a restoration leaves as they are, and that may not be as before."""
-        found = [
+    def _shared_copies(self) -> list[str]:
+        """Files that a restoration leaves as they are, because it cannot tell their copy."""
+        return [
             f"could not restore {self._label(orig)}: several files share the copy {copy}, which "
             "can be the one of another file"
             for orig, copy in self._shared.items()
         ]
+
+    def _unexpected_changes(self) -> list[str]:
+        """Changes to the saves that have no backup: no restoration can undo them."""
+        found = []
         for name, fp in self._snapshot.items():
             entry = self.saves_dir / name
             if entry in self._copies or entry in self._shared:
@@ -711,7 +795,7 @@ class Guardian:
             if self.keep_replaced and present:
                 plan.aside.append(orig)
         plan.removed = self._created(plan.anomalies)
-        plan.anomalies += self._unexpected_changes()
+        plan.anomalies += self._shared_copies() + self._unexpected_changes()
         return plan
 
     def restore(self, output_dir: Path, *, commands: Iterable[str] = ()) -> Report:
@@ -720,7 +804,9 @@ class Guardian:
         ``commands`` are the console commands typed during the run: a save written by one
         of them is recorded, so that the next run can replace it.
 
-        Another process may want to do the same: call this inside :meth:`locked`.
+        Once every file was put back or moved, the backup no longer prevents a launch, even if
+        other anomalies are reported. Another process may want to do the same: call this inside
+        :meth:`locked`.
         """
         report = Report()
         output_dir = Path(output_dir)
@@ -794,6 +880,10 @@ class Guardian:
                 path.unlink()
                 report.cleaned.append(path.name)
 
-        # 5. Files left as they are.
+        # 5. Files left as they are. Only those that have a copy are still to be put back.
+        report.anomalies += self._shared_copies()
+        report.unrestored = list(report.anomalies)
         report.anomalies += self._unexpected_changes()
+        if not report.unrestored:
+            self._finish()
         return report

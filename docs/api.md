@@ -55,7 +55,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 
 The launch is refused when the game and Puppet King would not use the same user folder: a `-userdir=` option that names another folder than the one in use, or `CK3_USER_DIR` set to another folder than the default one without `user_dir` or `-userdir=`. Links are followed and case is ignored.
 
-Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists, or `PilotError` if a pre-launch safety check fails (including kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
+Raises `ValueError` for an unknown `mouse_policy`, an invalid `console_scancode`, `user_dir` together with `-userdir=`, or a `-userdir=` that is not a full path, `FileExistsError` if `<output>/_guardian_backup/snapshot.json` already exists although the files of that run were put back, or was made by an earlier version, or `PilotError` if a pre-launch safety check fails (including [files left by an earlier run](safety.md#files-left-by-an-earlier-run), and kind `03` Ironman or unsupported save kinds), a requested mod is not loaded, CK3 fails to load, or the post-load date probe fails for a kind `01` binary save.
 
 ### `Game` Attributes
 
@@ -556,6 +556,7 @@ def check_load(
     options: tuple[str, ...] = (),
     timeout: float = 300,
     user_dir: str | Path | None = None,
+    temporary_user_dir: bool = False,
 ) -> LoadCheckResult
 ```
 
@@ -566,8 +567,9 @@ def check_load(
 | `options` | `()` | Extra command-line arguments appended to the `ck3.exe` launch command. Options starting with `-loadsave` (case-insensitive) are refused with `ValueError`: `check_load` never loads a save. |
 | `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
 | `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Two different folders for the game and Puppet King are refused as in [`Game.launch`](#gamelaunch). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
+| `temporary_user_dir` | `False` | `True` when `user_dir` was made for this launch only and holds no file of the player. If the launch is stopped abruptly, it then does not prevent [the next ones](safety.md#files-left-by-an-earlier-run). |
 
-Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space) and protects player files with `Guardian`.
+Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space, no [files left by an earlier run](safety.md#files-left-by-an-earlier-run)) and protects player files with `Guardian`.
 
 - A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
 - If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `LoadTimeout` (`from puppetking.load_check import LoadTimeout`), a kind of `PilotError`. If the files could not all be restored, it raises a plain `PilotError`.
@@ -865,8 +867,10 @@ Back up and restore CK3 player files around an automated session. See [Save Safe
 #### `Guardian.__init__`
 
 ```python
-def __init__(self, user_dir: Path, backup_dir: Path)
+def __init__(self, user_dir: Path, backup_dir: Path, *, temporary_user_dir: bool = False)
 ```
+
+`temporary_user_dir` is for a user folder made for a single launch, which holds no file of the player: `protect` then neither looks for [files left by an earlier run](safety.md#files-left-by-an-earlier-run) nor records the session.
 
 #### `Guardian.files_to_copy`
 
@@ -882,7 +886,9 @@ Return the existing files that `protect` will back up.
 def protect(self, loaded_save: Path | None = None) -> None
 ```
 
-Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`.
+Snapshot and back up player files. Must be called while CK3 is closed. Raises `FileExistsError` if `snapshot.json` already exists in `backup_dir`, or its subclass `puppetking.leftovers.LeftoverFiles` if an earlier run of the same user folder still has files to put back. Raises `puppetking.guardian.RestoreBusy` when another session is starting at the same time for more than a minute.
+
+The session is recorded in `%LOCALAPPDATA%\puppetking\sessions` until its files are put back.
 
 `snapshot.json` records the copies, the user folder, and the process number and start time of this Python session (`session`) and of the process that watches over it, if any (`watcher`).
 
@@ -904,7 +910,7 @@ Raises `FileNotFoundError` without a backup, or `ValueError` when `snapshot.json
 def locked(self, wait: float | None = None) -> Iterator[None]
 ```
 
-Keep every other process from restoring this backup inside the `with` block. Call `restore`, then `discard`, inside it. Raises `puppetking.guardian.RestoreBusy` (an `OSError`) when another process still holds the lock after `wait` seconds (60 by default), and `puppetking.guardian.AlreadyRestored` (a `FileNotFoundError`) when this backup is no longer there.
+Keep every other process from restoring this backup inside the `with` block. Call `restore`, then `discard`, inside it. Raises `puppetking.guardian.RestoreBusy` (an `OSError`) when another process still holds the lock after `wait` seconds (60 by default), and `puppetking.guardian.AlreadyRestored` (a `FileNotFoundError`) when this backup is no longer there or when all its files were already put back.
 
 #### `Guardian.preview`
 
@@ -944,9 +950,10 @@ class Report:
     kept: list[Path]
     cleaned: list[str]
     already_restored: bool
+    unrestored: list[str]
 ```
 
-Summary returned by `Guardian.restore`. `restored` lists the names of the files put back, with their subfolder of `save games` if any. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`.
+Summary returned by `Guardian.restore`. `restored` lists the names of the files put back, with their subfolder of `save games` if any. `cleaned` lists the temporary effect files deleted from `run`. `already_restored` is true when `Game.close()` or `check_load()` found that another process had restored the files, and changed nothing. `kept` lists the files of the output folder that were renamed because a file of the same name was moved there, and the files replaced after `Guardian.resume`. `unrestored` lists those of the `anomalies` about a file that could not be put back or moved: without any, the restoration is over, even if the backup is kept.
 
 ---
 

@@ -10,9 +10,29 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 2. **The target save is Ironman or an unsupported format**: Puppet King inspects the `SAV` header kind and rejects kind `03` (Ironman, compressed binary, where console commands are disabled) as well as unmeasured kinds (`04`, `05`, etc.) or non-CK3 files upfront (`[T]` CK3 1.21.1.1, 20 December 2026). Plaintext saves (kinds `00` and `02`) and non-Ironman uncompressed binary autosaves (kind `01`, whose starting date is read with a date probe after loading) are accepted (`[T]` CK3 1.21.1.1, 20 December 2026).
 3. **`output` is inside `save games`**: placing session outputs inside `save games` would pollute your save list and trigger Steam Cloud uploads.
 4. **Low free disk space**: free space on the `output` drive must be at least twice the total size of the files to back up (CK3 saves can exceed 100 MB each).
-5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup. The message gives the command that restores it.
+5. **An un-restored backup exists**: if `<output>/_guardian_backup/snapshot.json` already exists from an interrupted run, `Guardian.protect()` raises `FileExistsError` rather than overwriting your previous backup. The message gives the command that restores it. When its files were already put back, and it was only kept because something else had changed, the message says to move or delete that folder.
 6. **`save games` cannot be opened**, for example a link to a drive that is not connected: `Guardian.protect()` raises `NotADirectoryError`, because it could not tell your saves from those of the run afterwards.
 7. **The game would use another user folder**: a `-userdir=` option, or `CK3_USER_DIR`, names a folder that the game and Puppet King would not share, or the folder does not exist. The game would then write in a folder that is not backed up: with `CK3_USER_DIR` alone, that is your own one in Documents, because the game does not read this variable. See [Running Tests on a Separate Copy of the Game](#running-tests-on-a-separate-copy-of-the-game).
+8. **An earlier run with another output folder still has files to put back**: see [Files Left by an Earlier Run](#files-left-by-an-earlier-run).
+
+`check_load()` makes the same checks, except the one about the save.
+
+## Files Left by an Earlier Run
+
+A run that was stopped can leave its own mod list, autosaves, or settings in your user folder. A new run would back them up as if they were yours. So `Game.launch()` and `check_load()` refuse to start, with `PilotError`, as long as an earlier run of the same CK3 user folder has files to put back, whatever its output folder. The message gives its backup folder and what to do:
+
+- the run is over: the exact [`restore`](#recovery-after-a-crash-or-interrupted-script) command;
+- its process is still running: let it finish. If its game is already closed, `pilot_log.txt` can say why the files were not put back; end that process (the message gives its number). An MCP server that left the files to you stays in this case until you stop the program that uses it;
+- another Puppet King process puts the files back once the game of that run is closed: close any open CK3, then try again in a moment.
+
+To know this, each session writes a small file in `%LOCALAPPDATA%\puppetking\sessions`: its user folder, its backup folder, and its process number and start time. The file is deleted once every backed-up file was put back. `python -m puppetking doctor` lists what is still to be put back.
+
+- **You have played since, and want to keep your files as they are now**: delete the backup folder instead of running the command. The record is dropped at the next launch, with a line in `pilot_log.txt`. Your mod list can still be the one of the stopped run: check it in the launcher.
+- **The backup is on a drive that is not connected**: the launch is refused. Connect the drive, or, if it will not come back, delete the record named in the message.
+- **A record cannot be read**: the launch is refused, because it may be about your files. The message gives its path: delete it once you have checked that no output folder holds a `_guardian_backup` to restore.
+- **Every file was put back, but the backup was kept** because something else had changed, such as a save deleted during the run: it prevents no launch, except into the same output folder. Move or delete that folder.
+
+Runs made by version 0.3.1 or earlier have no such record. `errors` and `find-mod` write none either, because they [never write to your user folder](#commands-that-never-write-to-your-user-folder).
 
 ## Console Commands That Write a Save
 
@@ -48,7 +68,7 @@ When `game.close()` runs (automatically on exiting the `with` block):
 3. Every backed-up file that changed or disappeared is copied back in place.
 4. If `dlc_load.json` was absent before launch and created during the run, it is moved out of the user directory to `<output>/dlc_load.created.json` (moved rather than deleted, so nothing is lost) and listed under `Removed` in the report.
 5. Any pre-existing uncopied save that unexpectedly changed or disappeared is recorded in `game.report.anomalies`.
-6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically.
+6. If `game.report.anomalies` is empty, `_guardian_backup/` is deleted automatically. Otherwise it is kept, and `pilot_log.txt` gives its path. `game.report.unrestored` lists the anomalies about a file that could not be put back or moved: only those prevent [the next launches](#files-left-by-an-earlier-run).
 
 Only one process restores a backup at a time. It holds a lock, the file `<output>/_guardian_backup.lock`, which Windows releases by itself if the process is killed. `game.close()` waits up to a minute for it, then raises `PilotError` and keeps the backup. If another process restored the files in the meantime, `game.close()` changes nothing: `game.report.already_restored` is true and `pilot_log.txt` says so.
 
@@ -94,13 +114,15 @@ python -m puppetking restore "<output>"
 python -m puppetking restore "<output>" --apply
 ```
 
-When everything went well, the backup is deleted. Otherwise the command lists the anomalies, keeps the backup, and returns `1`: fix the cause (for example, a file open in another program) and run it again. If it says that several files share a copy (possible in a backup made by version 0.3.0 or earlier), none of these files is changed: compare them with that copy yourself. For an anomaly that nothing can repair, such as another save deleted since, delete `<output>/_guardian_backup` yourself once you no longer need it.
+When everything went well, the backup is deleted. Otherwise the command lists the anomalies, keeps the backup, and returns `1`: fix the cause (for example, a file open in another program) and run it again. If it says that several files share a copy (possible in a backup made by version 0.3.0 or earlier), none of these files is changed: compare them with that copy yourself. For an anomaly that nothing can repair, such as another save deleted since, the command says that every backed-up file was put back: delete `<output>/_guardian_backup` yourself once you no longer need it.
 
 The command refuses to run, and changes nothing, when:
 
 - Crusader Kings III is running;
 - the Python process that made the backup, or the one that watches over it, is still alive (the message gives its process number);
+- another Puppet King session that uses the same CK3 user folder is alive, even with another output folder (the message gives its process number), or is just starting;
 - another process is restoring the same backup;
+- every file of this backup was already put back: doing it again would undo what you did since;
 - the backup was not made for the CK3 user folder found on this computer, or was made by version 0.3.0 or earlier, which did not record that folder. Check the folder shown, then add `--user-dir "<folder>"`;
 - `snapshot.json` is damaged, or names a file that is not one of those listed in [What Is Backed Up and Restored](#what-is-backed-up-and-restored).
 

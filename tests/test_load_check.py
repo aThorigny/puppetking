@@ -13,6 +13,7 @@ import pytest
 import puppetking
 from puppetking import game as game_mod
 from puppetking import guardian as guardian_mod
+from puppetking import leftovers
 from puppetking import load_check as load_check_mod
 from puppetking.game import PilotError
 from puppetking.guardian import Report, lock_path
@@ -653,3 +654,34 @@ def test_check_load_refuses_a_missing_user_dir(tmp_path, monkeypatch):
     with pytest.raises(PilotError, match="not found"):
         check_load(output=output, user_dir=tmp_path / "missing")
     assert calls == [] and not (tmp_path / "missing").exists()
+
+
+def test_check_load_refuses_while_another_run_has_files_to_put_back(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    calls = _patch_popen(monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG)
+    earlier = guardian_mod.Guardian(user_dir, tmp_path / "earlier" / "_guardian_backup")
+    earlier.protect()
+    with pytest.raises(PilotError, match="were not put back"):
+        check_load(output=output)
+    assert calls == [] and not output.exists()
+
+    # A folder made for one launch holds no file of the player.
+    assert check_load(output=output, temporary_user_dir=True).history_done
+    assert len(list(leftovers.folder().glob("*.json"))) == 1
+    earlier.restore(earlier.backup_dir.parent)
+    assert check_load(output=output).history_done
+    assert list(leftovers.folder().glob("*.json")) == []
+
+
+def test_check_load_says_where_a_kept_backup_is(tmp_path, monkeypatch):
+    user_dir, _, output = _setup_env(tmp_path, monkeypatch)
+    campaign = user_dir / "save games" / "campaign.ck3"
+    _write(campaign, "campaign")
+    _patch_popen(
+        monkeypatch, user_dir=user_dir, debug_text=_HISTORY_OK_LOG, on_wait=campaign.unlink
+    )
+    report = check_load(output=output).report
+    assert report.anomalies == ["missing save: campaign.ck3"] and report.unrestored == []
+    backup = output.resolve() / "_guardian_backup"
+    log = (output / "pilot_log.txt").read_text(encoding="utf-8")
+    assert f"the backup is kept in {backup}" in log

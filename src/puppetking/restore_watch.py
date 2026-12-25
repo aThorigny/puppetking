@@ -35,6 +35,7 @@ from .guardian import (
     ProcessId,
     backup_id,
     latest_change,
+    needs_restore,
     record_watcher,
 )
 from .status import _append_log, _process_start
@@ -113,7 +114,7 @@ def run(
     if backup is None:
         return None
     ending = wait_for_end()
-    if ending.released or backup_id(backup_dir) != backup:
+    if ending.released or backup_id(backup_dir) != backup or not needs_restore(backup_dir):
         return None  # already restored; another run may even have its own backup there
     command = f'python -m puppetking restore "{watch.output}"'
     ended = ending.game_ended
@@ -146,6 +147,12 @@ def run(
                 guardian.discard()
     except AlreadyRestored:
         return _RESTORED_BY_ANOTHER
+    if report.anomalies and not report.unrestored:
+        return (
+            "player files restored after the run was stopped, but something else had changed "
+            f"({'; '.join(report.anomalies)}): the backup is kept in {backup_dir}. Delete it once "
+            "you no longer need it"
+        )
     if report.anomalies:
         return (
             f"player files restored with anomalies ({'; '.join(report.anomalies)}). "

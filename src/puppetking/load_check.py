@@ -24,13 +24,16 @@ from .debug_log import DebugLog
 from .game import (
     PilotError,
     _missing_mods,
+    _protect,
     _undo_launch,
     _write_mod_list,
     find_exe,
     is_game_running,
     launch_user_dir,
+    refuse_leftovers,
 )
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from .status import _append_log
 from .system_tool import system_tool
 from .user_folder import refuse_two_folders
 
@@ -124,7 +127,11 @@ def _restore(guardian: Guardian, output: Path, dlc_created: Path | None) -> Repo
                     dlc_created.unlink(missing_ok=True)
                 except OSError as exc:
                     report.anomalies.append(f"could not remove created {dlc_created.name}: {exc}")
-            if not report.anomalies:
+            if report.anomalies:
+                _append_log(
+                    output, f"restored with anomalies: the backup is kept in {guardian.backup_dir}"
+                )
+            else:
                 guardian.discard()
             return report
     except AlreadyRestored:
@@ -142,12 +149,16 @@ def check_load(
     options: tuple[str, ...] = (),
     timeout: float = 300,
     user_dir: str | Path | None = None,
+    temporary_user_dir: bool = False,
 ) -> LoadCheckResult:
     """Launch CK3 without a window, wait for it to finish history and exit, and report results.
 
     With ``user_dir``, the game runs with ``-userdir=<user_dir>/`` and that folder is used
     instead of the player's one. The launch is refused when the game and Puppet King would use
-    two different folders.
+    two different folders, or while an earlier run of that folder still has files to put back.
+
+    ``temporary_user_dir`` tells that ``user_dir`` was made for this launch only and holds no
+    file of the player: if it is stopped abruptly, it does not prevent the next launches.
     """
     options_tuple = tuple(options)
     for opt in options_tuple:
@@ -161,11 +172,15 @@ def check_load(
         )
     exe = find_exe()
     user_dir, options_tuple = launch_user_dir(user_dir, options_tuple)
+    if not temporary_user_dir:
+        refuse_leftovers(user_dir)
     output_path = Path(output).resolve()
     save_games_dir = (user_dir / "save games").resolve()
     if output_path == save_games_dir or save_games_dir in output_path.parents:
         raise PilotError(f"output directory cannot be inside 'save games': {output_path}")
-    guardian = Guardian(user_dir, output_path / "_guardian_backup")
+    guardian = Guardian(
+        user_dir, output_path / "_guardian_backup", temporary_user_dir=temporary_user_dir
+    )
     total_bytes = sum(path.stat().st_size for path in guardian.files_to_copy())
     probe_dir = output_path
     while not probe_dir.exists() and probe_dir != probe_dir.parent:
@@ -176,7 +191,7 @@ def check_load(
             f"insufficient disk space on {probe_dir}: "
             f"{free_bytes} bytes free, need at least {2 * total_bytes} bytes"
         )
-    guardian.protect()
+    _protect(guardian)
     dlc_load = user_dir / "dlc_load.json"
     dlc_created = not dlc_load.exists()
     dlc_modified = False

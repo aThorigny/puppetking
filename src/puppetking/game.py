@@ -35,6 +35,7 @@ from . import dates, keys, output_files, restore_watch, timing
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy
+from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
 from .save import _HEADER_RE
 from .console_rules import can_be_typed
@@ -422,6 +423,22 @@ def _write_mod_list(dlc_load: Path, mods: tuple[str, ...]) -> None:
     dlc_load.write_text(dlc_content, encoding="utf-8")
 
 
+def refuse_leftovers(user_dir: Path) -> None:
+    """Raise ``PilotError`` if an earlier run of ``user_dir`` still has files to put back."""
+    try:
+        refuse(user_dir)
+    except LeftoverFiles as exc:
+        raise PilotError(str(exc)) from None
+
+
+def _protect(guardian: Guardian, loaded_save: Path | None = None) -> None:
+    """Back up the player files; ``PilotError`` when an earlier run is in the way."""
+    try:
+        guardian.protect(loaded_save)
+    except (LeftoverFiles, RestoreBusy) as exc:
+        raise PilotError(str(exc)) from exc
+
+
 def _undo_launch(guardian: Guardian, exc: BaseException) -> bool:
     """Put the mod list back after a launch stopped by ``exc``; return ``False`` if it is not.
 
@@ -674,6 +691,9 @@ class Game:
         With ``user_dir``, an existing folder, the game runs with ``-userdir=<user_dir>/``
         and Puppet King reads, backs up and restores that folder. The launch is refused when
         the game and Puppet King would use two different ones.
+
+        It is refused too, with ``PilotError``, as long as an earlier run of the same user
+        folder still has files to put back, even if its output folder was another one.
         """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
@@ -689,6 +709,7 @@ class Game:
             )
         exe = find_exe()
         user_dir, options = launch_user_dir(user_dir, options)
+        refuse_leftovers(user_dir)  # before the checks that the stopped run could mislead
         save_file = user_dir / "save games" / f"{save}.ck3"
         if not save_file.is_file():
             raise PilotError(f"save file not found: {save_file}")
@@ -741,7 +762,7 @@ class Game:
         resolved_ocr_language = (
             detect_ocr_language(user_dir) if ocr_language == "auto" else ocr_language
         )
-        guardian.protect(loaded_save=save_file)
+        _protect(guardian, save_file)
         dlc_load = user_dir / "dlc_load.json"
         dlc_created = not dlc_load.exists()
         args = [str(exe), "-gdpr-compliant", "-debug_mode", f"-loadsave={save}"]
@@ -2222,7 +2243,12 @@ class Game:
                 self.report.anomalies.append(
                     f"could not remove created {self._dlc_load_created.name}: {exc}"
                 )
-        if not self.report.anomalies and not self.guardian.discard():
+        if self.report.anomalies:
+            with suppress(OSError):
+                self._log(
+                    f"restored with anomalies: the backup is kept in {self.guardian.backup_dir}"
+                )
+        elif not self.guardian.discard():
             with suppress(OSError):
                 self._log(f"files restored, but the backup stays in {self.guardian.backup_dir}")
         return self.report

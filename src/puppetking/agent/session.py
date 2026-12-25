@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
+from ..guardian import needs_restore
 from . import keeper as keeper_mod
 from .policy import Policy, PolicyError
 
@@ -328,7 +329,7 @@ class AgentSession:
         keeper, self.keeper = self.keeper, None
         if keeper is None:
             return
-        if (folder / keeper_mod.BACKUP_NAME / "snapshot.json").is_file():
+        if needs_restore(folder / keeper_mod.BACKUP_NAME):
             keeper.abandon()
         else:
             keeper.done()

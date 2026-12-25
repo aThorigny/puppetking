@@ -296,13 +296,21 @@ def test_recover_refuses_a_record_without_a_real_date(broken, alive):
     assert player_files(user_dir) == before
 
 
-def test_recover_keeps_the_backup_when_something_is_odd(broken):
+def test_a_kept_backup_whose_files_are_back_no_longer_counts(broken):
     user_dir, folder, _ = broken
     (user_dir / "save games" / "MyRealCampaign.ck3").write_text("odd", encoding="utf-8")
     _age(folder, user_dir, 60)
     result = keeper.recover_all(folder.parent, is_running=lambda: False)[0]
-    assert result.status == "failed" and "MyRealCampaign" in result.detail
-    assert keeper.has_leftovers(folder.parent)
+    assert result.status == "restored" and "MyRealCampaign" in result.detail
+    assert (folder / keeper.BACKUP_NAME / "snapshot.json").is_file()
+    assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") != "run"
+
+    # Neither the next launch nor a keeper touches the files again.
+    (user_dir / "save games" / "autosave.ck3").write_text("played since", encoding="utf-8")
+    assert not keeper.has_leftovers(folder.parent)
+    assert keeper.recover_all(folder.parent, is_running=lambda: False) == []
+    assert _watch(folder) is None
+    assert (user_dir / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "played since"
 
 
 def test_recover_all_without_a_folder(tmp_path):

@@ -39,6 +39,7 @@ from ..guardian import (
     Report,
     RestoreBusy,
     latest_change,
+    needs_restore,
     read_snapshot,
     record_watcher,
     recorded_process,
@@ -163,10 +164,11 @@ def recover(
 ) -> Leftover | None:
     """Repair one interrupted session, or say why it was left alone.
 
-    Returns None when ``folder`` holds no backup. ``just_died`` is passed by the keeper,
-    which acts the moment the server disappears: the player had no time to start a game.
+    Returns None when ``folder`` holds no backup, or only one whose files were all put
+    back. ``just_died`` is passed by the keeper, which acts the moment the server disappears:
+    the player had no time to start a game.
     """
-    if not (folder / BACKUP_NAME / "snapshot.json").is_file():
+    if not needs_restore(folder / BACKUP_NAME):
         return None
     record = read_record(folder)
     if record is None:
@@ -197,7 +199,7 @@ def recover(
         return Leftover(
             folder, "game_running", "Crusader Kings III is running, or Windows cannot tell"
         )
-    if report.anomalies:
+    if report.unrestored:
         # The files put back so far changed the folder: the next try must not take that for
         # a change of the player.
         own = latest_change(user_dir) - CHANGE_MARGIN + 1
@@ -206,12 +208,17 @@ def recover(
         return Leftover(folder, "failed", "; ".join(report.anomalies))
     with contextlib.suppress(OSError):  # left when the keeper was killed
         (folder / ORDERS_NAME).unlink()
-    return Leftover(folder, "restored", f"{len(report.restored)} file(s) restored")
+    detail = f"{len(report.restored)} file(s) restored"
+    if report.anomalies:
+        detail += f"; the backup is kept, something else had changed: {'; '.join(report.anomalies)}"
+    return Leftover(folder, "restored", detail)
 
 
 def has_leftovers(output: Path) -> bool:
-    """Return True if a session under ``output`` still holds a guardian backup."""
-    return any(output.glob(f"*/{BACKUP_NAME}/snapshot.json"))
+    """Return True if a session under ``output`` still has player files to put back."""
+    return any(
+        needs_restore(snapshot.parent) for snapshot in output.glob(f"*/{BACKUP_NAME}/snapshot.json")
+    )
 
 
 def recover_all(output: Path, *, is_running: Callable[[], bool]) -> list[Leftover]:
@@ -332,7 +339,7 @@ def watch(
             break
         time.sleep(POLL_SECONDS)
     result = None
-    if orders.state != "done" and snapshot.is_file():
+    if orders.state != "done" and needs_restore(folder / BACKUP_NAME):
         result = _take_over(folder, orders, is_running, end_game, wait)
         _log(folder, f"server stopped, {result.status} ({result.detail})")
     elif watching:
