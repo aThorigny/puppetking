@@ -94,7 +94,7 @@ What is not automatic. In these cases, follow the recovery steps below:
 - The second process could not start. The session goes on, and `pilot_log.txt` says so.
 - The program that hosts your terminal ends everything it started. Puppet King asks Windows to keep the second process out of that group; when Windows refuses, `pilot_log.txt` says that it may be stopped together with the terminal. On some computers Windows puts every program in such a group: the line is then written although the files do come back `[T]`. The console window and Windows Terminal were tried (see below); the terminal of an editor was not `[?]`.
 
-Tried in the real game, once each on two computers (23 December 2026 on CK3 1.21.1.1, 24 December on 1.21.2) `[T]`: Python killed during an advance, the console window closed, Windows Terminal closed, and Python killed while `--ck3-keep-open` kept the game open. The game stayed open each time, and the files were back about 3 s after it was ended by a program. Not tried `[?]`: a computer that shuts down.
+Tried in the real game, once each on two computers (23 December 2026 on CK3 1.21.1.1, 24 December on 1.21.2) `[T]`: Python killed during an advance, the console window closed, Windows Terminal closed, and Python killed while `--ck3-keep-open` kept the game open. The game stayed open each time, and the files were back about 3 s after it was ended by a program. In one more trial (24 December, 1.21.2), the game was left from its own menu, with the clicks of the player imitated by a program: the files were back 2.6 s after its end. Not tried `[?]`: a computer that shuts down.
 
 `check_load`, which opens no window and ends by itself, has no such process. The [MCP server](mcp.md) has its own.
 
