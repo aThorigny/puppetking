@@ -15,8 +15,9 @@ Four rules keep the result honest:
 - the in-game date is checked before every measure;
 - runs that are copies of each other do not count as separate measurements.
 
-Whether CK3 draws the same random events again after a reload has not been
-measured yet ``[?]``. ``Experiment.replayed`` answers it for each experiment by
+After a reload, CK3 draws the same random events again with the AI off, and only
+sometimes with the AI on (measured on CK3 1.21.1.1 ``[T]``, see
+docs/measured-facts.md). ``Experiment.replayed`` checks it for each experiment by
 comparing runs made in the same conditions.
 """
 
