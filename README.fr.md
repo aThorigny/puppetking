@@ -148,7 +148,7 @@ Voir [`docs/getting-started.md`](docs/getting-started.md) pour le guide pas à p
 | Écrire un test **sans code**, dans un petit fichier TOML | `python -m puppetking run my_test.ck3test.toml` | [Scénarios](docs/scenarios.md) |
 | Écrire des tests en Python, avec **pytest** | `pip install "puppetking[pytest]"`, puis `python -m pytest --run-game --ck3-save NOM` | [pytest](docs/pytest.md) |
 | Comprendre un test en échec, étape par étape | `report.html`, écrit à la fin d'une série pytest ; `--ck3-trace=on-failure` ajoute une capture par étape | [Rapport](docs/report.md) |
-| Voir quels tests ont **changé après une mise à jour du jeu** | `python -m puppetking compare-runs ANCIEN NOUVEAU` | [Rapport](docs/report.md#compare-two-runs) |
+| Savoir ce qui a cassé **après une mise à jour du jeu** : Puppet King, votre mod ou un test | `python -m puppetking selfcheck --save NOM`, puis `python -m puppetking compare-runs ANCIEN NOUVEAU` | [Mises à jour du jeu](docs/game-updates.md) |
 | Ne voir que les **nouvelles erreurs** de vos mods, ou trouver quels mods font planter le jeu au chargement (pas encore essayé sur un vrai plantage) | `python -m puppetking errors` (avec une référence), `python -m puppetking find-mod` | [Mods](docs/mods.md) |
 | Lire une sauvegarde, vérifier son contenu, comparer deux sauvegardes | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Sauvegardes](docs/saves.md) |
 | Comparer des valeurs à un fichier de référence, ou les suivre dans le temps en CSV ou en graphique | `ck3_snapshot`, `track_values` | [Valeurs](docs/values.md) |
@@ -213,7 +213,7 @@ Puppet King est jeune, et toute aide compte : un signalement de bug, un essai su
 
 - Commencez par le [guide de contribution](CONTRIBUTING.md), puis cherchez les éléments marqués **good first issue** dans la [feuille de route](ROADMAP.md).
 - Posez vos questions et proposez vos idées dans **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
-- Signalez les bugs ou régressions après mise à jour dans **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** en joignant la sortie de `python -m puppetking doctor`.
+- Signalez les bugs ou régressions après mise à jour dans **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** en joignant la sortie de `python -m puppetking doctor`, et celle de `python -m puppetking selfcheck --save NOM` après une mise à jour du jeu.
 
 Nous cherchons notamment à connaître :
 

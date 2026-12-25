@@ -99,7 +99,7 @@ To contribute or run the test suite, clone the repository instead and follow [`C
    python -m puppetking doctor
    ```
 
-   Verify that `ck3.exe` and your CK3 user directory report `[OK]` (set `CK3_EXE` if needed; for another user folder, see [Running Tests on a Separate Copy of the Game](docs/safety.md#running-tests-on-a-separate-copy-of-the-game)).
+   Verify that `ck3.exe` and your CK3 user directory report `[OK]` (set `CK3_EXE` if needed; for another user folder, see [Running Tests on a Separate Copy of the Game](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md#running-tests-on-a-separate-copy-of-the-game)).
 
 2. **Prepare a non-Ironman save**: make sure CK3 is closed and pick an existing non-Ironman save in your `save games` folder.
 
@@ -148,7 +148,7 @@ See [`docs/getting-started.md`](https://github.com/aThorigny/puppetking/blob/mai
 | Write a test **without code**, in a small TOML file | `python -m puppetking run my_test.ck3test.toml` | [Scenarios](https://github.com/aThorigny/puppetking/blob/main/docs/scenarios.md) |
 | Write tests in Python, with **pytest** | `pip install "puppetking[pytest]"`, then `python -m pytest --run-game --ck3-save NAME` | [pytest](https://github.com/aThorigny/puppetking/blob/main/docs/pytest.md) |
 | Understand a failed test, step by step | `report.html`, written at the end of a pytest run; `--ck3-trace=on-failure` adds a capture per step | [Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md) |
-| See which tests **changed after a game update** | `python -m puppetking compare-runs OLD NEW` | [Report](https://github.com/aThorigny/puppetking/blob/main/docs/report.md#compare-two-runs) |
+| Know what broke **after a game update**: Puppet King, your mod, or a test | `python -m puppetking selfcheck --save NAME`, then `python -m puppetking compare-runs OLD NEW` | [Game updates](https://github.com/aThorigny/puppetking/blob/main/docs/game-updates.md) |
 | See only the **new errors** of your mods, or find which mods crash the game while it loads (not tried on a real crash yet) | `python -m puppetking errors` (with a baseline), `python -m puppetking find-mod` | [Mods](https://github.com/aThorigny/puppetking/blob/main/docs/mods.md) |
 | Read a save, check its content, compare two saves | `Save.open`, `save.character`, `save.check`, `Save.diff` | [Saves](https://github.com/aThorigny/puppetking/blob/main/docs/saves.md) |
 | Compare values with a reference file, or follow them over time as CSV or a chart | `ck3_snapshot`, `track_values` | [Values](https://github.com/aThorigny/puppetking/blob/main/docs/values.md) |
@@ -213,7 +213,7 @@ Puppet King is young, and every bit of help counts: a bug report, a test on your
 
 - Start with the [contributing guide](https://github.com/aThorigny/puppetking/blob/main/CONTRIBUTING.md), then look for items marked **good first issue** in the [roadmap](https://github.com/aThorigny/puppetking/blob/main/ROADMAP.md).
 - Ask questions or share ideas in **[GitHub Discussions](https://github.com/aThorigny/puppetking/discussions)**.
-- Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`.
+- Report bugs or patch breakages in **[GitHub Issues](https://github.com/aThorigny/puppetking/issues)** and include the output of `python -m puppetking doctor`, and of `python -m puppetking selfcheck --save NAME` after a game update.
 
 We are especially interested in hearing about:
 

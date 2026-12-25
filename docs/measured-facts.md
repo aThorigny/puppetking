@@ -155,6 +155,7 @@ Compressing two saves of these sizes (22 December 2026, one run each, a game ope
 The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:
 
 - `[?]` **Version in the header of a save**: whether it is the same as `rawVersion` in `launcher/launcher-settings.json`, for a save written by the installed game.
+- `[?]` **A save made before an update of the game**: whether it loads after the update, and stays usable, remains to be measured for each update (see [When Crusader Kings III Updates](game-updates.md#old-saves)).
 - `[?]` **Lines held back when the game is closed**: whether `debug.log` lines still held back by the paused game are lost when its process is ended remains to be measured.
 - `[?]` **Settling time before a step capture (`--ck3-trace`)**: 0.3 s is used, and was enough after `run` and advances (see the measurement above). Other steps, such as keyboard shortcuts, remain to be measured.
 - `[?]` **QWERTY letters that move**: letter shortcuts were measured on US QWERTY only with `C` and `V`, which sit at the same place on AZERTY; letters that move between layouts (`A`/`Q`, `Z`/`W`, `M`), and a whole Windows session in QWERTY, remain to be measured.
