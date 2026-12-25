@@ -188,14 +188,11 @@ def _drive_is_there(path: Path) -> bool:
     return False
 
 
-def restore_command(record: Record) -> str | None:
+def restore_command(backup_dir: Path, user_dir: Path) -> str | None:
     """Return the command that puts the files back, or ``None`` if it cannot find the backup."""
-    if record.backup_dir.name != GUARDIAN_DIR:
+    if backup_dir.name != GUARDIAN_DIR:
         return None
-    return (
-        f'python -m puppetking restore "{record.backup_dir.parent}" '
-        f'--user-dir "{record.user_dir}"'
-    )
+    return f'python -m puppetking restore "{backup_dir.parent}" --user-dir "{user_dir}"'
 
 
 def _keeper_of(record: Record, snapshot: dict) -> tuple[ProcessId | None, str]:
@@ -220,7 +217,7 @@ def _keeper_of(record: Record, snapshot: dict) -> tuple[ProcessId | None, str]:
             f"another Puppet King process (process {watcher.pid}) puts them back once the game "
             "of that run is closed: close any open CK3, then try again in a moment"
         )
-    command = restore_command(record)
+    command = restore_command(record.backup_dir, record.user_dir)
     if command is None:
         return None, f"see {_GUIDE}"
     return None, (

@@ -154,12 +154,20 @@ class FakeGame:
     def errors(self) -> list[str]:
         return [f"Error {n} in C:/x/{n}.txt" for n in range(120)]
 
+    def exit(self) -> None:
+        """End as when the player quits, or as in a crash."""
+        self._stand_in.kill()
+        self._stand_in.wait(10)
+        self.exit_code = 0
+        self.backend.marker.unlink(missing_ok=True)
+
     def close(self):
         if self.backend.close_error:
             raise RuntimeError(self.backend.close_error)
-        self._stand_in.kill()
-        self._stand_in.wait(10)
-        self.backend.marker.unlink(missing_ok=True)
+        if self.exit_code is None:
+            self.exit()
+        if self.backend.is_running():
+            raise RuntimeError("another CK3 instance is running, player files not restored")
         with self.guardian.locked():  # as Game.close: the keeper may be writing the snapshot
             report = self.guardian.restore(self.folder)
             assert self.guardian.discard()

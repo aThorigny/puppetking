@@ -14,8 +14,9 @@ Before copying any files or starting `ck3.exe`, `Game.launch()` refuses to proce
 6. **`save games` cannot be opened**, for example a link to a drive that is not connected: `Guardian.protect()` raises `NotADirectoryError`, because it could not tell your saves from those of the run afterwards.
 7. **The game would use another user folder**: a `-userdir=` option, or `CK3_USER_DIR`, names a folder that the game and Puppet King would not share, or the folder does not exist. The game would then write in a folder that is not backed up: with `CK3_USER_DIR` alone, that is your own one in Documents, because the game does not read this variable. See [Running Tests on a Separate Copy of the Game](#running-tests-on-a-separate-copy-of-the-game).
 8. **An earlier run with another output folder still has files to put back**: see [Files Left by an Earlier Run](#files-left-by-an-earlier-run).
+9. **The save is not inside `save games`**, such as `../other/name` or the full path of another folder: after a sudden stop, the `restore` command could not put it back. Copy it to `save games` first. A save in a subfolder, even one that is a link, and a full path inside `save games` are accepted.
 
-`check_load()` makes the same checks, except the one about the save.
+`check_load()` makes the same checks, except the ones about the save.
 
 ## Files Left by an Earlier Run
 
@@ -145,7 +146,7 @@ with guardian.locked():
 - The current version of each file it replaces (the loaded save, autosaves, `last_save.ck3`, settings) is moved to `<output>/_replaced_by_restore/`. To go on with a newer save, copy it from there back to `save games`. If the loaded save was in a subfolder, had the same name as an autosave, and both are replaced, the loaded save keeps its name there and the autosave is renamed with `_kept1` (or the next free number).
 - New saves you made since the crash are moved to `output` with the saves of the run: copy yours back to `save games`.
 
-The command and `report.kept` and `report.moved` list these files. The same applies when `game.close()` refused to restore because another CK3 window was open and you call it again.
+The command and `report.kept` and `report.moved` list these files. The same applies when `game.close()` raised an error without restoring (another CK3 window was open, the game did not exit, or another process held the backup) and you call it again. A save made since could then be yours, even under a name that the run typed with `save <name>`: it is not noted as written by a run, so a later run that writes the same name keeps it as `<name>_kept<N>.ck3`.
 
 If `dlc_load.json` was absent before launch and created during the interrupted run, the restoration also moves it out to `<output>/dlc_load.created.json`.
 
@@ -183,7 +184,7 @@ Deleting the files of old runs is off by default and never touches guardian back
 
 ## Sessions Driven by an AI Agent
 
-The optional MCP server uses the same guardian, with one output folder per session, and adds a separate process, the keeper, that closes the game and restores your files if the client or the server is killed. Some clients stop everything they started when they end; to outlive them, the keeper can be started by Windows itself, through Windows Management Instrumentation (WMI) and a short PowerShell command, which some security programs watch or block. If this fails, the answer to `launch_game` and `pilot_log.txt` say that the files would come back only at the next start of the server. In the real game, before this change, that is what happened in three sudden stops `[T]` (23 December 2026, CK3 1.21.2); the present behaviour is not measured in the game yet `[?]`. See [How the Keeper Outlives the Client](mcp.md#how-the-keeper-outlives-the-client). An agent can only start from the saves you allow and cannot send the console commands that save, load, or quit. See [What the Agent Cannot Do](mcp.md#what-the-agent-cannot-do) and [If Something Stops Suddenly](mcp.md#if-something-stops-suddenly).
+The optional MCP server uses the same guardian, with one output folder per session, and adds a separate process, the keeper, that closes the game and restores your files if the client or the server is killed. Some clients stop everything they started when they end; to outlive them, the keeper can be started by Windows itself, through Windows Management Instrumentation (WMI) and a short PowerShell command, which some security programs watch or block. If this fails, the answer to `launch_game` and `pilot_log.txt` say that the files would come back only at the next start of the server. In the real game, before this change, that is what happened in three sudden stops `[T]` (23 December 2026, CK3 1.21.2); the present behaviour is not measured in the game yet `[?]`. See [How the Keeper Outlives the Client](mcp.md#how-the-keeper-outlives-the-client). If you are playing your own game when a session ends, nothing is restored, then or when you quit: that would undo what you did. `pilot_log.txt` in the session folder gives the command to run. An agent can only start from the saves you allow and cannot send the console commands that save, load, or quit. See [What the Agent Cannot Do](mcp.md#what-the-agent-cannot-do) and [If Something Stops Suddenly](mcp.md#if-something-stops-suddenly).
 
 ## Network Traffic
 

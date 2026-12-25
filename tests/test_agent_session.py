@@ -152,6 +152,90 @@ def test_a_failed_close_can_be_tried_again(session):
     finish(session.close("test"))
 
 
+def _play(user_dir, name="MyRealCampaign"):
+    """Do what the player's own game does to their files."""
+    (user_dir / "save games" / f"{name}.ck3").write_text("played by hand", encoding="utf-8")
+    (user_dir / "save games" / "autosave.ck3").write_text("played by hand", encoding="utf-8")
+
+
+def _end_with(session, step):
+    """End the session as the watch thread does when the game has exited."""
+    step()
+    session.tick()
+    op = session.running() or session.last
+    assert op.name == "close_game"
+    with pytest.raises(SessionError, match="A person must do it"):
+        finish(op)
+
+
+def _nothing_comes_back(session, user_dir, folder):
+    """Neither this server, nor its end, nor the next one may touch the player's files."""
+    played = player_files(user_dir)
+    for _ in range(3):
+        session.tick()
+        assert session.running() is None
+    with pytest.raises(SessionError, match="A person must do it"):
+        launch(session)
+    session.shutdown(10)
+    other = AgentSession(session.policy, FakeBackend(user_dir))
+    other.start()
+    found = finish(other.running() or other.last)
+    other.shutdown(10)
+    assert found[folder.name].startswith("left:")
+    assert player_files(user_dir) == played
+    assert (folder / keeper.BACKUP_NAME / "snapshot.json").is_file()
+
+
+def test_the_saves_of_the_player_s_own_game_stay_when_they_quit_it(session, user_dir):
+    launch(session)
+    session.leave_files = True
+    folder, process = session.folder, session.keeper._process
+
+    def quit_and_play():
+        session.game.exit()
+        (user_dir / RUNNING).touch()
+
+    _end_with(session, quit_and_play)
+    assert session.game is None and session.folder is None and not process.is_alive()
+    assert "own game was running" in session.last_session["anomalies"][0]
+    assert str(user_dir) not in session.last_session["anomalies"][0]
+    log = (folder / "pilot_log.txt").read_text(encoding="utf-8")
+    assert f'python -m puppetking restore "{folder}" --user-dir "{user_dir}"' in log
+    assert "left the files to the person" in log
+    _play(user_dir, "NewCampaign")
+    (user_dir / RUNNING).unlink()
+    _nothing_comes_back(session, user_dir, folder)
+
+
+def test_files_changed_after_the_end_of_the_game_are_left_to_the_person(session, user_dir):
+    launch(session)
+    session.leave_files = True
+    folder = session.folder
+    session.game.exit()
+    session._game_ended = time.time() - 600  # the player played, and quit, since then
+    _end_with(session, lambda: _play(user_dir))
+    assert "after the game ended" in session.last_session["anomalies"][0]
+    _nothing_comes_back(session, user_dir, folder)
+
+
+def test_a_close_is_tried_again_when_windows_cannot_tell(session, user_dir, monkeypatch):
+    launch(session)
+    session.game.exit()
+
+    def unknown():
+        raise RuntimeError("cannot tell whether Crusader Kings III is running")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session.backend, "is_running", unknown)
+        session.tick()
+        with pytest.raises(RuntimeError, match="cannot tell"):
+            finish(session.running() or session.last)
+        assert session.game is not None and session.keeper is not None
+    session.tick()
+    finish(session.running() or session.last)
+    assert session.game is None
+
+
 def test_launch_is_refused_until_an_old_session_is_repaired(session, user_dir):
     launch(session)
     folder = session.folder
@@ -195,7 +279,7 @@ def test_the_session_closes_by_itself(session, case):
     elif case == "no request":
         session._last_use -= session.policy.idle_minutes * 60 + 1
     else:
-        session.game.exit_code = 1
+        session.game.exit()
     session.tick()
     finish(session.running() or session.last)
     assert session.game is None and case in session.last_session["reason"]

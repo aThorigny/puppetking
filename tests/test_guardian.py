@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -267,6 +268,28 @@ def test_guardian_replaces_a_save_typed_by_an_earlier_run(tmp_path):
         assert report.kept == []
     assert (output / "Typed.ck3").read_text(encoding="utf-8") == "third run"
     assert [p.name for p in output.glob("*.ck3")] == ["Typed.ck3"]
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_save_made_after_the_run_is_not_taken_for_one_of_its_saves(tmp_path, late):
+    user_dir, output = tmp_path / "ck3", tmp_path / "output"
+    typed = user_dir / "save games" / "Typed.ck3"
+    guardian = Guardian(user_dir, tmp_path / "backups_first")
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    _write(typed, "first")
+    guardian.keep_replaced = late  # the player may have written it since
+    assert guardian.restore(output, commands=["save Typed"]).moved == [output / "Typed.ck3"]
+    guardian.discard()
+
+    guardian = Guardian(user_dir, tmp_path / "backups_second")
+    guardian.protect()
+    _write(typed, "second")
+    report = guardian.restore(output, commands=["save Typed"])
+    assert (output / "Typed.ck3").read_text(encoding="utf-8") == "second"
+    assert report.kept == ([output / "Typed_kept1.ck3"] if late else [])
+    if late:
+        assert report.kept[0].read_text(encoding="utf-8") == "first"
 
 
 def test_guardian_restores_the_rest_when_a_new_save_cannot_be_moved(tmp_path, monkeypatch):
@@ -581,6 +604,25 @@ def test_a_save_of_a_subfolder_and_an_autosave_both_come_back(tmp_path, name, ch
     assert report.anomalies == []
     kept = [path.read_text(encoding="utf-8") for path in report.kept]
     assert sorted(kept) == ([f"{k} written by the run" for k in sorted(changed)] if resumed else [])
+
+
+def test_find_save_accepts_only_what_resume_can_put_back(tmp_path):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    saves = guardian.saves_dir
+    _write(saves / "old" / "campaign.ck3", "player")
+    _write(tmp_path / "drive" / "campaign.ck3", "player")
+    names = ["old/campaign", "old/../old/campaign", str(saves / "old" / "campaign")]
+    with contextlib.suppress(OSError):  # this account may not create links
+        (saves / "linked").symlink_to(tmp_path / "drive", target_is_directory=True)
+        names.append("linked/campaign")
+    for name in names:
+        found = guardian.find_save(name)
+        assert found is not None and found.name == "campaign.ck3" and found.parent.parent == saves
+        guardian.protect(loaded_save=found)
+        assert found in Guardian.resume(guardian.user_dir, guardian.backup_dir)._copies
+        guardian.discard()
+    for name in ("../campaign", "old/../../campaign", str(tmp_path / "drive" / "campaign")):
+        assert guardian.find_save(name) is None
 
 
 def test_only_a_save_of_a_subfolder_has_its_copy_elsewhere(tmp_path):

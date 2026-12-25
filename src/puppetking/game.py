@@ -678,6 +678,9 @@ class Game:
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
 
+        ``save`` can be in a subfolder of ``save games``, or be a full path inside it. A save
+        elsewhere is refused with ``PilotError``.
+
         Accepts kinds ``00`` (text), ``02`` (zipped text), and ``01`` (binary
         autosave; starting date read with a date probe after loading); refuses
         kind ``03`` (Ironman) and other unsupported kinds.
@@ -710,7 +713,14 @@ class Game:
         exe = find_exe()
         user_dir, options = launch_user_dir(user_dir, options)
         refuse_leftovers(user_dir)  # before the checks that the stopped run could mislead
-        save_file = user_dir / "save games" / f"{save}.ck3"
+        output_path = Path(output).resolve()
+        guardian = Guardian(user_dir, output_path / "_guardian_backup")
+        save_file = guardian.find_save(save)
+        if save_file is None:
+            raise PilotError(
+                f"the save {save!r} is not inside {guardian.saves_dir}: its backup could not be "
+                "restored after a sudden stop. Copy it there first"
+            )
         if not save_file.is_file():
             raise PilotError(f"save file not found: {save_file}")
         kind = _save_kind(save_file)
@@ -738,15 +748,13 @@ class Game:
                 raise PilotError(
                     f"not a CK3 save: no 'SAV' header and no meta_date: {save_file}"
                 )
-        output_path = Path(output).resolve()
-        save_games_dir = (user_dir / "save games").resolve()
+        save_games_dir = guardian.saves_dir.resolve()
         if output_path == save_games_dir or save_games_dir in output_path.parents:
             raise PilotError(
                 f"output directory cannot be inside 'save games': {output_path}"
             )
         if cleanup is not None and cleanup.active:
             _clean_output(output_path, cleanup)
-        guardian = Guardian(user_dir, output_path / "_guardian_backup")
         total_bytes = sum(
             path.stat().st_size for path in guardian.files_to_copy(loaded_save=save_file)
         )
@@ -2160,10 +2168,18 @@ class Game:
 
     # --- shutdown ------------------------------------------------------------
     def close(self) -> Report:
-        """Terminate CK3 and restore all player files through the guardian."""
+        """Terminate CK3 and restore all player files through the guardian.
+
+        When it raises, nothing was restored, and you can call it again: it then takes the
+        files it finds for yours, since you may have played in the meantime.
+        """
         if self.report is None:
-            with self._timed("close", "close"):
-                self._close()  # raises when nothing was restored: then the watch goes on
+            try:
+                with self._timed("close", "close"):
+                    self._close()  # raises when nothing was restored: then the watch goes on
+            except BaseException:
+                self.guardian.keep_replaced = True  # see Guardian.resume
+                raise
         if self._watcher is not None:
             self._watcher.release()
         return self.report
@@ -2214,13 +2230,11 @@ class Game:
         try:
             running = is_game_running()
         except PilotError as exc:
-            self.guardian.keep_replaced = True
             raise PilotError(
                 f"{exc}; player files not restored: close CK3, then follow the recovery guide in "
                 f"docs/safety.md (backups in {self.guardian.backup_dir})."
             ) from exc
         if running:
-            self.guardian.keep_replaced = True  # the player is playing: see Guardian.resume
             raise PilotError(
                 "another CK3 instance is running, player files not restored: "
                 "close CK3, then follow the recovery guide in docs/safety.md "

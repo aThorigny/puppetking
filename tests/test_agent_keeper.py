@@ -181,6 +181,39 @@ def test_watch_touches_nothing_while_a_game_runs(broken):
     assert result.status == "game_running" and player_files(user_dir) == changed
 
 
+def test_the_player_s_game_is_not_waited_for_and_its_saves_stay(broken, monkeypatch):
+    user_dir, folder, _ = broken
+    monkeypatch.setattr(keeper, "OTHER_GAME_SECONDS", 0.1)
+    monkeypatch.setattr(keeper.time, "sleep", lambda seconds: None)
+    started = time.monotonic()
+    result = _watch(folder, game=GONE, is_running=lambda: True, wait=60)
+    assert result.status == "game_running" and time.monotonic() - started < 10
+    assert "python -m puppetking restore" in "\n".join(_log(folder))
+    # The player quits: what they saved is theirs, whatever the dates say.
+    files = player_files(user_dir)
+    assert keeper.recover(folder, is_running=lambda: False).status == "left"
+    assert _watch(folder).status == "left"
+    assert player_files(user_dir) == files
+
+
+def test_a_server_that_dies_long_after_its_game_undoes_nothing(broken):
+    user_dir, folder, before = broken
+    keeper.write_record(folder, user_dir, game_ended=time.time() - 600)
+    files = player_files(user_dir)
+    assert _watch(folder, game=GONE).status == "changed"
+    assert player_files(user_dir) == files
+    keeper.write_record(folder, user_dir, game_ended=time.time())  # the game had just ended
+    assert _watch(folder, game=GONE).status == "restored"
+    assert player_files(user_dir) == before
+
+
+def test_watch_leaves_the_files_when_the_server_says_so(broken):
+    user_dir, folder, _ = broken
+    files = player_files(user_dir)
+    assert _watch(folder, server=ME, state="leave") is None
+    assert player_files(user_dir) == files and "to the person" in _log(folder)[-1]
+
+
 def test_nothing_is_restored_when_a_game_starts_during_the_wait_for_the_lock(broken):
     user_dir, folder, _ = broken
     changed = player_files(user_dir)
@@ -286,7 +319,7 @@ def test_recover_reports_what_it_cannot_do(broken):
     assert keeper.recover(folder, is_running=lambda: False).status == "failed"
 
 
-@pytest.mark.parametrize("alive", ["NaN", "1e999"])
+@pytest.mark.parametrize("alive", ["NaN", "1e999", '1, "game_ended": NaN'])
 def test_recover_refuses_a_record_without_a_real_date(broken, alive):
     user_dir, folder, _ = broken
     before = player_files(user_dir)

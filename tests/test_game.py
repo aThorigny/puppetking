@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -199,6 +199,48 @@ def test_close_gives_up_when_the_backup_stays_locked(tmp_path, monkeypatch):
     assert game.close().restored == ["autosave.ck3"]
 
 
+@pytest.mark.parametrize("refusal", [None, "another CK3", "still open", "locked"])
+def test_a_second_close_records_no_save_as_written_by_the_run(tmp_path, monkeypatch, refusal):
+    guardian = Guardian(tmp_path / "ck3", tmp_path / "backups")
+    typed = guardian.saves_dir / "Typed.ck3"
+    guardian.saves_dir.mkdir(parents=True)
+    guardian.protect()
+    _write(typed, "written by the run")
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    monkeypatch.setattr(game_mod.time, "sleep", lambda _: None)
+    monkeypatch.setattr(guardian_mod, "LOCK_WAIT", 0.0)
+    output = tmp_path / "out"
+    game = Game(_FakeStoppedProcess(), DebugLog(tmp_path / "debug.log"), guardian, output, None)
+    game.history.append(SimpleNamespace(command="save Typed"))
+
+    def _does_not_exit(*args, **kwargs):
+        raise PilotError("the game did not exit")
+
+    if refusal is not None:
+        with monkeypatch.context() as patch, ExitStack() as stack:
+            if refusal == "another CK3":
+                patch.setattr(game_mod, "is_game_running", lambda: True)
+            elif refusal == "still open":
+                patch.setattr(game, "_close", _does_not_exit)
+            else:
+                stack.enter_context(file_lock(lock_path(guardian.backup_dir), {"pid": 99}, 0))
+            with pytest.raises(PilotError):
+                game.close()
+        assert game.report is None
+        _write(typed, "written by the player since")
+    assert game.close().moved == [output / "Typed.ck3"]
+
+    # The next run writes a save of the same name.
+    second = Guardian(guardian.user_dir, tmp_path / "second")
+    second.protect()
+    _write(typed, "second run")
+    kept = second.restore(output, commands=["save Typed"]).kept
+    if refusal is None:
+        assert kept == []
+    else:
+        assert [p.read_text(encoding="utf-8") for p in kept] == ["written by the player since"]
+
+
 def test_close_removes_created_dlc_load(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     backups = tmp_path / "backups"
@@ -350,6 +392,66 @@ def test_launch_refuses_if_previous_run_not_restored(tmp_path, monkeypatch):
     assert popen_calls == []
     assert (backups / "snapshot.json").is_file()
     assert (backups / "save games" / "autosave.ck3").read_text(encoding="utf-8") == "player"
+
+
+@pytest.fixture
+def launch_save(tmp_path, monkeypatch):
+    """Call Game.launch for a save, and stop it when it starts the game."""
+    user_dir = tmp_path / "ck3"
+    _write(user_dir / "save games" / "campaign.ck3", "meta_date=1066.9.15\n")
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+    resumed = []
+
+    def _popen(*args, **kwargs):
+        # As the restore command, after a sudden stop.
+        guardian = Guardian.resume(user_dir, tmp_path / "output" / "_guardian_backup")
+        resumed.extend(str(path) for path in guardian._copies)
+        raise OSError("stopped here")
+
+    monkeypatch.setattr(game_mod.subprocess, "Popen", _popen)
+
+    def launch(save):
+        with pytest.raises(PilotError, match="stopped here"):
+            Game.launch(str(save), output=tmp_path / "output")
+        return resumed
+
+    launch.user_dir = user_dir
+    return launch
+
+
+@pytest.mark.parametrize("save", ["../../other/name", "../other", "old/../../other", "absolute"])
+def test_launch_refuses_a_save_outside_save_games(tmp_path, launch_save, save):
+    for path in ("other/name.ck3", "ck3/other.ck3"):
+        _write(tmp_path / path, "meta_date=1066.9.15\n")
+    if save == "absolute":
+        save = str(tmp_path / "other" / "name")
+    with pytest.raises(PilotError, match="is not inside"):
+        Game.launch(save, output=tmp_path / "output")
+    assert not (tmp_path / "output" / "_guardian_backup").exists()
+
+
+@pytest.mark.parametrize("save", ["campaign", "old/campaign", "old/../campaign", "absolute"])
+def test_launch_accepts_a_save_that_restore_can_put_back(launch_save, save):
+    saves = launch_save.user_dir / "save games"
+    _write(saves / "old" / "campaign.ck3", "meta_date=1066.9.15\n")
+    if save == "absolute":
+        save = str(saves / "old" / "campaign")
+        expected = saves / "old" / "campaign.ck3"
+    else:
+        expected = Path(os.path.abspath(saves / f"{save}.ck3"))
+    assert str(expected) in launch_save(save)
+
+
+def test_launch_accepts_a_save_of_a_linked_subfolder(tmp_path, launch_save):
+    _write(tmp_path / "drive" / "campaign.ck3", "meta_date=1066.9.15\n")
+    link = launch_save.user_dir / "save games" / "linked"
+    try:
+        link.symlink_to(tmp_path / "drive", target_is_directory=True)
+    except OSError:
+        pytest.skip("links are not allowed here")
+    assert str(link / "campaign.ck3") in launch_save("linked/campaign")
 
 
 def test_launch_mods_writes_dlc_load_after_backup(tmp_path, monkeypatch):
