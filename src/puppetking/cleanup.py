@@ -24,7 +24,7 @@ from . import output_files, status
 from .output_files import OutputFile, check_file, remove_file, session_in_folder, why_in_use
 
 LOCK_FILE = "puppetking-clean.lock"
-_SIZE_RE = re.compile(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?\s*", re.IGNORECASE)
+_SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?", re.IGNORECASE)
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 _SESSION = (
     "a game session is running in this folder, or an earlier one was not restored: "
@@ -40,7 +40,7 @@ def parse_size(value: int | str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise TypeError("a size must be a number of bytes or a text such as '5GB'")
     if isinstance(value, str):
-        match = _SIZE_RE.fullmatch(value)
+        match = _SIZE_RE.fullmatch(value.strip())
         if match is None:
             raise ValueError(f"invalid size: {value!r} (expected for example 500MB or 5GB)")
         value = int(float(match.group(1)) * _UNITS[match.group(2).upper()])

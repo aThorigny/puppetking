@@ -72,7 +72,7 @@ _MIN_PROBE_WAIT = 1.0
 # Version of the installed game, relative to the install folder. The path and the key are
 # those read by ck3-tiger. It is the version of the game that runs [T] (CK3 1.21.2).
 _LAUNCHER_SETTINGS = Path("launcher") / "launcher-settings.json"
-_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+_VERSION_RE = re.compile(r"(?<!\d)\d+(?:\.\d+)+")
 _CK3_REL_EXE = Path("steamapps") / "common" / "Crusader Kings III" / "binaries" / "ck3.exe"
 _RELOAD_LOAD_GAME = "Load Game"  # pause menu entry, English UI [T] CK3 1.21.1.1
 _RELOAD_SETTLE = 4.0  # seconds left for the map to render after 'In Game' [?]

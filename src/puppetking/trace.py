@@ -25,7 +25,7 @@ MAX_GAME_ERRORS = 50
 MAX_LOG_LINES = 20
 _MAX_ERROR_CHARS = 2000
 _MAX_GAPS = 1500  # commands without a line plus lines without a command
-_SENT_RE = re.compile(r"Running console command: (.*?)\s*$")
+_SENT_RE = re.compile(r"Running console command: (.*)$")
 _REPLY_RE = re.compile(r"\]: (console_\w+: ?.*)$")
 _SUCCESS = "console_success:"
 _RELOAD_START = "Setting idler 'Load Save'"
@@ -205,7 +205,9 @@ def read_commands(game: Any) -> tuple[list[tuple[int, str]], list[int | None]]:
     its place in that list or ``None``.
     """
     lines = game.debug_log.lines
-    marks = [(i, m.group(1)) for i, line in enumerate(lines) if (m := _SENT_RE.search(line))]
+    marks = [
+        (i, m.group(1).rstrip()) for i, line in enumerate(lines) if (m := _SENT_RE.search(line))
+    ]
     return marks, align([entry.command.strip() for entry in game.history], [t for _, t in marks])
 
 

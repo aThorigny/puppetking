@@ -37,8 +37,8 @@ __all__ = [
     "without_probes",
 ]
 
-_COMMAND_RE = re.compile(r"Running console command: (.*?)\s*$")
-_REPLY_RE = re.compile(r"\]: (console_\w+): (.*?)\s*$")
+_COMMAND_RE = re.compile(r"Running console command: (.*)$")
+_REPLY_RE = re.compile(r"\]: (console_\w+): (.*)$")
 _IDLER_RE = re.compile(r"Setting idler '([^']*)'")
 _IN_GAME = "In Game"
 _SUCCESS = "console_success"
@@ -181,7 +181,7 @@ class LogFollower:
                     self._waiting = None
                     changed = True
             elif self._waiting is not None and (match := _REPLY_RE.search(line)):
-                self._waiting.reply = match.group(2)
+                self._waiting.reply = match.group(2).rstrip()
                 self._waiting.refused = match.group(1) != _SUCCESS
                 self._waiting = None
                 changed = True
