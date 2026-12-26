@@ -29,9 +29,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
-from . import console_rules, dates, keys, output_files, restore_watch, timing
+from . import console_rules, dates, keys, main_menu, output_files, restore_watch, timing
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
@@ -355,14 +355,14 @@ def detect_ocr_language(user_dir: Path) -> str:
     return OCR_LANGUAGE_MAP.get(match.group(1), "en")
 
 
-def _listed_games() -> str:
-    """Return the lines of ``tasklist`` about ``ck3.exe``, in lower case.
+def _listed_games(program: str = "ck3.exe", name: str = "Crusader Kings III") -> str:
+    """Return the lines of ``tasklist`` about ``program``, in lower case.
 
     Raises :class:`PilotError` when Windows cannot tell: a game that may be running is never
     taken for a closed one.
     """
     result = subprocess.run(  # noqa: S603  fixed argument list, no shell
-        [system_tool("tasklist"), "/FI", "IMAGENAME eq ck3.exe", "/NH"],
+        [system_tool("tasklist"), "/FI", f"IMAGENAME eq {program}", "/NH"],
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
@@ -372,7 +372,7 @@ def _listed_games() -> str:
     if result.returncode != 0:
         reason = " ".join((result.stderr or "").split()) or "no message"
         raise PilotError(
-            "cannot tell whether Crusader Kings III is running: "
+            f"cannot tell whether {name} is running: "
             f"tasklist failed with code {result.returncode} ({reason})"
         )
     return result.stdout.lower()
@@ -384,6 +384,14 @@ def is_game_running() -> bool:
     Raises :class:`PilotError` when Windows cannot tell.
     """
     return "ck3.exe" in _listed_games()
+
+
+def _is_steam_running() -> bool | None:
+    """Whether Steam is open, or ``None`` when Windows cannot tell."""
+    try:
+        return "steam.exe" in _listed_games("steam.exe", "Steam")
+    except (OSError, PilotError):
+        return None
 
 
 def is_another_game_running(pid: int) -> bool:
@@ -850,12 +858,7 @@ class Game:
             active_kind = None
             active_token = game._begin("load", f"load {save_label}")
             active_kind = "load"
-            debug_log.wait_for(
-                r"Setting idler 'In Game'",
-                load_timeout,
-                start=0,
-                check_alive=game._monitor_loading,
-            )
+            game._wait_first_load(save, load_timeout)
             if mods:
                 debug_log.read()
                 missing = _missing_mods(debug_log.lines, mods)
@@ -1003,6 +1006,35 @@ class Game:
     def _monitor_loading(self) -> None:
         self._ensure_alive()
         self._restore_foreground_if_needed()
+
+    def _wait_first_load(self, save: str, timeout: float) -> None:
+        """Wait until the save given to CK3 at launch is loaded.
+
+        Raises :class:`PilotError` as soon as the game clearly stays on its main menu.
+        """
+        menu = main_menu.MainMenuWatch(lambda: self.debug_log.lines)
+
+        def fail_on_menu(seconds: float) -> NoReturn:
+            errors: list[str] = []
+            if self.error_log is not None:
+                self.error_log.read()
+                errors = self.error_log.lines
+            label = Path(save).name  # a full path names the Windows account
+            raise PilotError(main_menu.explain(label, seconds, errors, _is_steam_running()))
+
+        def check() -> None:
+            self._monitor_loading()
+            if menu.is_stuck():
+                fail_on_menu(menu.seconds() or 0)
+
+        try:
+            self.debug_log.wait_for(
+                r"Setting idler 'In Game'", timeout, start=0, check_alive=check
+            )
+        except LogTimeout:
+            if not menu.is_stuck(main_menu.SHORT_WAIT):  # still starting, or a slow computer
+                raise
+            fail_on_menu(menu.seconds() or 0)
 
     def _wait_for_new_log(self, started: float, timeout: float = 120) -> None:
         """Wait until CK3 recreates ``debug.log`` on launch."""
@@ -1909,6 +1941,8 @@ class Game:
             problem = (
                 "save name not read clearly on" if unsure else "wrong save selected in"
             ) + f" the load menu: Filename {read}, expected {self.save_name!r}"
+            if unsure:
+                problem += load_menu.advice(self.save_name, known)
         else:
             problem = "no 'Filename:' line on the load menu"
         error = PilotError if label_read else _NameNotShown
