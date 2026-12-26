@@ -6,6 +6,8 @@ crash or freeze on demand. No window, no Pillow and no NumPy needed.
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import importlib.util
 import io
 import os
@@ -13,7 +15,9 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -365,10 +369,111 @@ def test_screen_captures_through_the_worker_and_closes_it(make_service, monkeypa
 # --- the worker code itself, without a subprocess ------------------------------
 
 
-def test_serve_answers_each_request_then_ends_the_session():
+def _load_worker():
     spec = importlib.util.spec_from_file_location("capture_service_test", SERVICE_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+class _Native:
+    """Like the native object of ``windows-capture``: its reference is hidden from ``gc``."""
+
+    def __init__(self, owner):
+        self._owner = id(owner)
+        ctypes.pythonapi.Py_IncRef(ctypes.py_object(owner))
+
+    def __del__(self):
+        ctypes.pythonapi.Py_DecRef(ctypes.cast(self._owner, ctypes.py_object))
+
+
+class _Pixels(bytes):
+    """An image that tells when it leaves the memory."""
+
+    alive = 0
+
+    def __new__(cls):
+        cls.alive += 1
+        return super().__new__(cls, IMAGE[2])
+
+    def __del__(self):
+        type(self).alive -= 1
+
+
+class _LeakySession:
+    """A session that never leaves the memory unless its native object is let go."""
+
+    sessions: weakref.WeakSet[_LeakySession] = weakref.WeakSet()
+    frames = 1
+    refused = False
+
+    def __init__(self, **_options):
+        self.handlers = {}
+        self.capture = _Native(self)
+        self.sessions.add(self)
+
+    def event(self, handler):
+        self.handlers[handler.__name__] = handler
+
+    def start_free_threaded(self):
+        if self.refused:
+            raise RuntimeError("refused")
+        buffer = SimpleNamespace(tobytes=_Pixels)
+        pixels = type("Buffer", (), {"shape": (1, 2, 4), "__getitem__": lambda *_: buffer})()
+        for _ in range(self.frames):
+            self.handlers["on_frame_arrived"](
+                SimpleNamespace(frame_buffer=pixels), SimpleNamespace(stop=lambda: None)
+            )
+        return SimpleNamespace(wait=lambda: None, stop=lambda: None)
+
+
+@pytest.fixture
+def leaky_library(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=_LeakySession)
+    )
+    monkeypatch.setattr(_Pixels, "alive", 0)
+    monkeypatch.setattr(_LeakySession, "sessions", weakref.WeakSet())
+    return _LeakySession
+
+
+@pytest.mark.parametrize("frames", [1, 3])
+def test_images_and_sessions_do_not_stay_in_memory(leaky_library, monkeypatch, frames):
+    monkeypatch.setattr(leaky_library, "frames", frames)
+    grabber = _load_worker().Grabber()
+    for _ in range(5):
+        assert grabber.capture(1, 1.0) == IMAGE
+        grabber.finish()
+    gc.collect()
+    assert (_Pixels.alive, len(leaky_library.sessions)) == (0, 0)
+
+
+def test_a_returned_image_is_not_kept_by_a_session_that_still_runs(leaky_library):
+    grabber = _load_worker().Grabber()
+    image = grabber.capture(1, 1.0)
+    del image
+    (session,) = leaky_library.sessions
+    session.start_free_threaded()  # a late frame, after the image has been returned
+    assert _Pixels.alive == 0
+
+
+def test_a_session_without_an_image_does_not_stay_in_memory(leaky_library, monkeypatch):
+    module = _load_worker()
+    grabber = module.Grabber()
+    monkeypatch.setattr(leaky_library, "frames", 0)
+    with pytest.raises(module.CaptureError, match="no frame"):
+        grabber.capture(1, 0.01)
+    grabber.finish()
+    monkeypatch.setattr(leaky_library, "refused", True)
+    with pytest.raises(RuntimeError, match="refused"):
+        grabber.capture(1, 0.01)
+    grabber.finish()
+    gc.collect()
+    assert len(leaky_library.sessions) == 0
+
+
+def test_serve_answers_each_request_then_ends_the_session():
+    module = _load_worker()
     calls: list[object] = []
     outcomes = [IMAGE, module.CaptureError("no frame"), RuntimeError("boom")]
 
