@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -34,6 +35,15 @@ DISCORD_PREFIXES: tuple[str, ...] = (
     "https://discord.com/api/webhooks/",
     "https://discordapp.com/api/webhooks/",
 )
+WEBHOOK_LABEL = "<webhook removed>"
+# The slashes can be written in JSON ("\\/") or in another web address ("%2F").
+_SLASH = r"(?:[\\/]|%5C|%2F)"
+_ADDRESS_RE = re.compile(
+    rf"""(?:https?(?::|%3A){_SLASH}|discord(?:app)?\.com{_SLASH}+api{_SLASH}"""
+    rf"""|hooks\.[\w-]+\.[a-z]+{_SLASH}|webhooks?{_SLASH}+\d+{_SLASH})[^\s"'<>]+""",
+    re.IGNORECASE,
+)
+_WEBHOOK_RE = re.compile(rf"webhook|(?:^|{_SLASH})hooks\.", re.IGNORECASE)
 DISCORD_KINDS: frozenset[str] = frozenset({"series_end", "failure", "stalled", "milestone"})
 DISCORD_MAX_CHARS = 2000
 SEND_TIMEOUT_S = 5.0
@@ -85,6 +95,15 @@ def _check_webhook(address: object) -> str:
             "https://discord.com/api/webhooks/ or https://discordapp.com/api/webhooks/"
         )
     return address
+
+
+def hide_webhooks(text: str) -> str:
+    """Replace every webhook address of ``text``, of Discord or of another service."""
+
+    def hide(match: re.Match[str]) -> str:
+        return WEBHOOK_LABEL if _WEBHOOK_RE.search(match.group(0)) else match.group(0)
+
+    return _ADDRESS_RE.sub(hide, text)
 
 
 def discord_message(event: SeriesEvent) -> str | None:

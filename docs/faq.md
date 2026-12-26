@@ -79,3 +79,25 @@ If that process was stopped too, or the computer was, your original files remain
 
 1. Make sure that Crusader Kings III is closed.
 2. Run `python -m puppetking restore "<output>"` to see what would be put back, then the same command with `--apply`. See [Save Safety and Crash Recovery](safety.md#recovery-after-a-crash-or-interrupted-script).
+
+## How do I report a problem?
+
+Prepare one file with everything that helps, from the output folder of the run:
+
+```bash
+python -m puppetking support-file puppetking-results/my_mod
+```
+
+It writes `puppetking-support.zip` in the current folder, and never replaces a file. **Nothing is sent**: the command shows what the zip holds, and you decide whether to attach it to a [bug report](https://github.com/aThorigny/puppetking/issues/new/choose).
+
+| In the zip | What it is |
+|---|---|
+| `doctor.txt` | The output of `python -m puppetking doctor`. |
+| `pilot_log.txt`, `report.md`, `results.json` | What the run wrote in its folder. |
+| `error.log`, `debug.log` | The logs of the game; only the last 2000 lines of `debug.log`, and without the middle of `error.log` when it is huge. |
+| `mods.txt` | The mods that the game listed as enabled. |
+| `contents.txt` | The list of these files, and of those that were not found. |
+
+Your Windows user name, the name of the computer, your folders, webhook addresses, e-mail addresses and Steam ids are replaced with labels such as `<user>` in every file. No save and no image is included. **Open the zip and read the files before you share it**: Puppet King cannot recognise other personal text, such as your real name in the name of a save.
+
+Run it soon after the problem: the game replaces its logs each time it starts. When they come from a later game, the command says so. If the run used another CK3 user folder, add `--user-dir FOLDER`. While the run is still going on, the command refuses.

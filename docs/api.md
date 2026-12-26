@@ -1676,6 +1676,12 @@ python -m puppetking restore FOLDER [--apply] [--user-dir FOLDER]
 Put back the player files left by a run that was stopped abruptly; `FOLDER` is its output folder. Without `--apply`, only shows what would be done. Never launches the game. Returns `0` when everything was restored or only shown, or `1` when it was refused or when something could not be restored. See [Recovery After a Crash](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ```bash
+python -m puppetking support-file FOLDER [--user-dir FOLDER]
+```
+
+Write `puppetking-support.zip` in the current folder (`puppetking-support-2.zip` if it exists, and so on) with the text files that explain a problem, from the output folder of a run and the logs of the game. User name, computer name, folders and webhook addresses are hidden; no save or image is included, and nothing is sent. Returns `0` when the file was written, or `1` otherwise, for example while the run is still going on. See [How do I report a problem?](faq.md#how-do-i-report-a-problem).
+
+```bash
 python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save]
 ```
 
