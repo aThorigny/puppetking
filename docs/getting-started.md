@@ -203,7 +203,7 @@ CK3 expects `run/` files to be saved in UTF-8 with BOM, so save your own effect 
 Pick what you want to do next:
 
 - Browse all runnable examples in [`examples/README.md`](../examples/README.md).
-- Write a test without code: [Testing a Mod Without Writing Code](scenarios.md).
+- Get a first test for your mod, without code: `python -m puppetking init`, see [Testing a Mod Without Writing Code](scenarios.md).
 - Write tests in Python, with a report: [Testing a Mod with pytest](pytest.md).
 - See the errors your mod adds, or find which mod crashes the game: [Testing a Mod](mods.md).
 - Check what is in a save: [Reading and Checking Saves](saves.md).

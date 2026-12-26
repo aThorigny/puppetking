@@ -4,7 +4,7 @@ See also the [Documentation Index](README.md).
 
 ## Can I test my mod without writing Python?
 
-Yes. Describe the test in a small text file and run it with `python -m puppetking run my_test.ck3test.toml`: see [Testing a Mod Without Writing Code](scenarios.md). To only look for errors while your mod loads, `python -m puppetking errors --mod mod/my_mod.mod` is enough: see [Showing Only the New Errors](mods.md#showing-only-the-new-errors). You still need Python installed.
+Yes. `python -m puppetking init` writes a first test for your mod. You can also describe the test yourself in a small text file. Run it with `python -m puppetking run my_test.ck3test.toml`: see [Testing a Mod Without Writing Code](scenarios.md). To only look for errors while your mod loads, `python -m puppetking errors --mod mod/my_mod.mod` is enough: see [Showing Only the New Errors](mods.md#showing-only-the-new-errors). You still need Python installed.
 
 ## Does Puppet King work with Ironman saves?
 

@@ -21,6 +21,7 @@ from . import (
     cleanup_cli,
     compare_runs,
     game,
+    init_cli,
     leftovers,
     mod_cli,
     restore_cli,
@@ -433,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sta.add_argument("folder", metavar="FOLDER", help="series output folder (holds status.json)")
     saves_cli.add_command(subparsers)
+    init_cli.add_command(subparsers)
     _add_run_parser(subparsers)
     _add_record_parser(subparsers)
     compare_runs.add_command(subparsers)
@@ -451,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_doctor()
     if args.command == "saves":
         return saves_cli.run_command(args)
+    if args.command == "init":
+        return init_cli.run_command(args)
     if args.command == "selfcheck":
         return selfcheck.run_command(args)
     if args.command == "estimate":

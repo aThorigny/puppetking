@@ -1634,6 +1634,12 @@ python -m puppetking saves [--all] [--user-dir FOLDER]
 List the saves of the `save games` folder, newest first, and say for each one if `Game.launch()` accepts it, with the same check, and if `Save.open()` can read its header. Reads at most the first 4 KB of each file, writes nothing, and works while the game is running. Shows the 20 newest saves, or all of them with `--all`. Exit code: `0`, or `1` when there is no save or when the folder cannot be read. See [List your saves](getting-started.md#list-your-saves).
 
 ```bash
+python -m puppetking init --mod MOD [--mod MOD ...] --save NAME [--output FOLDER] [--user-dir FOLDER]
+```
+
+Write a first test for the last `--mod`, as `<mod>.ck3test.toml`, and print the command that runs it. Never launches the game and never replaces a file. Without `--mod`, lists the mods of the user folder; the save is checked as by `Game.launch()`. Returns `0` when the test was written, or `1` otherwise. See [Let Puppet King Write the First Test](scenarios.md#let-puppet-king-write-the-first-test).
+
+```bash
 python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--no-mouse]
 ```
 
