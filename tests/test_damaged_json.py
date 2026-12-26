@@ -113,7 +113,7 @@ def _damaged(good: dict[str, Any], seed: int) -> bytes:
         if draw.random() < 0.2:
             del target[last]
         else:
-            target[last] = draw.choice(ODD)
+            target[last] = copy.deepcopy(draw.choice(ODD))  # a later draw may damage it too
         if not data:
             break
     return json.dumps(data).encode("ascii")
