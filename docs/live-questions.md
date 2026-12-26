@@ -10,7 +10,7 @@ game.values({"gold": "gold", "control": ("title:c_bethen", "county_control")})
 print(game.explain("is_adult = yes  is_at_war = no  gold >= 100"))
 ```
 
-> **Tried in the game `[T]`** (22 December 2026, CK3 1.21.1.1, English interface). Conditions, numbers and refusals, the one in observe mode included, gave the right answers, with and without the AI. The answers were read from `debug.log` then; they are now read from `error.log`, which was not tried in the game yet `[?]`. Details are in [Measured Game Facts](measured-facts.md).
+> **Tried in the game `[T]`** (22 December 2026, CK3 1.21.1.1, English interface). Conditions, numbers and refusals, the one in observe mode included, gave the right answers, with and without the AI. The answers were read from `debug.log` then. They are now read from `error.log`: tried on CK3 1.21.2 (23 December 2026), also during three real silences of `debug.log`, with the right answers each time. Details are in [Measured Game Facts](measured-facts.md).
 
 See also the [Documentation Index](README.md).
 
@@ -86,7 +86,7 @@ days = game.wait_until(lambda: game.is_true("has_trait = scarred"), max_days=60,
 
 ## What It Costs
 
-A question is one console command, with one condition as with thirty in the same file. It took 7.3 s `[T]` (median of 12, CK3 1.21.2), for one condition as for thirty numbers. Commands are typed faster since then, about 5 s less for each: between 2 and 3 s is expected, not measured yet `[?]`. So prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
+A question is one console command, with one condition as with thirty in the same file. It took 7.3 s `[T]` (median of 12, CK3 1.21.2), for one condition as for thirty numbers. Commands are typed faster since then: about 2.5 s for one condition `[T]` (4 questions, 24 December 2026, same computer). So prefer `values` and `explain` to several calls. For many values of many characters, [read a save](saves.md) instead.
 
 ## What It Touches
 
