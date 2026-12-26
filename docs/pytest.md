@@ -246,7 +246,7 @@ The report lists the Puppet King version, the start time of the run, the series 
 ````markdown
 # Puppet King report
 
-- Puppet King: 0.3.0
+- Puppet King: 0.4.0
 - Date: 2026-12-22 02:14:05 +01:00
 - Series: my-mod
 - Game version: 1.21.1.1
@@ -376,7 +376,7 @@ When the run launches the game, the plugin adds three properties to the test sui
 <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2">
   <properties>
     <property name="ck3_version" value="1.21.1.1" />
-    <property name="puppetking_version" value="0.3.0" />
+    <property name="puppetking_version" value="0.4.0" />
     <property name="ck3_save" value="MyMod_Test_1066_09_15" />
   </properties>
   <!-- one testcase element per test -->
