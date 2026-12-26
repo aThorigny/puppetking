@@ -40,6 +40,7 @@ python -m puppetking doctor
 - **`ck3.exe`**: discovered via `CK3_EXE`, Steam's registry entry (`HKCU\Software\Valve\Steam`) and `libraryfolders.vdf`, or the default Steam install path.
 - **CK3 version**: version of the installed game, with a notice when Puppet King was never measured on it (see [Frequently Asked Questions](faq.md#what-happens-when-crusader-kings-iii-updates)), or `unknown` when it cannot be read.
 - **CK3 user directory**: discovered via Windows `SHGetKnownFolderPath` (`Documents\Paradox Interactive\Crusader Kings III`), or `CK3_USER_DIR` when it is set. A notice says when `CK3_USER_DIR` names another folder than the one the game uses by default.
+- **`saves`**: how many of your saves can start a test (see [List your saves](#list-your-saves)).
 - **`shortcuts.shortcuts`**: checked at `<ck3_dir>\game\gui\shortcuts.shortcuts` for `game.shortcut(...)`.
 - **`ck3.exe running`**: whether an instance of CK3 is currently open.
 - **Files to put back**: runs that were stopped before they restored your files, with the command that does it (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)). A new run is refused until then.
@@ -101,6 +102,27 @@ Crusader Kings III writes saves in several formats, marked by a two-character **
 
 Saves written by `game.save()` are always readable (`[T]` CK3 1.21.1.1).
 
+### List your saves
+
+You do not have to know the kind of your saves. This command lists them, newest first, and says which ones can start a test:
+
+```bash
+python -m puppetking saves
+```
+
+```text
+Saves in C:\Users\you\Documents\Paradox Interactive\Crusader Kings III\save games, newest first:
+
+  2026-12-23 18:40  usable                             MySave_1180_03_02
+  2026-12-23 18:12  usable, not readable by Save.open  autosave
+  2026-12-20 21:05  refused                            my_ironman_game
+      Ironman save (kind 03, compressed binary): the game does not allow console commands in Ironman; make a save from a non-Ironman game
+
+2 usable out of 3.
+```
+
+It uses the same check as `Game.launch()`, reads only the start of each file, changes nothing, and also works while the game is open. It shows the 20 newest saves: `--all` shows the rest. `--user-dir FOLDER` looks in another CK3 user folder. Saves in subfolders of `save games`, and saves kept only in Steam Cloud, are not listed. A save kept only in OneDrive is listed as `not downloaded`: looking at it would download it. The exit code is `1` when there is no save at all.
+
 ### How to get a readable save
 
 If you only have a binary autosave (kind `01`), you can turn it into a readable save in two ways (`[T]` CK3 1.21.1.1, one case measured, with the autosave loaded in `-debug_mode`):
@@ -122,7 +144,7 @@ An Ironman save does not work with either `Game.launch()` or `Save.open()`, and 
 `pip` does not install the example files. [Download the repository as a ZIP](https://github.com/aThorigny/puppetking/archive/refs/heads/main.zip), extract it, and open a terminal in the extracted folder (the one that holds `examples`): the commands below start from there.
 
 1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
-2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](#which-saves-work)). Note its filename **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
+2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](#which-saves-work)). `python -m puppetking saves` lists the names to use, **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
 3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
 
    ```bash

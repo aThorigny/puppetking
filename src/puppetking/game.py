@@ -37,8 +37,8 @@ from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
 from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
-from .save import _HEADER_RE
 from .console_rules import can_be_typed
+from .starting_save import SaveRefused, check_starting_save, header_date, read_header
 from .status import _append_log, process_end
 from .system_tool import system_tool
 from .user_folder import UserFolderError, choose_user_folder, refuse_two_folders
@@ -423,26 +423,7 @@ def another_game_may_be_running(pid: int) -> bool:
 
 def save_date(path: Path) -> str | None:
     """Extract ``meta_date`` from the plaintext header of a non-Ironman save."""
-    with open(path, "rb") as f:
-        header = f.read(4096).decode("latin-1")
-    match = re.search(r"meta_date=(\d+\.\d+\.\d+)", header)
-    return match.group(1) if match else None
-
-
-def _save_kind(path: Path) -> str | None:
-    """Return the lowercase two-hex-digit save kind from a ``SAV`` header line, or ``None``."""
-    with open(path, "rb") as f:
-        raw = f.read(24)
-        if len(raw) < 24:
-            return None
-        term = raw[23:24]
-        if term == b"\r":
-            if f.read(1) != b"\n":
-                return None
-        elif term != b"\n":
-            return None
-    match = _HEADER_RE.match(raw[:23])
-    return match.group(2).decode("ascii").lower() if match else None
+    return header_date(read_header(path))
 
 
 def _missing_mods(lines: list[str], mods: tuple[str, ...]) -> list[str]:
@@ -776,31 +757,11 @@ class Game:
             )
         if not save_file.is_file():
             raise PilotError(f"save file not found: {save_file}")
-        kind = _save_kind(save_file)
-        if kind in ("00", "02"):
-            initial_date = save_date(save_file)
-            if initial_date is None:
-                raise PilotError(
-                    f"no meta_date found in the first 4 KB of this kind {kind} save: {save_file}"
-                )
-        elif kind == "01":
-            initial_date = None
-        elif kind == "03":
-            raise PilotError(
-                "Ironman save (kind 03, compressed binary): the game does not allow "
-                "console commands in Ironman; make a save from a non-Ironman game"
-            )
-        elif kind is not None:
-            raise PilotError(
-                f"unsupported save kind {kind}: only kinds 00, 01 and 02 can be launched "
-                "(measured on CK3 1.21.1.1)"
-            )
-        else:
-            initial_date = save_date(save_file)
-            if initial_date is None:
-                raise PilotError(
-                    f"not a CK3 save: no 'SAV' header and no meta_date: {save_file}"
-                )
+        try:
+            starting = check_starting_save(save_file)
+        except SaveRefused as exc:
+            raise PilotError(str(exc)) from None
+        kind, initial_date = starting.kind, starting.date
         save_games_dir = guardian.saves_dir.resolve()
         if output_path == save_games_dir or save_games_dir in output_path.parents:
             raise PilotError(

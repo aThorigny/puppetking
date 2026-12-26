@@ -35,6 +35,7 @@ from puppetking.guardian import Guardian, lock_path
 from puppetking.measured_versions import describe_version
 from puppetking.mouse import MouseRefused
 from puppetking.restore_lock import file_lock
+from puppetking.starting_save import read_header, save_kind
 from puppetking.system_tool import system_tool
 
 
@@ -5497,7 +5498,7 @@ def test_save_kind_parses_header_lines(tmp_path):
     for i, (data, expected) in enumerate(cases):
         path = tmp_path / f"case_{i}.ck3"
         path.write_bytes(data)
-        assert game_mod._save_kind(path) == expected
+        assert save_kind(read_header(path)) == expected
 
 
 def test_launch_kind_01_binary_save_probes_starting_date(tmp_path, monkeypatch):
