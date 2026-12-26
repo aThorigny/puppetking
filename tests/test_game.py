@@ -2085,6 +2085,48 @@ def test_console_scancode_rejects_out_of_range(tmp_path, monkeypatch):
 # --- Launch safety guards (Section 4.5) --------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("asked", "saves", "expected"),
+    [
+        ("MySave_1066_9", ["MySave_1066_09", "autosave"], "; did you mean: MySave_1066_09"),
+        ("mysave", ["MySave_1", "MySave_2", "MySave_3", "MySave_4"], "; did you mean: "),
+        ("Something", ["autosave"], ""),
+        ("Something", [], ""),
+        ("Something", None, ""),
+        ("folder/autosave", ["autosave"], "; did you mean: autosave"),
+        ("autosave.ck3", ["autosave"], "; give the name without .ck3 at the end: autosave"),
+        ("AUTOSAVE.CK3", ["autosave"], "; give the name without .ck3 at the end: autosave"),
+        (
+            "autosav.ck3",
+            ["autosave"],
+            "; give the name without .ck3 at the end; did you mean: autosave",
+        ),
+        ("Something.ck3", [], "; give the name without .ck3 at the end"),
+    ],
+)
+def test_launch_suggests_a_save_name(tmp_path, monkeypatch, asked, saves, expected):
+    folder = tmp_path / "ck3" / "save games"
+    folder.parent.mkdir()
+    for name in saves or ():
+        _write(folder / f"{name}.ck3", "meta_date=1066.9.15\n")
+    if saves == []:
+        folder.mkdir()
+    monkeypatch.setattr(game_mod, "default_user_dir", lambda: folder.parent)
+    monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+
+    with pytest.raises(PilotError) as caught:
+        Game.launch(asked, output=tmp_path / "output")
+    start = f"save file not found: {folder / f'{asked}.ck3'}"
+    message = str(caught.value)
+    if saves and len(saves) == 4:  # three names at most
+        assert message.startswith(start + expected)
+        assert message.count("MySave_") == 3
+    else:
+        assert message == start + expected
+    assert not (tmp_path / "output").exists()
+
+
 def test_launch_refuses_ironman_save(tmp_path, monkeypatch):
     user_dir = tmp_path / "ck3"
     save = user_dir / "save games" / "ironman_save.ck3"
