@@ -1718,6 +1718,12 @@ python -m puppetking find-mod [--error TEXT] [--mod MOD ...] [--always-load MOD 
 Launch the game with fewer and fewer mods to find the smallest group that makes it crash while loading, or write a given error. The same command resumes an interrupted search. Returns `0` when a group is found, `1` when there is no sure answer, `2` on an error, or `130` after Ctrl+C. See [Finding Which Mods Cause a Crash](mods.md#finding-which-mods-cause-a-crash).
 
 ```bash
+python -m puppetking events --mod MOD [--json] [--user-dir FOLDER]
+```
+
+List the events of a mod from its files, without launching the game: identifier, file and line, type, hidden or not, and scope when it is not a character. Returns `0`, `1` when a file could not be read to its end (the others are listed), or `2` when the mod was not found. See [Listing the Events of a Mod](mods.md#listing-the-events-of-a-mod).
+
+```bash
 python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]
 ```
 

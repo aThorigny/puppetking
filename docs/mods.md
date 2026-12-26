@@ -146,6 +146,22 @@ When the launches could not be made exactly as yours, the result lists the diffe
 
 Limits: only problems that show up **while the game loads** are found, not those that need a campaign. A mod whose descriptor or folder cannot be read is left out, with a warning. Tried in the game once `[T]` (22 December 2026, CK3 1.21.1.1): `errors` named the right mod, file and line among 5 mods, and `find-mod --error` found the right mod in 7 launches (261 s). A search stopped by `Ctrl+C`, then by killing Python, went on from where it had stopped `[T]` (23 December 2026, CK3 1.21.2, one case). A search on a real crash and Workshop mods were not tried `[?]`.
 
+## Listing the Events of a Mod
+
+```bash
+python -m puppetking events --mod mod/my_mod.mod
+```
+
+This lists every event found in the `events` folder of the mod, with its file and line, its type, whether it is hidden, and its scope when it is not a character. The game is not launched, and the mod folder is only read.
+
+- **An identifier defined twice** is shown with every place.
+- **An unusable identifier** is not a namespace, a dot, and a number, such as `my event.1`. It is listed apart: never type it in the console.
+- **A file that cannot be read to its end**, for example because a `}` is missing, is named in a warning with the line. The events before the mistake and those of the other files are still listed.
+- `--json` writes the same list for other tools.
+- `--user-dir FOLDER` reads the mod from another CK3 user folder.
+
+The command exits with code `0`, `1` if a file could not be read to its end, or `2` if the mod was not found. It does not check that the events work: use ck3-tiger for that.
+
 ## Limits
 
 - **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only keeps the loading errors that name a file inside a requested mod's folder, with `in file: "..."` or with `file: ... line: ...` for a script that was running. An error made inside a base-game file is kept when a script of the mod led there, unless the mod replaces that script of the base game. A line that a file of the mod writes with the `error_log` effect counts as an error. Other line formats such as localization or GUI errors are not measured `[?]`.

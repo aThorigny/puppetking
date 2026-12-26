@@ -13,7 +13,7 @@ Index of Puppet King documentation. See also the [main README](../README.md) ([v
 
 - [Testing a Mod Without Writing Code](scenarios.md) — get a first test for your mod with `python -m puppetking init`, describe a test in a small `.ck3test.toml` file, check it, and run it with `python -m puppetking run` or pytest.
 - [Testing a Mod with pytest](pytest.md) — install, `--run-game` and the other options, the game shared by all tests of a run, and what the guardian protects.
-- [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, reading `error.log`, showing only new errors, and finding which mods cause a crash.
+- [Testing a Mod: ck3-tiger, then Puppet King](mods.md) — recommended flow from ck3-tiger static checks to launching your mod with Puppet King, verifying it loaded, reading `error.log`, showing only new errors, finding which mods cause a crash, and listing the events of a mod.
 - [Recording a Test](recording.md) *(experimental)* — type commands in the game console and get the matching scenario file or Python script with `python -m puppetking record`.
 
 ## Understand a Result

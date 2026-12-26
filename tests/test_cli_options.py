@@ -16,6 +16,7 @@ COMMANDS = [
     "selfcheck",
     "errors",
     "find-mod",
+    "events",
     "clean",
     "unpack",
     "mcp",
@@ -53,7 +54,7 @@ def test_main_help_says_where_to_start(capsys):
     assert all(re.search(rf"^    {command}\b", text, re.MULTILINE) for command in COMMANDS)
 
 
-@pytest.mark.parametrize("command", ["run", "record", "selfcheck", "mcp", "restore"])
+@pytest.mark.parametrize("command", ["run", "record", "selfcheck", "mcp", "restore", "events"])
 def test_the_user_folder_has_one_option_name(command, capsys):
     if command == "mcp":
         pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra")
