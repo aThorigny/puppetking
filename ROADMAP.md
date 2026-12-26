@@ -38,7 +38,7 @@ Reliable test series, and tests without writing code. See the [changelog](CHANGE
 - **[Disk space](docs/disk-space.md)**: clean or compress the files of old runs.
 - **First versions, experimental**: the [recorder](docs/recording.md) and the [MCP server](docs/mcp.md) for AI agents.
 
-### v0.4 (released 25 December 2026)
+### v0.4 (released 26 December 2026)
 
 Results you can trust, patch after patch. See the [changelog](CHANGELOG.md) for the full list and the known issues.
 

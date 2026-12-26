@@ -8,7 +8,7 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-25
+## [0.4.0] - 2026-12-26
 
 Results you can trust, patch after patch: your files come back even when a script is killed, questions to the game still get an answer when its log goes silent, each command is about 5 s faster, and new commands compare two cases or check that everything still works after a game update.
 
