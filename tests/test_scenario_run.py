@@ -278,7 +278,38 @@ def test_errors_of_the_mods_only(game, tmp_path):
     game.log = ['Unknown effect in file: "events/game.txt" near line: 2']
     assert _run(game, source).ok
     game.log.append('Unknown effect in file: "events/a.txt" near line: 2')
-    assert "1 line(s) in error.log: Unknown effect" in _run(game, source).failure
+    assert "1 error(s) in error.log: Unknown effect" in _run(game, source).failure
+
+
+def test_errors_of_the_mods_while_a_script_runs(game, tmp_path, monkeypatch):
+    mod_folder = tmp_path / "user" / "mod" / "my_mod"
+    (mod_folder / "events").mkdir(parents=True)
+    (mod_folder / "events" / "a.txt").write_text("", encoding="utf-8")
+    (mod_folder.parent / "my_mod.mod").write_text('path="mod/my_mod"\n', encoding="utf-8")
+    source = (
+        'mods = ["mod/my_mod.mod"]\n[[step]]\nadvance = 1\nexpect = [{ no_mod_errors = true }]\n'
+    )
+    game.log = [
+        "[12:00:00][E][jomini_script_system.cpp:307]: Script system error!",
+        "  Error: add_gold effect [ Wrong scope ]",
+        "  Script location: file: events/a.txt line: 12 (a.1:option)",
+        "",
+    ]
+    failure = _run(game, source).failure
+    assert "1 error(s) in error.log: [12:00:00]" in failure
+    assert "Wrong scope ] Script location: file: events/a.txt line: 12" in failure
+
+    # The mod replaces a file of the game, and the error was only made further down.
+    game.log[2:] = [
+        "  Script location: file: common/b.txt line: 1 (b)",
+        "    file: events/a.txt line: 12 (a.1:option)",
+    ]
+    assert not _run(game, source).ok
+    exe = tmp_path / "CK3" / "binaries" / "ck3.exe"
+    (tmp_path / "CK3" / "game" / "events").mkdir(parents=True)
+    (tmp_path / "CK3" / "game" / "events" / "a.txt").write_text("", encoding="utf-8")
+    monkeypatch.setenv("CK3_EXE", str(exe))
+    assert _run(game, source).ok
 
 
 def test_the_real_game_accepts_the_same_calls():
