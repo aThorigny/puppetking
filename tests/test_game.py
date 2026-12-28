@@ -681,6 +681,110 @@ def test_launch_keeps_the_backup_when_the_mod_list_cannot_be_put_back(tmp_path, 
     assert (output / "_guardian_backup" / "snapshot.json").is_file()
 
 
+class _MenuLaunch:
+    """A launch whose game writes ``steps`` to debug.log, one second per look at the log."""
+
+    def __init__(self, tmp_path, monkeypatch, steps, *, errors="", steam="steam.exe 7 Console"):
+        self.output = (tmp_path / "output").resolve()
+        self.killed = []
+        self.seconds = 0
+        user_dir = tmp_path / "ck3"
+        _write(user_dir / "save games" / "my_save.ck3", "meta_date=1066.9.15\n")
+        log = user_dir / "logs" / "debug.log"
+        monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+        monkeypatch.setenv("CK3_EXE", str(tmp_path / "fake_ck3.exe"))
+        monkeypatch.setattr(game_mod, "is_game_running", lambda: False)
+        monkeypatch.setattr(game_mod.time, "monotonic", lambda: float(self.seconds))
+
+        def sleep(_):
+            self.seconds += 1
+            if self.seconds in steps:
+                with log.open("a", encoding="utf-8") as f:
+                    f.write(f"[00:00:01] Setting idler '{steps[self.seconds]}'\n")
+
+        def popen(*args, **kwargs):
+            _write(log, "[00:00:00] startup\n")
+            _write(user_dir / "logs" / "error.log", errors)
+            return _FakeAliveProcessWithWait(pid=4242)
+
+        def run(cmd, *args, **kwargs):
+            if cmd[0] == system_tool("taskkill"):
+                self.killed.append(cmd)
+            found = steam if "IMAGENAME eq steam.exe" in cmd else ""
+            return type("R", (), {"stdout": found, "stderr": "", "returncode": 0})()
+
+        monkeypatch.setattr(game_mod.time, "sleep", sleep)
+        monkeypatch.setattr(game_mod.subprocess, "Popen", popen)
+        monkeypatch.setattr(game_mod.subprocess, "run", run)
+
+    def start(self, **options):
+        return Game.launch("my_save", output=self.output, background=False, **options)
+
+
+def test_launch_says_why_the_game_stays_on_its_main_menu(tmp_path, monkeypatch):
+    errors = (
+        '[00:00:01][E][x.cpp:216]: Error: "\x16warning_icon! \x15X Missing DLCs:\x15!\n'
+        "\x15indent_newline:2 • Coronations\x15!\n"
+        '\x15indent_newline:2 • Wards & Wardens\x15!: }, near line: 546" in file: ""\n'
+    )
+    launch = _MenuLaunch(tmp_path, monkeypatch, {20: "Frontend"}, errors=errors, steam="")
+    with pytest.raises(PilotError, match="stayed on its main menu for 61 s") as failure:
+        launch.start()
+    assert "'Missing DLCs': Coronations, Wards & Wardens" in str(failure.value)
+    assert "Steam is not running" in str(failure.value)
+    assert launch.seconds < 100
+    assert launch.killed
+    assert not (launch.output / "_guardian_backup").exists()
+
+
+def test_launch_stuck_on_the_menu_does_not_show_the_path_of_the_save(tmp_path, monkeypatch):
+    launch = _MenuLaunch(tmp_path, monkeypatch, {20: "Frontend"})
+    full = tmp_path / "ck3" / "save games" / "my_save"
+    with pytest.raises(PilotError, match="did not load 'my_save'") as failure:
+        Game.launch(str(full), output=launch.output, background=False)
+    assert str(tmp_path) not in str(failure.value)
+
+
+def test_launch_notices_a_load_that_the_game_gives_up(tmp_path, monkeypatch):
+    # As with Steam closed (CK3 1.21.2): menu, load, then menu again
+    steps = {135: "Frontend", 138: "Load Save", 187: "Frontend"}
+    launch = _MenuLaunch(tmp_path, monkeypatch, steps, steam="")
+    with pytest.raises(PilotError, match="stayed on its main menu for 6[89] s"):
+        launch.start()
+    assert launch.killed
+
+
+def test_launch_waits_for_a_slow_menu(tmp_path, monkeypatch):
+    from puppetking import keys as keys_mod
+
+    monkeypatch.setattr(keys_mod, "process_window", lambda pid: 202)
+    steps = {200: "Frontend", 290: "Load Save", 500: "In Game"}
+    launch = _MenuLaunch(tmp_path, monkeypatch, steps, steam="")
+    launch.start().close()
+    assert launch.seconds > 500
+
+
+def test_launch_blames_the_menu_when_load_timeout_ends_first(tmp_path, monkeypatch):
+    launch = _MenuLaunch(tmp_path, monkeypatch, {20: "Frontend"})
+    with pytest.raises(PilotError, match="stayed on its main menu for 31 s"):
+        launch.start(load_timeout=50)
+
+
+@pytest.mark.parametrize("steps", [{}, {45: "Frontend"}, {5: "Frontend", 8: "Load Save"}])
+def test_launch_keeps_the_plain_timeout_elsewhere(tmp_path, monkeypatch, steps):
+    launch = _MenuLaunch(tmp_path, monkeypatch, steps)
+    with pytest.raises(LogTimeout, match="In Game"):
+        launch.start(load_timeout=50)
+
+
+def test_steam_is_unknown_when_windows_cannot_tell(monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("no tasklist")
+
+    monkeypatch.setattr(game_mod.subprocess, "run", fail)
+    assert game_mod._is_steam_running() is None
+
+
 def test_missing_mods_confirmed():
     lines = [
         "Mod:",
@@ -3651,7 +3755,7 @@ def test_reload_says_when_an_italic_name_may_be_another_save(tmp_path, monkeypat
     game, _ = _game_for_reload(tmp_path, monkeypatch, panel_lines=["Fi/ename: pk_/ab", "Load"])
     for name in ("pk_lab", "pk_tab"):
         _write(game.guardian.saves_dir / f"{name}.ck3", "x")
-    with pytest.raises(PilotError, match="save name not read clearly.*'pk_/ab'"):
+    with pytest.raises(PilotError, match="not read clearly.*'pk_/ab'.*a name of its own"):
         game.reload()
     assert len(game.mouse.clicks) == 2
 

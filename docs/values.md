@@ -30,7 +30,7 @@ values = read_values("results/after_effect.ck3", {
 | any other path | The raw value at that path, as with [`save.raw`](saves.md#reading-any-path-raw-raw_all-has-get). |
 | a function | Whatever it returns; it receives the open [`Save`](api.md#save). |
 
-A value that is not in the save raises `SavePathError`, with the closest keys. The game seems to leave some keys out at their default value (`[?]`, see [Values the Game Leaves Out](saves.md#values-the-game-leaves-out)). `Character` already covers this for gold, prestige, piety, and stress; for another key, use a function with a default:
+A value that is not in the save raises `SavePathError`, with the closest keys. The game leaves some keys out at their default value, such as dread at 0 `[T]` (see [Values the Game Leaves Out](saves.md#values-the-game-leaves-out)). `Character` already covers this for gold, prestige, piety, and stress; for another key, use a function with a default:
 
 ```python
 "dread": lambda save: save.get("living", 50001, "landed_data", "dread", default=0),
@@ -38,15 +38,17 @@ A value that is not in the save raises `SavePathError`, with the closest keys. T
 
 `"player"` needs a played character. In observe mode there is none, so give the id instead.
 
-### Where Dread, County Control, and Development Are
+### Where Dread, County Control, and Prosperity Are
 
-Puppet King has no shortcut for these three. The paths below come from public save tools. Dread and county control were read in one CK3 1.21.1.1 session; development was not tried `[?]`. Check them in one of your saves with [How to Find a Path in a Save](saves.md#how-to-find-a-path-in-a-save).
+Puppet King has no shortcut for these three. The paths below were compared with the running game on CK3 1.21.2, from one save ([Measured Game Facts](measured-facts.md)). For another version, check them in one of your saves with [How to Find a Path in a Save](saves.md#how-to-find-a-path-in-a-save).
 
-| Value | Path to try `[?]` |
-|---|---|
-| Dread | `("living", <id>, "landed_data", "dread")` |
-| County control | `("county_manager", "counties", "c_<name>", "county_control")` |
-| Development | `("county_manager", "counties", "c_<name>", "development")`; one tool says that `prosperity` replaced it in CK3 1.20 |
+| Value | Path `[T]` | At 0 |
+|---|---|---|
+| Dread | `("living", <id>, "landed_data", "dread")` | Left out of the save: use a function with a default, as above |
+| County control | `("county_manager", "counties", "c_<name>", "county_control")` | Written |
+| Prosperity | `("county_manager", "counties", "c_<name>", "prosperity")` | Written |
+
+Counties have no `development` key in a CK3 1.21.2 save `[T]`: a path that ends with it raises `SavePathError`.
 
 ## Snapshots
 

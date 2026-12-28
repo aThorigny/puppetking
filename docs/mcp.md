@@ -4,7 +4,7 @@ Puppet King can serve its features to an AI agent through the [Model Context Pro
 
 The server follows the same safety rules as a script, plus limits that **you** set when you configure it. The agent can see these limits but has no tool to change them.
 
-> Experimental. One full session was made in the real game `[T]` (22 December 2026, CK3 1.21.1.1): launch, commands, saves, comparison, closing, player files restored. Three sudden stops were also tried once each (client disconnected, server killed, everything killed at once): the player files were restored each time, but only at the next start of the server `[T]` (23 December 2026, CK3 1.21.2). The server has changed since, so that they come back at once, but this is not measured in the real game yet `[?]`: after a sudden stop, look at `pilot_log.txt` in the session folder before you play. Keep a copy of the saves you care about.
+> Experimental. One full session was made in the real game `[T]` (22 December 2026, CK3 1.21.1.1): launch, commands, saves, comparison, closing, player files restored. Three sudden stops were also tried in the game, once each (client closed, client killed, server killed): the game was closed and the player files were back within 5 s `[T]` (24 December 2026, CK3 1.21.2), with one client, the one of the official Python SDK. After a sudden stop, look at `pilot_log.txt` in the session folder before you play, and keep a copy of the saves you care about.
 
 ## Install
 
@@ -103,7 +103,7 @@ An agent can make mistakes. It can also be misled by a text it reads: a mod, an 
 - **No code, no system command, no file path.** No tool takes one. Saves are designated by a name from `list_saves`, and only those you allowed are visible.
 - **Console commands come from a short list**: `AI.Enabled`, `effect`, `event`, `observe`, `play`, `run`, and `trigger`. `run` only accepts a file name directly inside the `run` folder of your CK3 user directory; no tool lets the agent write there.
 - **Commands that save, load, or quit stay refused**, even with `--allow-command`: typed by hand, `save <name>` could overwrite one of your saves. Dedicated tools do the same work safely.
-- **Files are written only in the output folder**, apart from what the game itself writes and the guardian restores, and the `dlc_load.json` used to enable mods, restored too, and a temporary `run/puppetking_date_<token>.txt`, deleted once answered.
+- **Files are written only in the output folder**, apart from what the game itself writes and the guardian restores, and the `dlc_load.json` used to enable mods, restored too, a temporary `run/puppetking_date_<token>.txt`, deleted once answered, and a small record of the session in `%LOCALAPPDATA%\puppetking\sessions` (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
 - **A game you are playing is never touched.** If CK3 is already running, the launch is refused.
 - **Limits on days, saves, and time** are checked by the server, not left to the agent.
 - **No network port.** The server only talks to the client that started it, through standard input and output.
@@ -149,7 +149,7 @@ On some computers, every process is in a group made by Windows itself, which is 
 
 Some security programs watch or block processes started through WMI. If yours does, you get the third case: nothing else changes.
 
-What was measured: the ways out of the group, without the game `[T]`. Not measured yet: a client closed or killed with the real game `[?]`. A crash of the game was only tried with a simulated game, and a computer that stops was not tried `[?]`.
+What was measured `[T]`: the ways out of the group, without the game; then, in the real game, the client closed, the client killed, and the server killed, once each (see [Measured Game Facts](measured-facts.md)). Not measured `[?]`: other clients, and everything killed at once since the keeper was changed. A crash of the game was only tried with a simulated game, and a computer that stops was not tried.
 
 ## Protocol Versions
 

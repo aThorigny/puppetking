@@ -460,6 +460,10 @@ class Screen:
     def _ocr(self, image: Image.Image) -> list[str]:
         return self._service.read(image)
 
+    def _ocr_boxes(self, image: Image.Image) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """Run OCR on ``image`` as it is, with positions in ``image``."""
+        return self._service.read_boxes(image)
+
     def read(
         self,
         zone: tuple[int, int, int, int] | None = None,
