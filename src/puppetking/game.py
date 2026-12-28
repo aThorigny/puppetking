@@ -31,12 +31,22 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, Self
 
-from . import console_rules, dates, keys, main_menu, output_files, restore_watch, timing
+from . import (
+    console_rules,
+    dates,
+    keys,
+    main_menu,
+    mod_refresh,
+    output_files,
+    restore_watch,
+    timing,
+)
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
 from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
 from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
+from .mods import ModDescriptorError
 from .console_rules import can_be_typed
 from .starting_save import (
     SaveRefused,
@@ -582,6 +592,7 @@ class Game:
         self._step_ids: list[int] = []
         self._listeners: list[object] = []
         self._mods_hash: str | None = None
+        self._mod_files: mod_refresh.ModFiles | None = None  # as they were before the launch
         self._series: Series | None = None
         self._saves_written: list[Path] = []
         self._shortcuts_sent: int = 0
@@ -802,8 +813,11 @@ class Game:
         watcher = None
         try:
             watcher = cls._start_watcher(guardian, output_path)
+            mod_files = None
             if mods:
                 _write_mod_list(dlc_load, mods)
+                with suppress(ModDescriptorError):  # only refresh_mods() needs them
+                    mod_files = mod_refresh.ModFiles(user_dir, mods, skip=[output_path])
             error_log.skip_existing()
             previous_window = keys.user32.GetForegroundWindow() if background else 0
             started = time.time()
@@ -830,6 +844,7 @@ class Game:
             error_log=error_log,
         )
         game._watcher = watcher
+        game._mod_files = mod_files
         game.save_name = save
         game.save_date = initial_date
         game.game_version = installed_version(exe)
@@ -868,6 +883,8 @@ class Game:
                         "(expected a line '<name>|<mod>|Enabled' in debug.log; "
                         "check the path in dlc_load.json, e.g. mod/<name>.mod)"
                     )
+                if mod_files is not None:
+                    mod_files.loaded()
             for _ in range(16):  # allow the UI to finish rendering (~8 s)
                 game._monitor_loading()
                 time.sleep(0.5)
@@ -1388,6 +1405,25 @@ class Game:
         ``explain``) are left out: the question reports them itself.
         """
         return self._live.errors()
+
+    def refresh_mods(self, timeout: float = 60) -> mod_refresh.ModRefresh:
+        """Say which mod files changed since the launch or the last call, and are now used.
+
+        The game reads some files again by itself. Waits until it wrote that it did, or for a
+        measured time when it writes nothing, and returns a ``ModRefresh``: nothing is taken for
+        used without that line. The mod folders are only read. Call it while the game is
+        paused; the state of the game is not reset: see :meth:`reload`.
+
+        Raises ``PilotError`` when a file has no such line after ``timeout`` seconds, when the
+        files are still changing by then, or when the game was launched without ``mods``, and
+        ``LogSilent`` when ``debug.log`` is silent.
+        """
+        if self._mod_files is None:
+            raise PilotError(
+                "refresh_mods needs a game started by Game.launch with mods, each one with its "
+                "folder in its descriptor (path=)"
+            )
+        return mod_refresh.refresh(self, self._mod_files, timeout)
 
     # --- live questions ------------------------------------------------------
     def is_true(self, condition: str, *, scope: str | None = None, timeout: float = 60) -> bool:

@@ -11,6 +11,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 _PATH_LINE_RE = re.compile(r'^\s*path\s*=\s*"([^"]*)"', re.MULTILINE)
 _IN_FILE_RE = re.compile(r'in file: "([^"]+)"')
+# A scripted effect without its last "}" [T] (CK3 1.21.2); the line number comes last.
+_MISSING_BRACKET_RE = re.compile(r"Missing closing bracket in (\S.{0,400}?) starting at line \d")
 # "  Script location: file: events/x.txt line: 12 (x.1:option)", then one line for each
 # effect or event that led there, the closest first [T].
 _SCRIPT_PLACE_RE = re.compile(r"(?:^|\s)file: ([^\"\n:*?<>|]{1,400}?) line: \d+", re.MULTILINE)
@@ -87,10 +89,11 @@ def _relative_file(raw: str) -> str | None:
 def named_file(line: str) -> str | None:
     """Relative path named by the `in file: "<path>"` part of an error.log line.
 
-    Slashes are normalized to ``/``. A line without that part, with an absolute path, or
-    with a ".." part gives None.
+    ``Missing closing bracket in <path> starting at line <n>`` names one too. Slashes are
+    normalized to ``/``. A line without that part, with an absolute path, or with a ".." part
+    gives None.
     """
-    match = _IN_FILE_RE.search(line)
+    match = _IN_FILE_RE.search(line) or _MISSING_BRACKET_RE.search(line)
     if match is None:
         return None
     return _relative_file(match.group(1))

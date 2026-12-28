@@ -310,6 +310,40 @@ When the starting save is not found in the list, or the panel does not name it, 
 - In fullscreen, the parked cursor position (top edge, horizontal centre) sits just above the top alert icons: no tooltip appeared on 16 December 2026, but an icon directly under the pointer could still open one. Exclusive fullscreen and multi-monitor layouts have not been measured separately.
 - Ironman saves and keyboard-only navigation through the load menu have not been measured.
 
+#### `Game.refresh_mods`
+
+```python
+def refresh_mods(self, timeout: float = 60) -> ModRefresh
+```
+
+Say which files of the enabled mods changed since the launch, or since the last call, and whether the running game now uses them. CK3 reads some files again by itself when they are saved (`[T]` CK3 1.21.2, see [measured facts](measured-facts.md)): this method waits for that, and never takes a file for used without the line that the game writes in `debug.log`. The mod folders are only read. It needs a game launched with `mods`. Call it while the game is paused, and not in the middle of an advance.
+
+```python
+found = game.refresh_mods()
+if not found.ready:
+    raise SystemExit("Launch the game again, or correct the files")
+game.reload()  # the state of the game is not reset by refresh_mods
+```
+
+The result is a `ModRefresh` (in `puppetking.mod_refresh`). Each list holds `ModFile` objects, with `file` (path in the mod folder), `mod` (its descriptor), `kind`, and `reason`:
+
+| Attribute | Files |
+|---|---|
+| `used` | The game wrote that it read this version: events, on-actions, texts, and interface files. |
+| `unconfirmed` | Scripted effects, scripted triggers, and decisions. The game read them again each time it was measured, but it writes nothing when it does. The method leaves it 8 s; it never took more than 7.7 s. |
+| `needs_restart` | A descriptor (`.mod`), or a new, renamed, or deleted file. The game goes on using a deleted file (`[T]`). It read a new event file and a new scripted effect file by itself, but this was tried only twice each (`[T]`): they are still listed here. |
+| `not_known` | Any other kind of file, a file that another mod loaded later replaces, a file with a date older than the change (a copy put back), and a text, scripted effect, scripted trigger, or decision changed while the game was starting. None of these was measured. |
+| `mistakes` | A `{`, a `}`, or a quote is missing, with the line. Checked by Puppet King itself: CK3 accepted an event file without its last `}` and wrote nothing about it, neither while it was open nor at a new launch (`[T]` CK3 1.21.2). Only the changed files of `common`, `events`, `gui`, and `history` are checked, not the texts (`.yml`), and only brackets and quotes: a wrong name is for the game to report, in `errors`. |
+
+- An interface file was read again with its window open, and also with its window closed (`[T]`, one try). If the game writes nothing, the call raises after `timeout` seconds.
+- An editor that replaces the file by a new one ("safe write") changes nothing: event files, scripted effects, scripted triggers, and decisions saved that way were read each time, 30 times in all (`[T]`).
+- `ready` is true when the last three lists are empty.
+- `errors` lists the `error.log` entries written because the files were read. A file can be `used` and have errors: the game then uses what it understood. An old error that names a file that did not change is not written again (`[T]`), so it is not in this list. A remark about the whole mod, without a file, comes back each time: `Variable 'x' is used but is never set` (`[T]`).
+- A file stays in `needs_restart` or `not_known` until the game is launched again, even if you undo the change, because the game may have read it in between. It stays in `mistakes` until it is corrected.
+- Files that the game never reads are ignored: names that start with a dot (`.git`, `.vscode`), `.md`, `.py`, and `.toml` files, temporary files of editors, `Thumbs.db` and `desktop.ini`, and files beside the folders of the mod, such as `thumbnail.png`.
+
+It took 8 to 8.5 s for the kinds that have a line, and 13 to 13.5 s when a kind without one was among them (`[T]` CK3 1.21.2, 16 calls, small mod). It is immediate when nothing changed. If a file changes again during the wait, it starts again with the new version. Raises `PilotError` when a file that should be in `used` has no line after `timeout` seconds, when files are still changing by then, or when the game was launched without `mods`, and [`LogSilent`](#gameresponse) when `debug.log` is silent.
+
 #### `Game.shortcut`
 
 ```python
