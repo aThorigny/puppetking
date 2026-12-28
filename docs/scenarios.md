@@ -176,6 +176,40 @@ You can give several files, or a folder. All files are checked before the first 
 
 The command returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), and `130` after Ctrl+C.
 
+## Running Again After Each Change
+
+While you write your mod, keep the game open and let the scenario run again each time you save a file:
+
+```bash
+python -m puppetking watch gold_event.ck3test.toml
+```
+
+After a change, Puppet King waits until the files are quiet (1.5 s), makes sure that the game read them again, goes back to the starting save, runs the scenario, and prints the result with the time it took. With a small mod, on one computer, the result of a scenario of 3 s came 48 to 59 s after the change, and about 3 minutes after it when the game had to be launched again (`[T]` CK3 1.21.2). A longer scenario takes that much more.
+
+**It borrows your mouse.** Before each run but the first, the starting save is reloaded through the pause menu: the mouse is borrowed for a moment, a few times. If you are using it, the run waits until it has not moved for 10 s. `Pause` skips the run. This needs `pip install "puppetking[screen]"` and the English game interface.
+
+| You change | What happens |
+|---|---|
+| An event, an on-action, an existing text file, an interface file | The game writes that it read the file again. Without that line, nothing is run and the game must be launched again. An interface file was read again with its window open, and once with its window closed (`[T]`). |
+| A scripted effect, a scripted trigger, a decision | The scenario runs, and a line tells you that the game does not write that it read such a file. It did each time it was measured. |
+| The scenario, or a `run/` file that it uses | The scenario runs again. A mistake in the scenario is shown and the game stays open. |
+| A new, renamed, or deleted file, the `.mod` file, any other kind of file (traits, buildings, history, images...) | The game must be launched again: the command says for which file and why. The open game goes on using a deleted file (`[T]`). |
+| `save`, `mods`, or `ai` in the scenario | The game must be launched again. |
+| A file with a missing `{`, `}`, or quote | Nothing is run until you correct it, also after a new launch. It is shown in about 2 s. The game can accept such a file without a word, also at a new launch (`[T]`). Texts (`.yml`) are not checked. |
+| A file, while the save is reloaded | The file is looked at before the run starts. |
+| A file, during a run | The result is marked as not to be trusted, and the scenario runs once more. |
+
+When the game must be launched again, press `Enter`, or add `--restart` to let it start by itself. Files that the game never reads, such as `.git`, `.vscode`, and temporary files, change nothing.
+
+- **Files that already had a missing bracket or quote when you started**: they are shown as a `WARNING` and in each report, and the runs go on, since they may belong to a mod that is not yours.
+- **Errors**: `no_mod_errors` looks at the errors of the present version of your files. The game writes an error only once, when it reads the file, so Puppet King remembers it until that file is read again. If you corrected an error by changing *another* file, save the file that has the error as well. A remark about the whole mod, without a file, such as `Variable 'x' is used but is never set`, comes back each time: it is shown once, and again if it was gone in between.
+- **Reports and saves**: each run has its own `run-001`, `run-002`... folder with its `report.md`, in `puppetking-results/gold_event/`. Saves are next to them and start with the number of the run (`gold_event_r002_after.ck3`). Nothing is replaced, so they add up: see [Disk Space](disk-space.md). No save is made after a failure, and the durations are not kept for the [time estimates](timing.md).
+- **The end**: press `Ctrl+C`, or close the game. It also ends after 30 minutes without a change. Your files are then put back, also if the window of the command is closed (see [Safety](safety.md)).
+- **Options**: `--restart`, and `--save`, `--output`, `--option`, `--user-dir`, and `--console-scancode` as in `run`. The mod is not checked with ck3-tiger.
+- The command returns `0` when it ended normally, whatever the results, `1` when the game did not start or did not close, and `2` when something was refused (nothing was launched).
+
+**Before you publish your mod, do a full run** with `python -m puppetking run`. A game that stays open does not show everything: errors that only come at startup, files read in another order, and the kinds of files listed above that need a new launch. `watch` tells you when an error of the last run did not come back: the game writes a script error each time the script runs (`[T]`, one error tried).
+
 ## Running Scenarios with pytest
 
 If you already have [pytest tests](pytest.md), pytest finds the `*.ck3test.toml` files next to them:

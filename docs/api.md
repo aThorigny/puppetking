@@ -1725,6 +1725,12 @@ python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDE
 Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. If ck3-tiger is installed, it then checks the files of the mods: see [Checking Before Each Launch](mods.md#checking-before-each-launch). Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
+python -m puppetking watch FILE [--restart] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE]
+```
+
+Launch the game, run a scenario file, and run it again in the same game each time a file of its mods or the scenario is saved. Uses [`Game.refresh_mods`](#gamerefresh_mods), then [`Game.reload`](#gamereload), which borrows the mouse. Needs the screen extra. Returns `0` when it ended normally, whatever the results (Ctrl+C, game closed, or 30 minutes without a change), `1` when the game did not start or did not close, or `2` when something was refused and nothing was launched. See [Running Again After Each Change](scenarios.md#running-again-after-each-change).
+
+```bash
 python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--overwrite]
 ```
 

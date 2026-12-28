@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -128,13 +128,20 @@ def _explain(exc: Exception) -> str:
 
 # --- actions -----------------------------------------------------------------
 class _Run:
-    def __init__(self, game: Game, scenario: Scenario, save_prefix: str) -> None:
+    def __init__(
+        self,
+        game: Game,
+        scenario: Scenario,
+        save_prefix: str,
+        earlier_errors: Sequence[str] | None = None,
+    ) -> None:
         self.game = game
         self.scenario = scenario
         self.save_prefix = save_prefix
         self.checks = _FileChecks(scenario.path.name)
         self.result = ScenarioResult(scenario)
         self.errors_before = len(game.errors())
+        self.earlier_errors = earlier_errors
         self.mod_errors_reported: list[str] = []  # by the last no_mod_errors check
         self.reply: str | None = None
 
@@ -220,6 +227,8 @@ class _Run:
                 folders = [mod_dir(user_dir, mod) for mod in self.scenario.mods]
             except ModDescriptorError as exc:
                 raise _Unreadable(str(exc)) from exc
+            if self.earlier_errors is not None:
+                lines = [*self.earlier_errors, *lines[self.errors_before :]]
             lines = self._not_reported(mod_errors(lines, folders, game_files()))
         if lines:
             shown = " | ".join(lines[:_MAX_LOG_LINES])
@@ -372,15 +381,22 @@ def _new_prefix(scenario: Scenario) -> str:
 
 
 def run_scenario(
-    game: Game, scenario: Scenario, *, save_prefix: str | None = None
+    game: Game,
+    scenario: Scenario,
+    *,
+    save_prefix: str | None = None,
+    earlier_errors: Sequence[str] | None = None,
 ) -> ScenarioResult:
     """Run ``scenario`` in ``game``, which must be on the starting save.
 
     Saves are named ``<save_prefix><name>`` (default prefix: the name of the file).
+    ``earlier_errors`` are the ``error.log`` entries that ``no_mod_errors`` looks at beside
+    those of the scenario, instead of all those written since the launch: in a game that runs
+    several versions of a mod, some of them are out of date.
     Returns a :class:`ScenarioResult`; only ``KeyboardInterrupt`` and the like propagate.
     """
     prefix = _new_prefix(scenario) if save_prefix is None else save_prefix
-    run = _Run(game, scenario, prefix)
+    run = _Run(game, scenario, prefix, earlier_errors)
     result = run.result
     stopped: str | None = None
     for step in scenario.steps:

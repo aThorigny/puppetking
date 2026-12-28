@@ -1,8 +1,9 @@
 """Command-line entry point for Puppet King.
 
-These commands launch the game: ``run``, once for each scenario file, ``record``, once
-to record a new one, ``selfcheck``, once to check that everything works, ``errors`` and
-``find-mod``, to load mods, and ``mcp``, when the connected AI agent asks for it.
+These commands launch the game: ``run``, once for each scenario file, ``watch``, once and
+then when a change needs it, ``record``, once to record a new one, ``selfcheck``, once to
+check that everything works, ``errors`` and ``find-mod``, to load mods, and ``mcp``, when the
+connected AI agent asks for it.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from . import (
     selfcheck,
     support_file,
     tiger_cli,
+    watch_cli,
 )
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
@@ -463,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
     saves_cli.add_command(subparsers)
     init_cli.add_command(subparsers)
     _add_run_parser(subparsers)
+    _add_launch_options(watch_cli.add_command(subparsers))
     _add_record_parser(subparsers)
     compare_runs.add_command(subparsers)
     cleanup_cli.add_commands(subparsers)
@@ -495,6 +498,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_timings_csv(args.journal, args.output)
     if args.command == "run":
         return run_scenarios(args)
+    if args.command == "watch":
+        return watch_cli.run_command(args)
     if args.command == "record":
         return run_record(args)
     if args.command == "compare-runs":
