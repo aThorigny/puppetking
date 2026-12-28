@@ -55,6 +55,7 @@ class Grabber:
 
     def __init__(self) -> None:
         self._control = None
+        self._session = None
         self._stopping = False
 
     def capture(self, hwnd: int, timeout: float) -> tuple[int, int, bytes]:
@@ -68,10 +69,11 @@ class Grabber:
         result: list[tuple[int, int, bytes]] = []
         done = threading.Event()
         session = WindowsCapture(cursor_capture=False, draw_border=False, window_hwnd=hwnd)
+        self._session = session
 
         @session.event
         def on_frame_arrived(frame, control):
-            if not result:
+            if not done.is_set():  # a second frame may come before the session stops
                 pixels = frame.frame_buffer  # height x width x BGRA
                 height, width = pixels.shape[:2]
                 result.append((width, height, pixels[:, :, 2::-1].tobytes()))
@@ -86,18 +88,25 @@ class Grabber:
         self._stopping = done.wait(timeout)
         if not result:
             raise CaptureError(_MSG_NO_FRAME)
-        return result[0]
+        return result.pop()
 
     def finish(self) -> None:
-        """Wait until the native thread of the last capture has ended.
+        """Wait until the native thread of the last capture has ended, then free the session.
 
         A session that is already stopping is only waited for: ``stop`` would post a
         second quit message, which cuts its clean-up short.
+
+        ``windows-capture`` 2.0.1 never frees a session by itself: the session and its native
+        object keep each other alive, and Python cannot see that cycle. Anything that the event
+        handlers hold, such as the image, would stay in memory until this process ends.
         """
         control, self._control = self._control, None
         if control is not None:
             with suppress(Exception):  # an error of the last session changes nothing here
                 control.wait() if self._stopping else control.stop()
+        session, self._session = self._session, None
+        if session is not None:
+            session.capture = None  # breaks the cycle
 
 
 def _read_exact(stream, size: int) -> bytes:

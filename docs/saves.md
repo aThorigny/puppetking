@@ -233,7 +233,7 @@ Paradox does not promise a stable save schema across CK3 updates. A patch can mo
 
 ### Values the Game Leaves Out
 
-- **Omitted default values**: CK3 appears to omit some fields when they sit at their default value. On a measured `1066.9.15` save, `stress` was absent from `alive_data` for a living character with no stress (`[?]`, one case); whether `gold`, `prestige`, and `piety` are also omitted at `0` is `[?]`. For living characters, `Character` defaults missing `gold`, `prestige`, `piety`, and `stress` to `0`, missing `traits` to `()`, missing `skills` to `{}`, and missing `health` to `None`.
+- **Omitted default values**: CK3 appears to omit some fields when they sit at their default value. On a measured `1066.9.15` save, `stress` was absent from `alive_data` for a living character with no stress (`[?]`, one case). `dread` is left out at `0` too (`[T]`, CK3 1.21.2, one save), while `county_control` and `prosperity` are written at `0`. Whether `gold`, `prestige`, and `piety` are also omitted at `0` is `[?]`. For living characters, `Character` defaults missing `gold`, `prestige`, `piety`, and `stress` to `0`, missing `traits` to `()`, missing `skills` to `{}`, and missing `health` to `None`.
 - **Pruned characters**: CK3 prunes unimportant dead characters over time; looking up a pruned id raises `SavePathError`.
 - **Uncomputed or external fields**: `Character.skills` holds base values only (not effective values with modifiers), `first_name` is the raw name or localization key, and dynasty renown is not stored inside the character block (`[T]` CK3 1.21.1.1).
 

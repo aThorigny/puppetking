@@ -6,10 +6,10 @@ Puppet King is pre-1.0 (`0.x`). Only the latest minor release receives security 
 
 | Version | Supported |
 | ------- | --------- |
-| 0.3.x   | ✅ Yes    |
-| < 0.3   | ❌ No     |
+| 0.4.x   | ✅ Yes    |
+| < 0.4   | ❌ No     |
 
-When a new minor version is released (for example `0.4.0`), it replaces `0.3.x` in this table.
+When a new minor version is released (for example `0.5.0`), it replaces `0.4.x` in this table.
 
 ## Transparency About Windows Hooks and Input Injection
 

@@ -113,7 +113,7 @@ Tests that use the fixture also get the `game` marker, so you can select or leav
 python -m pytest -m "not game"
 ```
 
-Loading the save takes one to two minutes. The game is launched once, when the first game test starts, and closed after the last test of the run.
+Loading the save takes one to three minutes. The game is launched once, when the first game test starts, and closed after the last test of the run.
 
 ## One Game for the Whole Run
 
@@ -246,7 +246,7 @@ The report lists the Puppet King version, the start time of the run, the series 
 ````markdown
 # Puppet King report
 
-- Puppet King: 0.3.0
+- Puppet King: 0.4.0
 - Date: 2026-12-22 02:14:05 +01:00
 - Series: my-mod
 - Game version: 1.21.1.1
@@ -376,7 +376,7 @@ When the run launches the game, the plugin adds three properties to the test sui
 <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2">
   <properties>
     <property name="ck3_version" value="1.21.1.1" />
-    <property name="puppetking_version" value="0.3.0" />
+    <property name="puppetking_version" value="0.4.0" />
     <property name="ck3_save" value="MyMod_Test_1066_09_15" />
   </properties>
   <!-- one testcase element per test -->
