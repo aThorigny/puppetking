@@ -114,12 +114,14 @@ class FakeGame:
     def launch(
         cls, save, *, output, mods=(), options=(), series=None, cleanup=None, user_dir=None,
         console_scancode=0x29,
+        wait=None,
     ):
         cls.calls.append(("launch", save, Path(output), tuple(mods), tuple(options)))
         cls.series = series
         cls.cleanup = cleanup
         cls.wanted_user_dir = user_dir
         cls.console_scancode = console_scancode
+        cls.wanted_wait = wait
         cls.timing_events.append(("launch", getattr(series, "current_scenario", None)))
         if cls.launch_error is not None:
             raise cls.launch_error
@@ -405,6 +407,18 @@ def test_console_scancode_option(pytester, run, fake_game):
     fake_game.clear()
     for wrong in ("0x80", "0", "key"):
         result = run("--run-game", "--ck3-save", "s", "--ck3-console-scancode", wrong)
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert fake_game == []
+
+
+def test_wait_option(pytester, run, fake_game):
+    pytester.makepyfile(TWO_GAME_TESTS)
+    for options, used in (((), None), (("--ck3-wait", "1.5"), 90.0), (("--ck3-wait", "0"), 0.0)):
+        run("--run-game", "--ck3-save", "s", *options)
+        assert FakeGame.wanted_wait == used
+    fake_game.clear()
+    for wrong in ("-1", "soon", "nan", "inf"):
+        result = run("--run-game", "--ck3-save", "s", f"--ck3-wait={wrong}")
         assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert fake_game == []
 

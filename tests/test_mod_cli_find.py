@@ -41,7 +41,7 @@ class Loader:
         self.stop_with: BaseException = KeyboardInterrupt()
         self.bad = {"exit_code": 3, "history_done": False}
 
-    def __call__(self, run_dir, *, player_dir, mods, disabled_dlcs, timeout):
+    def __call__(self, run_dir, *, player_dir, mods, disabled_dlcs, timeout, wait):
         if len(self.lists) == self.stop_at:
             self.stop_at = None
             raise self.stop_with
@@ -121,15 +121,22 @@ def test_finds_two_mods_and_says_that_another_cause_is_left(player, monkeypatch,
     assert all("mod/m2.mod" not in names for names in loader.lists[-3:])
 
 
-@pytest.mark.parametrize("stop_with", [KeyboardInterrupt(), game.PilotError("CK3 is running")])
-def test_goes_on_after_an_interruption(player, monkeypatch, capsys, stop_with):
+@pytest.mark.parametrize(
+    ("stop_with", "expected"),
+    [
+        (KeyboardInterrupt(), 130),
+        (game.PilotError("CK3 is running"), 2),
+        (game.GameBusy("CK3 is in use"), 3),
+    ],
+)
+def test_goes_on_after_an_interruption(player, monkeypatch, capsys, stop_with, expected):
     whole = _use(monkeypatch, Loader("m1", "m6"))
     _run(capsys, "--output", "whole")
 
     loader = _use(monkeypatch, Loader("m1", "m6"))
     loader.stop_at, loader.stop_with = 5, stop_with
     code, _, err = _run(capsys)
-    assert code == (130 if isinstance(stop_with, KeyboardInterrupt) else 2)
+    assert code == expected
     if code == 130:
         assert "Run the same command to go on." in err
     with open(OUTPUT / "find-mod.jsonl", "ab") as f:

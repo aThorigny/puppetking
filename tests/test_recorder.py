@@ -28,6 +28,10 @@ class PilotError(RuntimeError):
     pass
 
 
+class GameBusy(PilotError):
+    pass
+
+
 class FakeGame:
     """Writes console_history.txt and debug.log as measured in CK3 1.21.1.1."""
 
@@ -123,6 +127,7 @@ class Session:
         module = types.ModuleType("puppetking.game")
         module.Game = self
         module.PilotError = PilotError
+        module.GameBusy = GameBusy
         module.launch_user_dir = self.launch_user_dir
         module.save_date = self.read_date
         module.game_turn = self.game_turn
@@ -137,10 +142,13 @@ class Session:
         except UserFolderError as exc:
             raise PilotError(str(exc)) from None
 
-    @contextmanager
     def game_turn(self, what, **kwargs):
         if self.turn_error is not None:
             raise self.turn_error
+        return self._turn(what)
+
+    @contextmanager
+    def _turn(self, what):
         self.turns.append(what)
         yield
         self.turns.append("released")
@@ -432,6 +440,15 @@ def test_launch_failure(session):
     assert "The game did not start: CK3 is already running" in session.err.getvalue()
 
 
+def test_a_game_still_in_use_has_its_own_exit_code(session):
+    session.turn_error = GameBusy("not free after 60 min")
+    assert session.record() == 3
+    assert "not free after 60 min" in session.err.getvalue()
+    session.turn_error = PilotError("CK3 is already running")
+    assert session.record() == 2
+    assert session.launches == []
+
+
 def test_command_line(monkeypatch, capsys):
     main = pytest.importorskip("puppetking.__main__").main  # needs Windows
     calls = []
@@ -455,6 +472,7 @@ def test_command_line(monkeypatch, capsys):
                 "overwrite": True,
                 "user_dir": "u",
                 "console_scancode": 0x29,
+                "wait": 3600.0,
             },
         )
     ]

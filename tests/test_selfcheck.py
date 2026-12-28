@@ -320,6 +320,16 @@ def test_player_files_are_not_judged_while_a_game_is_open(bench, monkeypatch):
     assert _states(lines)["files"] == "not tried"
 
 
+def test_a_game_still_in_use_has_its_own_exit_code(bench, monkeypatch):
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    err = io.StringIO()
+    code, lines, _ = bench.run(wait=0, err=err)
+    assert code == 3
+    assert "nothing was launched" in err.getvalue()
+    assert lines == {}
+    assert bench.launches == []
+
+
 def test_missing_screen_extra(bench, monkeypatch):
     monkeypatch.setattr(selfcheck, "missing_screen_modules", lambda: ["winocr"])
     code, lines, _ = bench.run()
@@ -461,6 +471,7 @@ def test_command_line(monkeypatch):
         "use_mouse": True,
         "user_dir": None,
         "console_scancode": 0x29,
+        "wait": 3600.0,
     }
     assert calls == [
         (SAVE, usual),

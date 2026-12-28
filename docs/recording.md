@@ -33,6 +33,7 @@ Close the console before Ctrl+C. If it is still open, Puppet King presses the co
 | `--option=OPTION` | Extra option for the game. |
 | `--user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, for example with [a separate copy of the game](safety.md#running-tests-on-a-separate-copy-of-the-game). A Python script keeps it, a scenario file does not. |
 | `--console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. A Python script keeps it, a scenario file does not. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
+| `--wait MINUTES` | How long to wait while another program or you use the game. Default: `60`; `0` gives up at once. See [Sharing the Game](queue.md). |
 | `--overwrite` | Replace the file if it already exists. |
 
 End the file name with `.py` to get a Python script instead of a scenario.

@@ -1585,6 +1585,7 @@ The `[pytest]` extra only installs pytest itself. The plugin is registered by an
 | `--ck3-option OPTION` | Extra command-line option passed to the game (repeat for several; write with `=`). |
 | `--ck3-user-dir FOLDER` | Existing CK3 user folder to use instead of the one in Documents, relative to the rootdir: `user_dir` of [`Game.launch`](#gamelaunch). |
 | `--ck3-console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
+| `--ck3-wait MINUTES` | How long to wait while another program or you use the game. Default: `60`; `0` gives up at once. See [Sharing the Game](queue.md). |
 | `--ck3-no-failure-save` | Do not save the game when a test fails. |
 | `--ck3-no-failure-capture` | Do not capture the screen when a test fails. |
 | `--ck3-trace {off,on,on-failure}` | Capture the screen at the start of each game test and after each of its steps (needs the screen extra). `on` keeps every image, `on-failure` keeps those of failed tests and deletes the others. Default: `off`. See [Testing a Mod with pytest](pytest.md#capture-every-step---ck3-trace). |
@@ -1690,6 +1691,7 @@ addopts = "-p no:puppetking"
 | `--mod mod/NAME.mod` | `--ck3-mods` | Mod to load. Repeat it for several mods. |
 | `--output FOLDER` | `--ck3-output` | Folder for what the command writes. |
 | `--option=OPTION` | `--ck3-option` | Extra option for the game. Repeat it for several. |
+| `--wait MINUTES` | `--ck3-wait` | How long to wait for [a game in use](queue.md). Default: 60. |
 | `--series NAME` | `--ck3-series` | Series name in the [timing journal](timing.md#the-timing-journal). |
 | `--no-failure-save` | `--ck3-no-failure-save` | Do not save the game after a failure. |
 | `--max-runs`, `--max-age-days`, `--max-size`, `--compress` | the same with `--ck3-` | [Cleanup of old runs](disk-space.md). |
@@ -1713,10 +1715,10 @@ python -m puppetking init --mod MOD [--mod MOD ...] --save NAME [--output FOLDER
 Write a first test for the last `--mod`, as `<mod>.ck3test.toml`, and print the command that runs it. Never launches the game and never replaces a file. Without `--mod`, lists the mods of the user folder; the save is checked as by `Game.launch()`. Returns `0` when the test was written, or `1` otherwise. See [Let Puppet King Write the First Test](scenarios.md#let-puppet-king-write-the-first-test).
 
 ```bash
-python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--no-mouse]
+python -m puppetking selfcheck --save NAME [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--wait MINUTES] [--no-mouse]
 ```
 
-Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
+Launch the game once and check, step by step, that Puppet King works in it. Returns `0` when no step failed, `1` when a step or the launch failed, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. Returns `2` when an option or the user folder is refused, or `3` when the game was still in use after `--wait` (nothing was launched). `--no-mouse` skips the reload, the only step that borrows the mouse. See [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game).
 
 ```bash
 python -m puppetking estimate --series NAME [--scenario NAME ...] [--journal FILE]
@@ -1755,10 +1757,10 @@ python -m puppetking support-file FOLDER [--user-dir FOLDER]
 Write `puppetking-support.zip` in the current folder (`puppetking-support-2.zip` if it exists, and so on) with the text files that explain a problem, from the output folder of a run and the logs of the game. User name, computer name, folders and webhook addresses are hidden; no save or image is included, and nothing is sent. Returns `0` when the file was written, or `1` otherwise, for example while the run is still going on. See [How do I report a problem?](faq.md#how-do-i-report-a-problem).
 
 ```bash
-python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--series NAME] [--no-failure-save] [--no-tiger] [--tiger-baseline FILE] [--tiger-stop]
+python -m puppetking run FILE [FILE ...] [--check] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--wait MINUTES] [--series NAME] [--no-failure-save] [--no-tiger] [--tiger-baseline FILE] [--tiger-stop]
 ```
 
-Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. If ck3-tiger is installed, it then checks the files of the mods: see [Checking Before Each Launch](mods.md#checking-before-each-launch). Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
+Run no-code scenario files (`*.ck3test.toml`, or folders of them), with one game launch per file. Every file is checked first; `--check` stops there and never launches the game. If ck3-tiger is installed, it then checks the files of the mods: see [Checking Before Each Launch](mods.md#checking-before-each-launch). Returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), `3` when none failed but the game was still in use after `--wait`, or `130` after Ctrl+C. See [Testing a Mod Without Writing Code](scenarios.md).
 
 ```bash
 python -m puppetking watch FILE [--restart] [--save NAME] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE]
@@ -1767,10 +1769,10 @@ python -m puppetking watch FILE [--restart] [--save NAME] [--output FOLDER] [--o
 Launch the game, run a scenario file, and run it again in the same game each time a file of its mods or the scenario is saved. Uses [`Game.refresh_mods`](#gamerefresh_mods), then [`Game.reload`](#gamereload), which borrows the mouse. Needs the screen extra. Returns `0` when it ended normally, whatever the results (Ctrl+C, game closed, or 30 minutes without a change), `1` when the game did not start or did not close, or `2` when something was refused and nothing was launched. See [Running Again After Each Change](scenarios.md#running-again-after-each-change).
 
 ```bash
-python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--overwrite]
+python -m puppetking record FILE --save NAME [--mod MOD ...] [--ai] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--wait MINUTES] [--overwrite]
 ```
 
-Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).
+Launch the game, follow the commands typed in its console until Ctrl+C, and write them to `FILE` as a scenario (`.ck3test.toml`) or a Python script (`.py`). Doubtful places are marked `CHECK`. Returns `0` when the file was written, `1` when nothing usable was recorded or the game did not start or close cleanly, `2` when it was refused (nothing was launched), `3` when the game was still in use after `--wait` (nothing was launched), or `130` after Ctrl+C while the game was loading. See [Recording a Test](recording.md).
 
 ```bash
 python -m puppetking clean FOLDER [--max-runs N] [--max-age-days DAYS] [--max-size SIZE] [--compress] [--keep PATTERN ...] [--apply]
@@ -1785,16 +1787,16 @@ python -m puppetking unpack ARCHIVE [--output FILE]
 Write back the save held in a `.ck3.gz` archive. Never replaces a file, and keeps the archive.
 
 ```bash
-python -m puppetking errors [--mod MOD ... | --no-mods] [--baseline FILE] [--save-baseline FILE] [--overwrite] [--output FOLDER] [--timeout SECONDS]
+python -m puppetking errors [--mod MOD ... | --no-mods] [--baseline FILE] [--save-baseline FILE] [--overwrite] [--output FOLDER] [--timeout SECONDS] [--wait MINUTES]
 ```
 
-Load mods without a window, in a separate user folder, and show the errors grouped by mod and file; with `--baseline`, only the new ones. Returns `0`, `1` when `--baseline` is given and there are new errors, `2` when the load failed, or `130` after Ctrl+C. See [Showing Only the New Errors](mods.md#showing-only-the-new-errors).
+Load mods without a window, in a separate user folder, and show the errors grouped by mod and file; with `--baseline`, only the new ones. Returns `0`, `1` when `--baseline` is given and there are new errors, `2` when the load failed, `3` when the game was still in use after `--wait` (nothing was launched), or `130` after Ctrl+C. See [Showing Only the New Errors](mods.md#showing-only-the-new-errors).
 
 ```bash
-python -m puppetking find-mod [--error TEXT] [--mod MOD ...] [--always-load MOD ...] [--without MOD ...] [--output FOLDER] [--timeout SECONDS]
+python -m puppetking find-mod [--error TEXT] [--mod MOD ...] [--always-load MOD ...] [--without MOD ...] [--output FOLDER] [--timeout SECONDS] [--wait MINUTES]
 ```
 
-Launch the game with fewer and fewer mods to find the smallest group that makes it crash while loading, or write a given error. The same command resumes an interrupted search. Returns `0` when a group is found, `1` when there is no sure answer, `2` on an error, or `130` after Ctrl+C. See [Finding Which Mods Cause a Crash](mods.md#finding-which-mods-cause-a-crash).
+Launch the game with fewer and fewer mods to find the smallest group that makes it crash while loading, or write a given error. The same command resumes an interrupted search. Returns `0` when a group is found, `1` when there is no sure answer, `2` on an error, `3` when the game was still in use after `--wait`, or `130` after Ctrl+C. See [Finding Which Mods Cause a Crash](mods.md#finding-which-mods-cause-a-crash).
 
 ```bash
 python -m puppetking events --mod MOD [--json] [--user-dir FOLDER]

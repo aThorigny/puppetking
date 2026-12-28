@@ -28,7 +28,7 @@ class Loader:
         self.changes: dict = {}
         self.raises: BaseException | None = None
 
-    def __call__(self, run_dir, *, player_dir, mods, disabled_dlcs, timeout):
+    def __call__(self, run_dir, *, player_dir, mods, disabled_dlcs, timeout, wait):
         self.lists.append([mod.descriptor for mod in mods])
         Path(run_dir).mkdir(parents=True)
         if self.raises is not None:
@@ -210,7 +210,7 @@ def test_default_streams(player, loader):
     args = main_mod.argparse.Namespace(
         command="errors",
         baseline=None, save_baseline=None, overwrite=False, no_mods=True, mod=None,
-        output="o", timeout=5,
+        output="o", timeout=5, wait=0,
     )
     assert mod_cli.run_command(args, out=out) == 0
     assert "0 different errors" in out.getvalue()

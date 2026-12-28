@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .error_groups import signature, split_entries
+from .game_queue import DEFAULT_WAIT
 from .mod_search import Outcome, SearchResult, Trial
 from .separate_load import ModInfo, load_separately
 
@@ -184,6 +185,7 @@ class Trials:
         disabled_dlcs: Iterable[str],
         next_folder: Callable[[Path], Path],
         timeout: float,
+        wait: float = DEFAULT_WAIT,
         error: str | None = None,
         on_start: Callable[[Trial, int, float | None], None] | None = None,
         on_end: Callable[[Trial, TrialResult], None] | None = None,
@@ -195,6 +197,7 @@ class Trials:
         self.disabled_dlcs = tuple(disabled_dlcs)
         self.next_folder = next_folder
         self.timeout = timeout
+        self.wait = wait
         self.error = error
         self.on_start = on_start
         self.on_end = on_end
@@ -237,6 +240,7 @@ class Trials:
                 mods=[self.mods[name] for name in trial.mods],
                 disabled_dlcs=self.disabled_dlcs,
                 timeout=self.timeout,
+                wait=self.wait,
             )
         except LoadTimeout:
             reason = f"still loading after {self.timeout:.0f} s"
