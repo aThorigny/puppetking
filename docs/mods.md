@@ -86,6 +86,8 @@ Before launching `ck3.exe`, Puppet King writes `enabled_mods` in `dlc_load.json`
 
 When the run ends, Puppet King restores `dlc_load.json` as it was before launch. If you did not have a `dlc_load.json` file, the one created for the run is moved to `<output>/dlc_load.created.json`, so it no longer affects your own games.
 
+While you write the mod, [`python -m puppetking watch`](scenarios.md#running-again-after-each-change) keeps the game open and runs a scenario again after each change. In Python, [`game.refresh_mods()`](api.md#gamerefresh_mods) says which changed files the game now uses.
+
 ## Reading the Game's Errors
 
 `game.errors()` returns the lines of `logs/error.log` written since the game was launched. CK3 recreates `error.log` on every launch and writes to it while the game runs (`[T]` CK3 1.21.1.1).

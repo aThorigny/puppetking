@@ -256,6 +256,41 @@ def _log_silences(game: Game) -> list[LogSilence]:
         return []
 
 
+def actions_so_far(game: Game) -> tuple[int, int, int]:
+    """How many commands, captures and timings the game has, for ``collect_actions``."""
+    captures = game.screen.captures if game.screen is not None else ()
+    return len(game.history), len(captures), len(game.timings)
+
+
+def collect_actions(
+    game: Game, record: TestRecord, since: tuple[int, int, int] = (0, 0, 0)
+) -> None:
+    """Copy the commands, captures and timings of the game into the report record."""
+    commands, captures, timings = since
+    for entry in game.history[commands:]:
+        record.commands.append(entry.command)
+        record.command_steps.append(tuple(entry.step_path))
+        record.command_probes.append(bool(entry.probe))
+    for capture in game.screen.captures[captures:] if game.screen is not None else ():
+        record.captures.append(Path(capture.path))
+        record.capture_steps.append(tuple(capture.step_path))
+    for timing in game.timings[timings:]:
+        record.timings.append(
+            StepTiming(timing.kind, timing.label, timing.seconds, bool(timing.slow))
+        )
+
+
+def print_result(out: TextIO, name: str, result: ScenarioResult) -> None:
+    """Print the verdict of a scenario, its steps, and what failed."""
+    _write_line(out, f"{'PASSED' if result.ok else 'FAILED'} {name}")
+    for step in result.steps:
+        seconds = "" if step.status == "skipped" else f" ({format_duration(step.seconds)})"
+        _write_line(out, f"  [{step.status:<7}] {step.title}{seconds}")
+    if result.failure:
+        for line in result.failure.splitlines():
+            _write_line(out, f"  {line}")
+
+
 class _Runner:
     """One scenario: launch, steps, failure save, close, report."""
 
@@ -328,7 +363,7 @@ class _Runner:
             self.record.game_errors = game.errors()[len(self.info.loading_errors) :]
             if not result.ok and failure_save:
                 self._save_failure(game)
-            self._print(result)
+            print_result(self.out, self.scenario.name, result)
         finally:
             self._close(game)
         return result
@@ -346,7 +381,7 @@ class _Runner:
 
     def _close(self, game: Game) -> None:
         self.info.end_date = game.date
-        self._collect(game)
+        collect_actions(game, self.record)
         try:
             self.info.guardian = game.close()
         except Exception as exc:
@@ -356,31 +391,6 @@ class _Runner:
         for anomaly in self.info.guardian.anomalies:
             _write_line(self.out, f"WARNING: player files: {anomaly}")
         self.info.silences = _log_silences(game)
-
-    def _collect(self, game: Game) -> None:
-        """Copy the commands, captures and timings of the game into the report record."""
-        record = self.record
-        for entry in game.history:
-            record.commands.append(entry.command)
-            record.command_steps.append(tuple(entry.step_path))
-            record.command_probes.append(bool(entry.probe))
-        for capture in game.screen.captures if game.screen is not None else ():
-            record.captures.append(Path(capture.path))
-            record.capture_steps.append(tuple(capture.step_path))
-        for timing in game.timings:
-            record.timings.append(
-                StepTiming(timing.kind, timing.label, timing.seconds, bool(timing.slow))
-            )
-
-    def _print(self, result: ScenarioResult) -> None:
-        verdict = "PASSED" if result.ok else "FAILED"
-        _write_line(self.out, f"{verdict} {self.scenario.name}")
-        for step in result.steps:
-            seconds = "" if step.status == "skipped" else f" ({format_duration(step.seconds)})"
-            _write_line(self.out, f"  [{step.status:<7}] {step.title}{seconds}")
-        if result.failure:
-            for line in result.failure.splitlines():
-                _write_line(self.out, f"  {line}")
 
     def _write_report(self) -> None:
         tests: list[TestRecord] = [] if self.info.launch_error else [self.record]
