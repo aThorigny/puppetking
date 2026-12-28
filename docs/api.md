@@ -49,7 +49,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `mouse_policy` | `"shared"` | Mouse loan policy: `"shared"`, `"autonomous"`, or `"keyboard_only"`. |
 | `background` | `True` | Captures the current foreground window before launch and attempts to restore it once CK3 takes focus. |
 | `console_scancode` | `0x29` | Hardware scancode (`0x01`..`0x7F`, `keys.SC_CONSOLE`) used to toggle the debug console. |
-| `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). |
+| `ocr_language` | `"auto"` | `"auto"` reads the game language from `pdx_settings.txt` (falling back to `"en"`), or pass a Windows OCR language tag (e.g. `"en"`, `"fr"`, `"de"`). See [Game languages](#game-languages). |
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 | `cleanup` | `None` | A [`CleanupPolicy`](#cleanup): delete or compress files of old runs in `output` before the launch. A cleanup that fails is written to `pilot_log.txt` and never stops the run. |
 | `user_dir` | `None` | Existing CK3 user folder to use instead of the one in Documents. The game is launched with `-userdir=<user_dir>/` (`[T]` CK3 1.21.1.1), and the starting save, logs, mods, and guardian backups come from that folder. Cannot be combined with a `-userdir=` option. |
@@ -652,7 +652,37 @@ from puppetking import CaptureEntry, Screen, text_matches
 
 Windows Graphics Capture and OCR over the game's client area (experimental; requires `pip install "puppetking[screen]"`). Accessible as `game.screen` on a launched `Game`.
 
-All `zone` tuples use client-area pixel coordinates `(left, top, right, bottom)`. When `ocr_language="auto"` is passed to `Game.launch()`, `pdx_settings.txt` values map as follows (`OCR_LANGUAGE_MAP` in `game.py`, defaulting to `"en"`): `l_english` → `"en"`, `l_french` → `"fr"`, `l_german` → `"de"`, `l_spanish` → `"es"`, `l_russian` → `"ru"`, `l_korean` → `"ko"`, `l_simp_chinese` → `"zh-Hans"`.
+All `zone` tuples use client-area pixel coordinates `(left, top, right, bottom)`.
+
+#### Game languages
+
+When `ocr_language="auto"` is passed to `Game.launch()`, the language set in `pdx_settings.txt` chooses the one given to Windows OCR (`OCR_LANGUAGE_MAP` in `game.py`). Windows can only read a language whose OCR pack is installed. The nine languages are those of CK3 1.21.2; `[?]` means that reading the game in that language was never measured.
+
+| Game language | `pdx_settings.txt` | `ocr_language` | Windows OCR pack | Reading the load menu |
+|---|---|---|---|---|
+| English | `l_english` | `"en"` | `en-US` | `[T]` read |
+| French | `l_french` | `"fr"` | `fr-FR` | `[T]` read, also with `"en"` |
+| German | `l_german` | `"de"` | look it up (below) | `[?]` |
+| Spanish | `l_spanish` | `"es"` | `es-ES` | `[?]` |
+| Russian | `l_russian` | `"ru"` | look it up (below) | `[?]` |
+| Korean | `l_korean` | `"ko"` | look it up (below) | `[?]` |
+| Simplified Chinese | `l_simp_chinese` | `"zh-Hans"` | look it up (below) | `[?]` |
+| Japanese | `l_japanese` | not known: `"en"` is used | | `[?]` |
+| Polish | `l_polish` | not known: `"en"` is used | | `[?]` |
+
+**This table is only about reading text.** Whatever it says, [`Game.reload()`](#gamereload) needs the game in English: it looks for the English words of the menus (`Load Game`, `Load`...).
+
+If the pack is missing, the first read raises `PilotError`, which says how to install it. For French, in PowerShell opened as an administrator:
+
+```powershell
+Add-WindowsCapability -Online -Name "Language.OCR~~~fr-FR~0.0.1.0"
+```
+
+It can take several minutes. The table only gives the names written in the documentation of Microsoft. For another language, this command lists the packs that Windows offers and those already installed; use the name you find in the command above (see the [Microsoft documentation](https://learn.microsoft.com/en-us/windows/powertoys/text-extractor#query-for-ocr-language-packs)):
+
+```powershell
+Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*' }
+```
 
 ### `Screen.__init__`
 
