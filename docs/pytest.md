@@ -113,7 +113,7 @@ Tests that use the fixture also get the `game` marker, so you can select or leav
 python -m pytest -m "not game"
 ```
 
-Loading the save takes one to two minutes. The game is launched once, when the first game test starts, and closed after the last test of the run.
+Loading the save takes one to three minutes. The game is launched once, when the first game test starts, and closed after the last test of the run.
 
 ## One Game for the Whole Run
 
