@@ -1,0 +1,166 @@
+﻿# One mistake planted in each event.
+namespace = pk_sample
+
+# Unknown effect. The effect does not exist.
+pk_sample.11 = {
+	type = character_event
+	title = pk_sample.11.t
+	desc = pk_sample.11.desc
+	theme = intrigue
+	immediate = {
+		pk_no_such_effect = yes
+	}
+	option = {
+		name = pk_sample.11.a
+	}
+}
+
+# Unknown trigger. The trigger does not exist.
+pk_sample.12 = {
+	type = character_event
+	title = pk_sample.12.t
+	desc = pk_sample.12.desc
+	theme = intrigue
+	immediate = {
+		if = {
+			limit = { pk_no_such_trigger = yes }
+			add_gold = 1
+		}
+	}
+	option = {
+		name = pk_sample.12.a
+	}
+}
+
+# Unknown trait. The trait does not exist.
+pk_sample.13 = {
+	type = character_event
+	title = pk_sample.13.t
+	desc = pk_sample.13.desc
+	theme = intrigue
+	immediate = {
+		add_trait = pk_no_such_trait
+	}
+	option = {
+		name = pk_sample.13.a
+	}
+}
+
+# Scope never set. Nothing sets this scope before.
+pk_sample.21 = {
+	type = character_event
+	title = pk_sample.21.t
+	desc = pk_sample.21.desc
+	theme = intrigue
+	immediate = {
+		scope:pk_absent = { add_gold = 1 }
+	}
+	option = {
+		name = pk_sample.21.a
+	}
+}
+
+# Variable never set. Nothing sets this variable before.
+pk_sample.22 = {
+	type = character_event
+	title = pk_sample.22.t
+	desc = pk_sample.22.desc
+	theme = intrigue
+	immediate = {
+		add_gold = var:pk_missing
+	}
+	option = {
+		name = pk_sample.22.a
+	}
+}
+
+# Link to nobody. A living character has no killer.
+pk_sample.23 = {
+	type = character_event
+	title = pk_sample.23.t
+	desc = pk_sample.23.desc
+	theme = intrigue
+	immediate = {
+		killer = { add_gold = 1 }
+	}
+	option = {
+		name = pk_sample.23.a
+	}
+}
+
+# Wrong kind of scope. Gold is given to a title.
+pk_sample.24 = {
+	type = character_event
+	title = pk_sample.24.t
+	desc = pk_sample.24.desc
+	theme = intrigue
+	immediate = {
+		primary_title = { save_scope_as = pk_thing }
+		scope:pk_thing = { add_gold = 1 }
+	}
+	option = {
+		name = pk_sample.24.a
+	}
+}
+
+# Division by zero. The game also reports the variable as not set, as for event 9.
+pk_sample.25 = {
+	type = character_event
+	title = pk_sample.25.t
+	desc = pk_sample.25.desc
+	theme = intrigue
+	immediate = {
+		set_variable = { name = pk_zero value = 0 }
+		add_gold = { value = 10 divide = var:pk_zero }
+		remove_variable = pk_zero
+	}
+	option = {
+		name = pk_sample.25.a
+	}
+}
+
+# Text about nobody. The text names a scope that was never set.
+pk_sample.26 = {
+	type = character_event
+	title = pk_sample.26.t
+	desc = pk_sample.26.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.26.a
+	}
+}
+
+# Missing text. The text of the event has no entry in the localization.
+pk_sample.27 = {
+	type = character_event
+	title = pk_sample.27.t
+	desc = pk_sample.27.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.27.a
+	}
+}
+
+# No option left. Its only option is refused.
+pk_sample.28 = {
+	type = character_event
+	title = pk_sample.28.t
+	desc = pk_sample.28.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.28.a
+		trigger = { always = no }
+	}
+}
+
+# Broken option. The mistake is in the option.
+pk_sample.29 = {
+	type = character_event
+	title = pk_sample.29.t
+	desc = pk_sample.29.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.29.a
+		scope:pk_absent = { add_gold = 1 }
+	}
+}

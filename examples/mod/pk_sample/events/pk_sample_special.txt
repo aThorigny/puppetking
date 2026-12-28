@@ -1,0 +1,100 @@
+﻿# Events that need a caller or another scope, follow each other, or act on the window.
+namespace = pk_sample
+
+# Context: scope set by its caller. Works when pk_sample_call fires it, not on its own.
+pk_sample.31 = {
+	type = character_event
+	title = pk_sample.31.t
+	desc = pk_sample.31.desc
+	theme = intrigue
+	immediate = {
+		scope:pk_caller = { add_gold = 1 }
+	}
+	option = {
+		name = pk_sample.31.a
+	}
+}
+
+# Not a character: no scope.
+pk_sample.41 = {
+	scope = none
+	hidden = yes
+}
+
+# Not a character: title.
+pk_sample.42 = {
+	scope = landed_title
+	hidden = yes
+}
+
+# Chain: first. Leaves a variable behind.
+pk_sample.51 = {
+	type = character_event
+	hidden = yes
+	immediate = {
+		set_variable = { name = pk_left_behind value = 1 }
+	}
+}
+
+# Chain: second. Reads the variable left by the event before.
+pk_sample.52 = {
+	type = character_event
+	hidden = yes
+	immediate = {
+		if = {
+			limit = { has_variable = pk_left_behind }
+			scope:pk_absent = { add_gold = 1 }
+		}
+	}
+}
+
+# Window: its last option is shown but cannot be chosen.
+pk_sample.61 = {
+	type = character_event
+	title = pk_sample.61.t
+	desc = pk_sample.61.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.61.a
+	}
+	option = {
+		name = pk_sample.61.b
+		trigger = { always = no }
+		show_as_unavailable = { always = yes }
+	}
+}
+
+# Window: its option opens another event.
+pk_sample.62 = {
+	type = character_event
+	title = pk_sample.62.t
+	desc = pk_sample.62.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.62.a
+		trigger_event = pk_sample.63
+	}
+}
+
+# Window: opened by the option of the event before.
+pk_sample.63 = {
+	type = character_event
+	title = pk_sample.63.t
+	desc = pk_sample.63.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.63.a
+	}
+}
+
+# Window: its option kills the played character.
+pk_sample.64 = {
+	type = character_event
+	title = pk_sample.64.t
+	desc = pk_sample.64.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.64.a
+		death = natural
+	}
+}

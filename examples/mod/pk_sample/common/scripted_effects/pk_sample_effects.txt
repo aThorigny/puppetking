@@ -1,0 +1,11 @@
+﻿# Never run by the sample: these effects only show the game that the names below can be set,
+# so that it does not report them while loading.
+pk_sample_call = {
+	save_scope_as = pk_caller
+	trigger_event = pk_sample.31
+}
+
+pk_sample_unused = {
+	save_scope_as = pk_absent
+	set_variable = { name = pk_missing value = 1 }
+}

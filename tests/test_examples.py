@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from puppetking.mod_events import read_events
+
 UTF8_BOM = b"\xef\xbb\xbf"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUN_EXAMPLES_DIR = REPO_ROOT / "examples" / "run"
@@ -122,3 +124,13 @@ def test_compare_gold_example_reads_and_deletes_its_save(tmp_path: Path, monkeyp
     game = types.SimpleNamespace(save=lambda name: save_path)
     assert script["read_player"](game)["gold"] == 215.5
     assert not save_path.exists()
+
+
+def test_sample_mod_can_be_read_to_its_end():
+    folder = REPO_ROOT / "examples" / "mod" / "pk_sample"
+    found = read_events(folder)
+    assert found.problems == [] and found.duplicates() == {}
+    assert len(found.events) == 30 and all(event.usable for event in found.events)
+    # The game ignores a localization file without this mark.
+    for path in (*folder.rglob("*.yml"), *folder.rglob("events/*.txt")):
+        assert path.read_bytes().startswith(UTF8_BOM), path.name

@@ -1,0 +1,122 @@
+﻿# Events without a mistake, except 9: the game reports it although it works.
+namespace = pk_sample
+
+# A plain event.
+pk_sample.1 = {
+	type = character_event
+	title = pk_sample.1.t
+	desc = pk_sample.1.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.1.a
+	}
+}
+
+# Two options.
+pk_sample.2 = {
+	type = character_event
+	title = pk_sample.2.t
+	desc = pk_sample.2.desc
+	theme = intrigue
+	option = {
+		name = pk_sample.2.a
+	}
+	option = {
+		name = pk_sample.2.b
+	}
+}
+
+# An effect that works.
+pk_sample.3 = {
+	type = character_event
+	title = pk_sample.3.t
+	desc = pk_sample.3.desc
+	theme = intrigue
+	left_portrait = root
+	immediate = {
+		add_gold = 1
+	}
+	option = {
+		name = pk_sample.3.a
+	}
+}
+
+# Its conditions are false: the console fires it all the same.
+pk_sample.4 = {
+	type = character_event
+	title = pk_sample.4.t
+	desc = pk_sample.4.desc
+	theme = intrigue
+	trigger = { always = no }
+	option = {
+		name = pk_sample.4.a
+	}
+}
+
+# Hidden, so without a window.
+pk_sample.5 = {
+	type = character_event
+	hidden = yes
+	immediate = {
+		add_prestige = 1
+	}
+}
+
+# A letter: the game reports a theme in it, so there is none.
+pk_sample.6 = {
+	type = letter_event
+	opening = pk_sample.6.o
+	desc = pk_sample.6.desc
+	sender = root
+	option = {
+		name = pk_sample.6.a
+	}
+}
+
+# A scope saved, then used.
+pk_sample.7 = {
+	type = character_event
+	title = pk_sample.7.t
+	desc = pk_sample.7.desc
+	theme = intrigue
+	immediate = {
+		save_scope_as = pk_me
+		scope:pk_me = { add_gold = 1 }
+	}
+	option = {
+		name = pk_sample.7.a
+	}
+}
+
+# Summary: read before it is set. The gold is given, but the game reports the variable as not set
+# while it writes the summary of the effects.
+pk_sample.9 = {
+	type = character_event
+	title = pk_sample.9.t
+	desc = pk_sample.9.desc
+	theme = intrigue
+	immediate = {
+		set_variable = { name = pk_coins_shown value = 2 }
+		add_gold = var:pk_coins_shown
+		remove_variable = pk_coins_shown
+	}
+	option = {
+		name = pk_sample.9.a
+	}
+}
+
+# A variable set when the event opens, read by its option.
+pk_sample.10 = {
+	type = character_event
+	title = pk_sample.10.t
+	desc = pk_sample.10.desc
+	theme = intrigue
+	immediate = {
+		set_variable = { name = pk_coins_later value = 2 }
+	}
+	option = {
+		name = pk_sample.10.a
+		add_gold = var:pk_coins_later
+		remove_variable = pk_coins_later
+	}
+}
