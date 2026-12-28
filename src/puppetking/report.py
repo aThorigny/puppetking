@@ -14,6 +14,7 @@ from pathlib import Path
 
 from puppetking.guardian import Report
 from puppetking.keep_open import KeptOpen
+from puppetking.tiger import TigerCheck, describe
 from puppetking.trace import LogPlace, LogSilence, TraceStep
 
 
@@ -140,7 +141,8 @@ class RunInfo:
     ``kept_open`` is the time the game was left open after a failure, which
     ``total_seconds`` leaves out. ``mods`` are the descriptors of the mods, in order, and
     ``stopped`` is ``True`` when the run ended before all its tests. ``silences`` are the
-    times when ``debug.log`` was silent.
+    times when ``debug.log`` was silent. ``tiger`` is what ck3-tiger said of the mod files
+    before the launch, ``None`` when it did not check them.
     """
 
     puppetking_version: str
@@ -170,6 +172,7 @@ class RunInfo:
     mods: list[str] = field(default_factory=list)
     stopped: bool = False
     silences: list[LogSilence] = field(default_factory=list)
+    tiger: TigerCheck | None = None
 
 
 _GAME_ERRORS_MAX = 50
@@ -626,6 +629,14 @@ def render(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
             lines.append("- Anomalies:")
             for anomaly in guardian.anomalies:
                 lines.append(f"  - {_sanitize(anomaly, output_dir)}")
+
+    if run.tiger is not None and run.tiger.installed:
+        # In a code block: its text comes from the files of a mod.
+        body = "\n".join(_sanitize(line, output_dir) for line in describe(run.tiger))
+        fence = _code_fence(body)
+        lines.extend(
+            ["", "## Mod files checked by ck3-tiger", "", f"{fence}text", body, fence]
+        )
 
     if run.loading_errors:
         lines.extend(

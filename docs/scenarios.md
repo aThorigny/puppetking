@@ -170,8 +170,11 @@ You can give several files, or a folder. All files are checked before the first 
 | `--console-scancode CODE` | Code of the console key, when it is not the one left of `1`. Default: `0x29`. See [Keyboard Handling](keyboard.md#3-console-toggle-key-console_scancode-t). |
 | `--series NAME` | Name under which the durations are kept, for the [time estimates](timing.md). Default: `scenarios`. |
 | `--no-failure-save` | Do not save the game when a scenario fails. |
+| `--no-tiger` | Do not check the mod files with ck3-tiger, if it is installed, before the launch. See [Checking Before Each Launch](mods.md#checking-before-each-launch). |
+| `--tiger-baseline FILE` | Show only the ck3-tiger remarks that are not in this record. |
+| `--tiger-stop` | Do not launch the game when ck3-tiger has a new `error` or `fatal` remark, or could not check. Needs `--tiger-baseline`. |
 
-The command returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused (nothing was launched), and `130` after Ctrl+C.
+The command returns `0` when every scenario passed, `1` when one failed, `2` when a file was refused or `--tiger-stop` stopped the run (nothing was launched), and `130` after Ctrl+C.
 
 ## Running Scenarios with pytest
 

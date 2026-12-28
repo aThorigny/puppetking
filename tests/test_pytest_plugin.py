@@ -13,8 +13,10 @@ from typing import ClassVar
 from xml.etree import ElementTree
 
 import pytest
+from fake_tiger import remark
 
 import puppetking.pytest_plugin as plugin
+from puppetking import tiger as tiger_mod
 from puppetking import trace
 from puppetking.guardian import Report
 from puppetking.measured_versions import describe_version
@@ -3366,3 +3368,127 @@ def test_results_that_cannot_be_written_do_not_hide_the_run(
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(["Puppet King results failed: PermissionError: in use"])
     assert (pytester.path / "puppetking-results" / "report.md").is_file()
+
+
+# --- The mod files, checked by ck3-tiger before the launch
+
+
+@pytest.fixture
+def modded(fake_game, tiger, pytester):
+    """The fake game, with an installed copy, two mods and the fake ck3-tiger."""
+    (pytester.path / "ck3" / "game").mkdir(parents=True)
+    user_dir = pytester.path / "user"
+    for name in ("my_mod", "other"):
+        (user_dir / "mod" / name).mkdir(parents=True)
+        (user_dir / "mod" / f"{name}.mod").write_text(f'path="mod/{name}"', encoding="utf-8")
+    module = sys.modules["puppetking.game"]
+    module.find_exe = lambda: pytester.path / "ck3" / "binaries" / "ck3.exe"
+    module.installed_version = lambda exe=None: "1.21.2"
+    module.launch_user_dir = lambda wanted, options: (wanted or user_dir, options)
+    check = tiger_mod.TigerCheck(mods=(tiger_mod.ModCheck("mod/my_mod.mod", "x"),))
+    tiger_mod.write_record(pytester.path / "record.json", check, created="today")
+    pytester.makepyfile(TWO_GAME_TESTS)
+    return fake_game
+
+
+MODDED = ("--run-game", "--ck3-save", "s", "--ck3-mods", "mod/my_mod.mod")
+
+
+def _written_report(pytester) -> str:
+    return (pytester.path / "puppetking-results" / "report.md").read_text(encoding="utf-8")
+
+
+def test_tiger_checks_once_before_the_launch(pytester, run, modded, tiger, monkeypatch):
+    seen = []
+    launch = FakeGame.launch.__func__
+
+    def launch_after(cls, *args, **kwargs):
+        seen.append(len(tiger.checks))
+        return launch(cls, *args, **kwargs)
+
+    monkeypatch.setattr(FakeGame, "launch", classmethod(launch_after))
+    tiger.answers(remarks={"my_mod.mod": [remark()]})
+    result = run(*MODDED)
+    result.assert_outcomes(passed=2)
+    assert seen == [1] and len(tiger.checks) == 1
+    result.stdout.fnmatch_lines(
+        ["Checking the mod files with ck3-tiger...", "*1 remark (error: 1)*", "*--save-baseline*"]
+    )
+    assert "add --ck3-tiger-baseline tiger-record.json" in result.stdout.str()
+    report = _written_report(pytester)
+    assert "## Mod files checked by ck3-tiger" in report and "] made-up: " in report
+
+
+def test_tiger_missing_failed_or_not_wanted(pytester, run, modded, tiger, monkeypatch):
+    result = run(*MODDED, "--ck3-no-tiger")
+    result.assert_outcomes(passed=2)
+    assert tiger.checks == [] and "ck3-tiger" not in _written_report(pytester)
+    result = run("--run-game", "--ck3-save", "s")
+    assert tiger.checks == [] and "Mod files not checked" not in result.stdout.str()
+    tiger.answers(exit=1)
+    result = run(*MODDED)
+    result.assert_outcomes(passed=2)
+    assert "not checked, ck3-tiger ended with exit code 1" in _written_report(pytester)
+    monkeypatch.delenv("PUPPETKING_TIGER")
+    result = run(*MODDED)
+    result.assert_outcomes(passed=2)
+    result.stdout.fnmatch_lines(["*Mod files not checked: ck3-tiger not found*amtep/tiger*"])
+    assert "ck3-tiger" not in _written_report(pytester)
+
+
+STOP = ("--ck3-tiger-stop", "--ck3-tiger-baseline", "record.json")
+
+
+@pytest.mark.parametrize("extra", [(), ("--ck3-retries", "1")])
+def test_tiger_stop_ends_the_session(pytester, run, modded, tiger, extra):
+    tiger.answers(remarks={"my_mod.mod": [remark()]})
+    result = run(*MODDED, *STOP, *extra)
+    assert result.ret == 2
+    assert modded == []
+    text = result.stdout.str() + result.stderr.str()
+    assert "mod/my_mod.mod has 1 new remark (error or fatal). The game was not launched." in text
+    assert not re.search(r"\d (failed|error)", result.stdout.str())
+    report = _written_report(pytester)
+    assert "0 failed, 0 skipped, 0 error" in report
+    assert "Launch error: stopped by --ck3-tiger-stop" in report
+
+
+@pytest.mark.parametrize("reason", ["unknown mod", "failure", "missing"])
+def test_tiger_stop_when_the_check_is_not_complete(run, modded, tiger, monkeypatch, reason):
+    mod = "mod/other.mod" if reason == "unknown mod" else "mod/my_mod.mod"
+    if reason == "failure":
+        tiger.answers(raw="?")
+    elif reason == "missing":
+        monkeypatch.delenv("PUPPETKING_TIGER")
+    assert run("--run-game", "--ck3-save", "s", "--ck3-mods", mod, *STOP).ret == 2
+    assert modded == []
+
+
+def test_tiger_stop_lets_a_clean_mod_through(run, modded, tiger):
+    tiger.answers(remarks={"my_mod.mod": [remark(severity="warning")]})
+    run(*MODDED, *STOP).assert_outcomes(passed=2)
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--ck3-tiger-stop"], "*--ck3-tiger-stop needs --ck3-tiger-baseline*"),
+        ([*STOP, "--ck3-no-tiger"], "*cannot be used together*"),
+        (["--ck3-tiger-baseline", "none.json"], "*cannot read the record*none.json*"),
+    ],
+)
+def test_refused_tiger_options(run, modded, tiger, options, message):
+    result = run(*MODDED, *options)
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines([message])
+    assert modded == [] and tiger.checks == []
+
+
+def test_ctrl_c_during_the_tiger_check(run, modded, monkeypatch):
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tiger_mod, "_call", interrupted)
+    result = run(*MODDED, ctrl_c=True)
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    assert modded == []

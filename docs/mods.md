@@ -47,6 +47,22 @@ The command exits with code `0` when the check ran, `1` when `--baseline` is giv
 
 Tried with ck3-tiger 1.19.0 on Linux, on a tiny made-up mod `[T]`. Not tried yet on Windows, nor on a large mod `[?]`.
 
+### Checking Before Each Launch
+
+Once ck3-tiger is installed, `python -m puppetking run` and pytest check the mods of the test by themselves before they start the game. A typo is then known before you wait for the launch. The remarks are shown in the terminal and in `report.md`, in their own section, apart from what the game itself says. In `report.html`, they are not shown yet.
+
+| `run` | pytest | Meaning |
+|---|---|---|
+| `--no-tiger` | `--ck3-no-tiger` | Do not check. |
+| `--tiger-baseline FILE` | `--ck3-tiger-baseline FILE` | Show only the remarks that are not in this record, saved by `puppetking tiger`. |
+| `--tiger-stop` | `--ck3-tiger-stop` | Do not start the game when a new remark is an `error` or a `fatal`. Needs a record. |
+
+- **By default, nothing is stopped**: neither a remark nor a failure of ck3-tiger prevents the launch, and no test ever fails because of a remark.
+- With the stop option, the game is not started either when the check could not be complete: ck3-tiger missing, failed or too slow, or a mod that is not in the record. The exit code is then `2`.
+- ck3-tiger has at most 300 seconds for each mod, then the game starts without its answer. Ctrl+C stops everything, and the game is not started.
+- Without ck3-tiger, one line says where to get it. Without any mod in the test, nothing is said.
+- `run` checks all the mods of the given files once, before the first launch. `run --check`, `errors`, `find-mod`, `record`, `selfcheck`, and `Game.launch` in a script never start ck3-tiger.
+
 ## Launching the Game with Your Mod
 
 Identify each mod by its descriptor path inside the `mod` folder of the CK3 user directory: `mod/<name>.mod` (`[T]` CK3 1.21.1.1).

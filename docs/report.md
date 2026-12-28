@@ -89,6 +89,10 @@ pip install "puppetking[screen]"
 
 Without it, the report is still written, with everything but the images, and says why they are missing.
 
+### Remarks of ck3-tiger
+
+When ck3-tiger [checked the mod files before the launch](mods.md#checking-before-each-launch), its remarks are in `report.md`, in the section **Mod files checked by ck3-tiger**. The page does not show them yet.
+
 ## What Takes Disk Space
 
 Saves take far more room than anything else: 167 MB each for a new game in 1066. That includes the save written when a test fails (`--ck3-no-failure-save` turns it off). The **Disk space** section shows the share of the saves made by your tests, of the failure saves, and of the captures. Files left by earlier runs in the same folder are not counted.
