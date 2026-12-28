@@ -38,10 +38,6 @@ const TEXT = {
   none: "None",
   notReached: "Not reached",
   dates: (from, to) => (from === to ? from : `${from} to ${to}`),
-  months: [
-    "January", "February", "March", "April", "May", "June", "July",
-    "August", "September", "October", "November", "December",
-  ],
   notRun: "Not run",
   slowStep: "Slow step",
   freshSave: "fresh save",

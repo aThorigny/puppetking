@@ -804,7 +804,7 @@ def test_a_second_run_keeps_the_first_one(bench):
     bench.run()
     bench.run()
     names = sorted(path.name for path in bench.output.glob("events-*"))
-    assert names == [f"events-00{n}.{suffix}" for n in (1, 2) for suffix in ("json", "md")]
+    assert names == [f"events-00{n}.{suffix}" for n in (1, 2) for suffix in ("html", "json", "md")]
     assert len(list((bench.output / "captures").iterdir())) == 2
 
 
