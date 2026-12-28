@@ -98,7 +98,7 @@ Saves take far more room than anything else: 167 MB each for a new game in 1066.
 After an update of the game or of your mod, you want to know which tests changed. Each run also writes `results.json` in the output folder: the versions of the game and of Puppet King, the date, the save, the mods, and the result of each test. Run the same tests before and after, then compare:
 
 ```bash
-python -m puppetking compare-runs puppetking-results/results-20261220-210412.json puppetking-results
+python -m puppetking compare-runs puppetking-results/results-20261226-210412.json puppetking-results
 ```
 
 The older run comes first. Give two results files, or two output folders. The command only reads the files: it never launches the game.
@@ -106,10 +106,10 @@ The older run comes first. Give two results files, or two output folders. The co
 The output looks like this (invented data):
 
 ```text
-Old run: 2026-12-20 21:04, CK3 1.21.1.1, Puppet King 0.3.0
+Old run: 2026-12-26 21:04, CK3 1.21.1.1, Puppet King 0.4.0
   save: MyMod_Test_1066_09_15
   mods: mod/my_mod.mod
-New run: 2026-12-23 18:30, CK3 1.21.2, Puppet King 0.3.0
+New run: 2026-12-28 18:30, CK3 1.21.2, Puppet King 0.4.0
   save: MyMod_Test_1066_09_15
   mods: mod/my_mod.mod
 

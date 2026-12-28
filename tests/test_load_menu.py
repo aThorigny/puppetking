@@ -209,9 +209,11 @@ class _Image:
 class _Screen:
     """OCR that reads other texts at 1, 1.5 and 2 times the size given by the capture."""
 
-    def __init__(self, whole, x3=(), x4=()):
+    def __init__(self, whole, x3=(), x4=(), contrast=((), ())):
         self.texts = {1.0: list(whole), 1.5: list(x3), 2.0: list(x4)}
+        self.contrast = dict(zip((2, 3), contrast, strict=True))
         self.zones = []
+        self.contrast_zones = []
 
     def positions(self, zone=None, image=None):
         self.zones.append((image.zone, round(image.factor, 1)))
@@ -229,6 +231,19 @@ class _Screen:
             )
             for text, (x, y, w, h) in self.texts[round(factor, 1)]
         ]
+
+    def _ocr_boxes(self, image):
+        zone, zoom = image
+        self.contrast_zones.append((zone, zoom))
+        return self.contrast[zoom]
+
+
+_REAL_CONTRASTED = load_menu._contrasted
+
+
+@pytest.fixture(autouse=True)
+def _no_pixels(monkeypatch):
+    monkeypatch.setattr(load_menu, "_contrasted", lambda _image, zone, zoom: (zone, zoom))
 
 
 _LOAD = ("Load", (1000, 700, 60, 14))
@@ -332,6 +347,139 @@ def test_part_of_another_name_needs_a_clear_reading(x3, accepted):
     screen = _Screen(*map(_panel, ("Filename: pk_/ab", x3, "nothing")))
     known = ["pk_lab", "pk_lab_second"]
     assert read_selection(screen, _Image(), "pk_lab", known).accepted is accepted
+
+
+# [T] Same window and same save, with a dark part of the map behind the panel.
+_DARK = (
+    ("Fi/ename: pk_/ab", "pk_/Gb", "nothing"),  # label lost
+    ("Fi/ename: pk_/ab", "Fi/cname: pk_Gb", "nothing"),  # "l" lost
+)
+_CLEAR = ("Fi/ename: pk_/ab", "Filename: pk_/ab")  # read with more contrast
+
+
+def test_blurred_reading_that_fits_another_save_is_still_a_veto():
+    selection, screen = _read_dark(
+        ("Filename: pk_/ab", "Filename: pk_/Gb", "Filename: pk_Gb"), known=("pk_lab", "pk_tob")
+    )
+    assert not selection.accepted
+    assert not screen.contrast_zones
+
+
+def _read_dark(texts, contrast=_CLEAR, expected="pk_lab", known=("pk_lab", "demo")):
+    screen = _Screen(*map(_panel, texts), contrast=tuple(map(_panel, contrast)))
+    return read_selection(screen, _Image(), expected, known), screen
+
+
+@pytest.mark.parametrize("texts", _DARK)
+def test_name_blurred_by_the_map_is_read_with_more_contrast(texts):
+    selection, screen = _read_dark(texts)
+    assert selection.accepted
+    assert [zoom for _, zoom in screen.contrast_zones] == [2, 3]
+    assert [zone.endswith("more contrast") for zone, _ in selection.readings] == [
+        *[False] * 3,
+        *[True] * 2,
+    ]
+
+
+@pytest.mark.parametrize("texts", _DARK)
+@pytest.mark.parametrize(
+    "contrast",
+    [
+        ("nothing", "nothing"),
+        ("Filename: pk_/ab", "nothing"),
+        ("Filename: pk_/ab", "Filename:"),
+        ("Filename: pk_/ab", "Filename: pk_tab"),
+        ("Filename: pk_/ab", "Filename: pk_/ab 2"),
+        ("Filename: pk_lab", "Filename: pk_Gb"),
+        ("Filename: demo", "Filename: demo"),
+    ],
+)
+def test_both_readings_with_more_contrast_must_agree(texts, contrast):
+    assert not _read_dark(texts, contrast)[0].accepted
+
+
+@pytest.mark.parametrize("texts", _DARK)
+@pytest.mark.parametrize(
+    "known",
+    [
+        (),
+        ("demo",),
+        ("pk_lab", "pk_ab"),
+        ("pk_lab", "pk_tab"),
+        ("pk_lab", "pk_1ab"),
+        ("pk_lab", "pk_lab 2"),
+        ("pk_lab", "my_pk_lab"),
+    ],
+)
+def test_more_contrast_never_settles_between_two_close_saves(texts, known):
+    assert not _read_dark(texts, known=known)[0].accepted
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        # the whole window does not give the name
+        ("Filename:", "Filename: pk_/ab", "nothing"),
+        ("Filename: pk_Gb", "Filename: pk_/Gb", "nothing"),
+        ("Filename: pk_tab", "Filename: pk_lab", "nothing"),
+        # another letter was read, not a blurred one
+        ("Filename: pk_/ab", "Filename: pk_tab", "nothing"),
+        ("Filename: pk_/ab", "Filename: pk_Gb", "Filename: nk_/Gb"),
+        ("Filename: pk_/ab", "Filename: pk_/ab 2", "nothing"),
+        ("Filename: pk_/ab", "Filename: demo", "nothing"),
+    ],
+)
+def test_contradicted_name_is_not_read_with_more_contrast(texts):
+    selection, screen = _read_dark(texts)
+    assert not selection.accepted
+    assert not screen.contrast_zones
+
+
+def test_blurred_readings_must_stay_a_minority():
+    selection, _ = _read_dark(("Filename: pk_/ab", "Filename: pk_/cb", "Filename: pk_Gb"))
+    assert selection.accepted  # three readings out of five
+    items = [*_panel("Filename: pk_/cb"), ("Filename: pk_/ob", (760, 230, 160, 14))]
+    screen = _Screen(_panel("Filename: pk_/ab"), items, items, tuple(map(_panel, _CLEAR)))
+    assert not read_selection(screen, _Image(), "pk_lab", ["pk_lab"]).accepted
+
+
+@pytest.mark.parametrize(
+    ("expected", "known", "said"),
+    [
+        ("pk_lab", ("pk_lab", "demo"), "without l, i or 1"),
+        ("save_1", ("save_1",), "without l, i or 1"),
+        ("pk_lab", ("pk_lab", "pk_tab"), "a name of its own"),
+        ("pk_lab", ("pk_lab", "pk_lab 2"), "a name of its own"),
+        ("demo", ("demo", "demo 2"), "a name of its own"),
+        ("demo", ("demo", "other"), ""),
+    ],
+)
+def test_advice_fits_the_reason_of_the_refusal(expected, known, said):
+    advice = load_menu.advice(expected, known)
+    assert said in advice
+    assert bool(advice) is bool(said)
+
+
+def test_contrast_is_stretched_in_the_zone_only():
+    image_module = pytest.importorskip("PIL.Image")
+    image = image_module.new("RGB", (40, 20), (255, 0, 0))
+    image.paste((20, 24, 30), (0, 0, 20, 20))
+    image.paste((90, 88, 80), (5, 5, 15, 15))
+    block = _REAL_CONTRASTED(image, (0, 0, 20, 20), 3)
+    assert (block.mode, block.size) == ("RGB", (60, 60))
+    assert block.getpixel((3, 3)) == (0, 0, 0)
+    assert block.getpixel((30, 30)) == (255, 255, 255)
+
+
+def test_contrast_zone_leaves_the_portrait_out_but_never_cuts_the_row():
+    label = ("Fi/ename: pk_/ab", (690, 252, 70, 11))
+    size = (1366, 768)
+    # [T] zones measured on real images
+    zones = [(2, (685, 219, 882, 285)), (3, (685, 197, 930, 302))]
+    assert load_menu._contrast_zones([label], size) == zones
+    row = [("Filename:", (690, 252, 44, 11)), ("a long name", (740, 252, 200, 11))]
+    assert [zone[2] for _, zone in load_menu._contrast_zones(row, size)] == [1028, 1028]
+    assert load_menu._contrast_zones([("pk_lab", (690, 252, 70, 11))], size) == []
 
 
 def test_reading_that_looks_like_another_save_is_refused():

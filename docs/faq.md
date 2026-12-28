@@ -61,11 +61,23 @@ To tell a broken Puppet King from a broken mod after an update, follow [When Cru
 
 If a CK3 patch changes any of those behaviors and breaks Puppet King, please open a [Game update compatibility](https://github.com/aThorigny/puppetking/issues/new?template=game_update.yml) issue with the new CK3 version, what broke, and the output of `python -m puppetking selfcheck --save NAME` and `python -m puppetking doctor`.
 
+## Why does the game stay on its main menu?
+
+The game started but did not load your save. It can also begin to load it, then go back to its main menu. `Game.launch()` notices it after about one minute on the main menu, or more on a slow computer, closes the game, and raises `PilotError` with what the game wrote about it. If the save needs DLCs that the game did not find, the message names them. The usual fix:
+
+1. Start Steam and sign in with the account that owns the DLCs. Puppet King starts `ck3.exe` directly, so it does not open Steam for you.
+2. Check that the DLCs are installed and enabled in the CK3 launcher.
+3. Run your script again.
+
+If the message says that the logs do not tell why, load the save by hand in CK3 to see the message of the game.
+
 ## What should I do if CK3 or my Python script crashes?
 
-Your original files remain backed up in `<output>/_guardian_backup/`, and Puppet King will refuse to start a new run on the same CK3 user folder, even with another `output` directory, until the backup is restored (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
+Close Crusader Kings III. If only your script was stopped, a second process puts your files back by itself a few seconds later, and `pilot_log.txt` in the output folder says so: see [When Python Is Killed](safety.md#when-python-is-killed).
 
-1. Close Crusader Kings III completely.
+If that process was stopped too, or the computer was, your original files remain backed up in `<output>/_guardian_backup/`, and Puppet King will refuse to start a new run on the same CK3 user folder, even with another `output` directory, until the backup is restored (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
+
+1. Make sure that Crusader Kings III is closed.
 2. Run `python -m puppetking restore "<output>"` to see what would be put back, then the same command with `--apply`. See [Save Safety and Crash Recovery](safety.md#recovery-after-a-crash-or-interrupted-script).
 
 ## How do I report a problem?
