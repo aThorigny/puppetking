@@ -64,6 +64,7 @@ Then ask, for example: *"Launch PK_Test_1066_09_15, note the player's gold, run 
 | `--max-minutes N` | `120` | The game is closed after this time. |
 | `--idle-minutes N` | `15` | The game is closed when the agent has been silent for this time. |
 | `--call-seconds N` | `40` | Longest wait of one tool call. Keep it below your client's own limit. |
+| `--wait MINUTES` | `60` | How long `launch_game` waits while another program or you use the game; `0` refuses at once. |
 | `--option OPTION` | none | Extra game option, written with `=`. Repeatable. |
 | `--user-dir FOLDER` | the one in Documents | Existing CK3 user folder for the game and for Puppet King. |
 | `--console-scancode CODE` | `0x29` | Console key, see [Keyboard Handling](keyboard.md). |
@@ -92,6 +93,34 @@ Loading the game or advancing a year takes minutes, while many clients give up o
 
 Only one operation runs at a time. `cancel_operation`, or stopping the call in your client, ends the wait and leaves the game open; days already ordered may still pass. Stopping a launch closes the game and restores your files. `close_game` always works, even during an operation.
 
+### When the Game Is in Use
+
+The game is [shared between the programs of the computer](queue.md), and several agents can each have their own server. `launch_game` then waits for its turn, and its answer says why:
+
+```json
+{
+  "state": "running",
+  "operation": "op-1",
+  "what": "launch PK_Test_1066_09_15",
+  "seconds": 41,
+  "next": "nothing is launched yet: call check_operation to keep waiting, or cancel_operation to give up",
+  "waiting_for_the_game": {
+    "reason": "Crusader Kings III is in use by another program for 12 min, about 8 min left.",
+    "free": false,
+    "opened_by_the_player": false,
+    "playing": {"id": 1, "seconds": 720, "seconds_left": 480, "left_by_a_stopped_program": false},
+    "reserved_by_the_player": null,
+    "waiting": [{"id": 2, "seconds": 41, "seconds_left": null}],
+    "ahead_of_you": 1,
+    "seconds_to_wait": 480
+  }
+}
+```
+
+The agent does not see the names of the other scripts and saves. It keeps its place as long as it calls `check_operation`; after `--idle-minutes` without a call, it leaves the queue. After `--wait` minutes, the launch fails and nothing was changed. During the two minutes after your own game, `free` stays `false`, and `seconds_to_wait` is what is left of them. While an agent plays, `programs_waiting` in `get_status` tells it that others are waiting.
+
+Tried once in the real game, on one laptop, with a client written for the test and a player imitated by a script (24 December 2026, CK3 1.21.2) `[T]`: the client was told why it waited, first for a script and then for the player's game, without the names of the scripts. It then launched, closed, and got the player files restored. An AI model did not take part `[?]`.
+
 ### Large Saves
 
 A save holds hundreds of megabytes of text and is never sent whole. An answer holds about 8,000 characters at most: deep parts are summarized (`{12 entries}`), long lists are read by page, and a block over 2 MB is described by its keys only. The first read of a save can take ten seconds or more, the next ones are faster.
@@ -104,7 +133,7 @@ An agent can make mistakes. It can also be misled by a text it reads: a mod, an 
 - **Console commands come from a short list**: `AI.Enabled`, `effect`, `event`, `observe`, `play`, `run`, and `trigger`. `run` only accepts a file name directly inside the `run` folder of your CK3 user directory; no tool lets the agent write there.
 - **Commands that save, load, or quit stay refused**, even with `--allow-command`: typed by hand, `save <name>` could overwrite one of your saves. Dedicated tools do the same work safely.
 - **Files are written only in the output folder**, apart from what the game itself writes and the guardian restores, and the `dlc_load.json` used to enable mods, restored too, a temporary `run/puppetking_date_<token>.txt`, deleted once answered, and a small record of the session in `%LOCALAPPDATA%\puppetking\sessions` (see [Files Left by an Earlier Run](safety.md#files-left-by-an-earlier-run)).
-- **A game you are playing is never touched.** If CK3 is already running, the launch is refused.
+- **A game you are playing is never touched.** If CK3 is already running, the launch waits until two minutes after you quit it, or is refused after `--wait`.
 - **Limits on days, saves, and time** are checked by the server, not left to the agent.
 - **No network port.** The server only talks to the client that started it, through standard input and output.
 

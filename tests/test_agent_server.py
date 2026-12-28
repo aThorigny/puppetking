@@ -16,10 +16,18 @@ import pytest
 pytest.importorskip("mcp.server.mcpserver", reason="needs the mcp extra (mcp 2.x)")
 
 import agent_fakes  # noqa: E402
-from agent_fakes import START, FakeBackend, make_user_dir, player_files, write_save  # noqa: E402
+from agent_fakes import (  # noqa: E402
+    START,
+    FakeBackend,
+    another_program_plays,
+    make_user_dir,
+    player_files,
+    write_save,
+)
 from mcp import Client, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
 
+from puppetking import game_queue  # noqa: E402
 from puppetking.agent import saves as saves_mod  # noqa: E402
 from puppetking.agent import server as server_mod  # noqa: E402
 from puppetking.agent.policy import Policy  # noqa: E402
@@ -232,6 +240,72 @@ def test_a_client_that_gives_up_cancels_its_own_operation_only(run, user_dir):
         assert not op.cancel_requested and not op.finished.is_set()
 
     run(scenario, backend=backend)
+
+
+def test_an_agent_is_told_why_it_waits(run, monkeypatch):
+    monkeypatch.setattr(game_queue, "_sleep", lambda seconds: time.sleep(0.01))
+    other = another_program_plays()
+
+    async def scenario(agent, server):
+        answer = await agent("launch_game", save=START)
+        assert answer["state"] == "running" and "cancel_operation" in answer["next"]
+        waiting = answer["waiting_for_the_game"]
+        assert "in use by another program for 1 min" in waiting["reason"]
+        assert waiting["ahead_of_you"] == 1 and 0 < waiting["seconds_to_wait"] <= 540
+        status = await agent("get_status")
+        assert status["operation"]["waiting_for_the_game"]["ahead_of_you"] == 1
+        assert status["programs_waiting"] is None
+        assert "secret_script" not in str((answer, status))
+        assert "PrivateCampaign" not in str((answer, status))
+        game_queue._remove(other)
+        while (answer := await agent("check_operation"))["state"] == "running":
+            pass
+        assert answer["state"] == "done"
+        assert (await agent("get_status"))["programs_waiting"] == 0
+        await agent("close_game")
+
+    run(scenario, call_seconds=0.3)
+
+
+def test_the_calm_after_the_player_is_not_said_to_be_free(run, user_dir, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(game_queue, "_clock", lambda: clock[0])
+    monkeypatch.setattr(game_queue, "_sleep", lambda seconds: time.sleep(0.01))
+    playing = [True]
+    backend = FakeBackend(user_dir)
+    game_runs = backend.is_running
+    monkeypatch.setattr(backend, "is_running", lambda: playing[0] or game_runs())
+
+    async def scenario(agent, server):
+        answer = await agent("launch_game", save=START)
+        assert answer["waiting_for_the_game"]["opened_by_the_player"] is True
+        playing[0] = False
+        while (answer := await agent("check_operation"))["waiting_for_the_game"][
+            "opened_by_the_player"
+        ]:
+            pass
+        clock[0] += 60
+        answer = await agent("check_operation")
+        waiting = answer["waiting_for_the_game"]
+        assert waiting["free"] is False and waiting["seconds_to_wait"] == 60
+        clock[0] += 60
+        while (answer := await agent("check_operation"))["state"] == "running":
+            pass
+        assert answer["state"] == "done"
+        await agent("close_game")
+
+    run(scenario, backend=backend, call_seconds=0.3)
+
+
+def test_an_agent_that_waited_too_long_gets_an_error_without_names(run):
+    another_program_plays()
+
+    async def scenario(agent, server):
+        message = await agent.fails("launch_game", save=START)
+        assert "in use by another program" in message and "nothing was launched" in message
+        assert "secret_script" not in message and "PrivateCampaign" not in message
+
+    run(scenario, wait_minutes=0)
 
 
 def test_leaving_during_a_launch_restores_the_files(run, user_dir):

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ..game import (
     Game,
+    GameBusy,
     PilotError,
+    game_turn,
     is_another_game_running,
     is_game_running,
     launch_user_dir,
 )
+from ..game_queue import GameInUse, Turn, Waiting
 from ..guardian import Guardian
 from .policy import Policy, PolicyError
 from .session import Control
@@ -72,6 +76,27 @@ class GameBackend:
 
     def is_another_running(self, pid: int) -> bool:
         return is_another_game_running(pid)
+
+    def wait_for_game(
+        self,
+        policy: Policy,
+        *,
+        what: str,
+        on_news: Callable[[Waiting], None],
+        stop: Callable[[], bool],
+    ) -> Turn:
+        try:
+            return game_turn(
+                what,
+                wait=policy.wait_minutes * 60,
+                user_dir=policy.user_dir,
+                options=policy.game_options,
+                say=lambda line: None,  # the agent asks for the news
+                on_news=on_news,
+                stop=stop,
+            )
+        except GameBusy as exc:
+            raise GameInUse(str(exc), {}) from None
 
     def launch(
         self,

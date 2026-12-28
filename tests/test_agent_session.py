@@ -7,8 +7,16 @@ import threading
 import time
 
 import pytest
-from agent_fakes import RUNNING, START, FakeBackend, make_user_dir, player_files
+from agent_fakes import (
+    RUNNING,
+    START,
+    FakeBackend,
+    another_program_plays,
+    make_user_dir,
+    player_files,
+)
 
+from puppetking import game_queue
 from puppetking.agent import keeper
 from puppetking.agent import session as session_mod
 from puppetking.agent.policy import Policy, PolicyError
@@ -136,10 +144,64 @@ def test_stopping_a_launch_restores_the_files(session, user_dir, how):
 
 def test_a_game_of_the_player_is_never_touched(session, user_dir):
     (user_dir / RUNNING).touch()
-    with pytest.raises(SessionError, match="already running"):
+    object.__setattr__(session.policy, "wait_minutes", 0)
+    with pytest.raises(SessionError, match="already running.*nothing was launched") as caught:
         launch(session)
+    assert "It is never closed" in str(caught.value)
     assert session.backend.launches == [] and not list(session.policy.output.glob("session-*"))
     (user_dir / RUNNING).unlink()
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """Let the launches wait for their turn, looking often."""
+    monkeypatch.setattr(game_queue, "_sleep", lambda seconds: time.sleep(0.01))
+
+
+def _until_it_waits(op):
+    while op.in_the_way is None:
+        assert not op.finished.wait(0.01), op.error
+
+
+def test_a_launch_waits_for_its_turn_and_keeps_it(session, waits):
+    other = another_program_plays()
+    op = session.launch(START, False, ())
+    _until_it_waits(op)
+    assert "in use by another program" in op.in_the_way.message(names=False)
+    assert session.backend.launches == [] and session.folder is None
+    game_queue._remove(other)
+    finish(op)
+    assert op.in_the_way is None
+    finish(session.close("test"))
+    assert game_queue.read().entries == ()
+
+
+@pytest.mark.parametrize("how", ["cancel", "close", "silent"])
+def test_a_waiting_launch_can_stop(session, waits, how):
+    another_program_plays()
+    op = session.launch(START, False, ())
+    _until_it_waits(op)
+    if how == "cancel":
+        session.cancel()
+    elif how == "close":
+        finish(session.close("test"))
+    else:
+        session._last_use -= session.policy.idle_minutes * 60 + 1
+    assert op.finished.wait(5)
+    assert op.state == ("failed" if how == "silent" else "cancelled")
+    text = "no request for 15 minutes" if how == "silent" else "no longer waiting"
+    assert text in str(op.error)
+    assert session.backend.launches == [] and game_queue.read().waiting == ()
+
+
+def test_a_failed_launch_gives_the_turn_back(session, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("no game")
+
+    monkeypatch.setattr(session.backend, "launch", fail)
+    with pytest.raises(RuntimeError, match="no game"):
+        launch(session)
+    assert game_queue.read().entries == ()
 
 
 def test_a_failed_close_can_be_tried_again(session):
