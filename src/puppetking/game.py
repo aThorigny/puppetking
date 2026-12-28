@@ -675,6 +675,8 @@ class Game:
         self._keys: keys.WindowMessages | None = None
         self.screen: screen.Screen | None = None
         self.mouse: mouse.Mouse | None = None
+        # Where reload() leaves the pointer (client coordinates), instead of above the game
+        self._pointer_rest: tuple[int, int] | None = None
         self._shortcuts: dict[str, str] | None = None
         self._background: bool = True
         self._previous_window: int = 0
@@ -2255,9 +2257,13 @@ class Game:
 
                 pos = self._check_selected_save(menu_timeout)
                 w, _h = mouse.client_size(self.hwnd or 0)
-                with self.mouse.borrow(
-                    "reload: click Load", max_duration=3, park=(w // 2, -16)
-                ) as loan:
+                rest = self._pointer_rest
+                parking: dict[str, Any] = (
+                    {"park": (w // 2, -16)}
+                    if rest is None
+                    else {"park": rest, "always_park": True}
+                )
+                with self.mouse.borrow("reload: click Load", max_duration=3, **parking) as loan:
                     loan.click(*pos)
                     load_clicked = True
                 break

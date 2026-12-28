@@ -865,10 +865,11 @@ def borrow(
     max_duration: float = 3.0,
     *,
     park: tuple[int, int] | None = None,
+    always_park: bool = False,
 ) -> Iterator[Loan]
 ```
 
-Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips); logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises [`MouseRefused`](#mouserefused) if refused by the policy, by user activity, or by the `Pause` key, and `PilotError` if low-level hooks fail to install. `Pause` counts from the call to the end of the loan: if it is pressed after the last gesture, the error is raised at the end of the block.
+Borrow the mouse for the duration of the block and always restore it. Yields a `Loan` object. When `park` (client coordinates `(x, y)`) is given and the pointer started inside the game window's client area, moves the pointer to `park` at the end of the loan instead of restoring its original position (useful to avoid leaving the cursor over the map where it triggers tooltips). With `always_park`, it is moved there wherever it started, also from another screen, and `WM_MOUSEMOVE` tells the game so. Logs `loan: pointer parked at (x, y)` using the actual cursor position and posts `WM_MOUSELEAVE` if that position is outside the client area. Raises [`MouseRefused`](#mouserefused) if refused by the policy, by user activity, or by the `Pause` key, and `PilotError` if low-level hooks fail to install. `Pause` counts from the call to the end of the loan: if it is pressed after the last gesture, the error is raised at the end of the block.
 
 #### `Mouse.wait_until_free`
 
@@ -1832,7 +1833,13 @@ Launch the game with fewer and fewer mods to find the smallest group that makes 
 python -m puppetking events --mod MOD [--json] [--user-dir FOLDER]
 ```
 
-List the events of a mod from its files, without launching the game: identifier, file and line, type, hidden or not, and scope when it is not a character. Returns `0`, `1` when a file could not be read to its end (the others are listed), or `2` when the mod was not found. See [Listing the Events of a Mod](mods.md#listing-the-events-of-a-mod).
+List the events of a mod from its files, without launching the game: identifier, file and line, type, hidden or not, and scope when it is not a character. Returns `0`, `1` when a file could not be read to its end (the others are listed), or `2` when the mod was not found. `--json` also gives the localization key of the title. See [Listing the Events of a Mod](mods.md#listing-the-events-of-a-mod).
+
+```bash
+python -m puppetking try-events --mod MOD --save NAME [--only NAME ...] [--always-load MOD ...] [--no-captures] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--wait MINUTES]
+```
+
+Launch the game, fire every event of a mod once, keep an image of each window, close it, and write the results, without saying whether an event is good or broken. Borrows the mouse for a moment to close each window; needs the screen extra and the game in English. Returns `0` when the run went to its end whatever the errors, `1` when it stopped before, `2` when it was refused and nothing was launched, `3` when the game was still in use after `--wait`, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. See [Looking at the Window of Every Event](mods.md#looking-at-the-window-of-every-event).
 
 ```bash
 python -m puppetking tiger --mod MOD [--mod MOD ...] [--baseline FILE | --save-baseline FILE] [--overwrite] [--all] [--timeout SECONDS] [--user-dir FOLDER]

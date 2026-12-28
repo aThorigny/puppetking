@@ -37,7 +37,7 @@ GUARDIAN_DIR = "_guardian_backup"
 # damaged or hand-edited record cannot point outside these places.
 _PATHS: dict[str, re.Pattern[str]] = {
     "save": re.compile(r"[A-Za-z0-9_\-]+\.ck3"),
-    "capture": re.compile(r"captures/[A-Za-z0-9_\-]+\.png"),
+    "capture": re.compile(r"captures/[A-Za-z0-9_\-]+\.(?:jpg|png)"),
     "archive": re.compile(r"[A-Za-z0-9_\-]+\.ck3\.gz"),
     "partial": re.compile(r"[A-Za-z0-9_\-]+\.ck3\.gz\.[A-Za-z0-9_]+\.part"),
 }

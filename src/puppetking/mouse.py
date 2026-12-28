@@ -96,6 +96,19 @@ def set_cursor_position(x: int, y: int) -> None:
     user32.SetCursorPos(int(x), int(y))
 
 
+def return_cursor(place: tuple[int, int]) -> tuple[int, int]:
+    """Put the cursor at ``place``, on any screen, and return where it is then.
+
+    Screens on the left of the main one, or above it, have negative coordinates. A second try
+    serves when the first one ends elsewhere, as it could between two screen scales [?].
+    """
+    for _ in range(2):
+        set_cursor_position(*place)
+        if cursor_position() == place:
+            break
+    return cursor_position()
+
+
 def client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
     _ensure_dpi()
     pt = wintypes.POINT(int(x), int(y))
@@ -297,6 +310,11 @@ class Mouse:
         self.warning = warning
         self.loan_changes: int = 0  # loans started plus loans ended
         self._hooks: MouseHooks | None = None
+        self._loan_ended = 0.0
+
+    def used_since_loan(self) -> bool:
+        """Whether the physical mouse was used since the end of the last loan."""
+        return self._hooks is not None and self._hooks.last_activity > self._loan_ended
 
     def _ensure_hooks(self) -> MouseHooks:
         if self._hooks is None:
@@ -341,13 +359,16 @@ class Mouse:
         max_duration: float = 3.0,
         *,
         park: tuple[int, int] | None = None,
+        always_park: bool = False,
     ) -> Iterator[Loan]:
         """Borrow the mouse for the duration of the block and always restore it.
 
         When ``park`` (client coordinates ``(x, y)``) is given and the pointer
         started inside the game window's client area, the pointer is moved to
         ``park`` instead of returning to its original position. This avoids
-        leaving the pointer over the map where it can trigger a tooltip. If the
+        leaving the pointer over the map where it can trigger a tooltip. With
+        ``always_park``, it is moved there wherever it started, and the game is told
+        so: otherwise CK3 kept the tooltip of the last click open ([T] 25 Dec 2026). If the
         actual cursor position after parking is outside the client area, posts
         ``WM_MOUSELEAVE`` to the game window so CK3 closes any open map tooltip
         (in windowed mode, moving the cursor onto the title bar with
@@ -426,7 +447,8 @@ class Mouse:
                     cw, ch = client_size(self.hwnd)
                     left, top = client_to_screen(self.hwnd, 0, 0)
                     right, bottom = client_to_screen(self.hwnd, cw, ch)
-                    if left <= origin[0] < right and top <= origin[1] < bottom:
+                    inside = left <= origin[0] < right and top <= origin[1] < bottom
+                    if always_park or inside:
                         target = client_to_screen(self.hwnd, *park)
                         client_bounds = (left, top, right, bottom)
                 set_cursor_position(*target)
@@ -438,6 +460,12 @@ class Mouse:
                 self.log(f"loan: pointer parked at ({parked_at[0]}, {parked_at[1]})")
                 assert client_bounds is not None  # noqa: S101  set when parked_at is set
                 left, top, right, bottom = client_bounds
+                if always_park:
+                    at = lparam(parked_at[0] - left, parked_at[1] - top)
+                    try:
+                        post_message(self.hwnd, WM_MOUSEMOVE, 0, at)
+                    except Exception as exc:  # noqa: BLE001 - as below
+                        self.log(f"loan: WM_MOUSEMOVE failed: {exc}")
                 if not (left <= parked_at[0] < right and top <= parked_at[1] < bottom):
                     try:
                         posted = post_message(self.hwnd, WM_MOUSELEAVE, 0, 0)
@@ -448,7 +476,8 @@ class Mouse:
                             self.log("loan: pointer left the client area, WM_MOUSELEAVE posted")
                         else:
                             self.log("loan: WM_MOUSELEAVE failed: PostMessageW refused it")
-            duration = time.monotonic() - started
+            self._loan_ended = time.monotonic()
+            duration = self._loan_ended - started
             if hooks.aborted:
                 status = "cut by Pause key"
             elif expired.is_set():

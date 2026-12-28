@@ -201,6 +201,69 @@ def test_mouse_borrow_ignores_park_when_origin_outside_client(monkeypatch):
     assert not any("parked" in note for note in notes)
 
 
+def test_mouse_borrow_can_park_wherever_the_pointer_was(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(20, 20), client_origin=(100, 50), size=(800, 600)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    m = Mouse(hwnd=123, policy="autonomous")
+
+    with m.borrow("click", max_duration=2.0, park=(600, 580), always_park=True) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (700, 630)
+    assert not [msg for msg in state["messages"] if msg[1] == mouse_mod.WM_MOUSELEAVE]
+    # The game is told, or it keeps the tooltip of the last place.
+    last = state["messages"][-1]
+    assert last == (123, mouse_mod.WM_MOUSEMOVE, 0, mouse_mod.lparam(600, 580))
+
+
+def test_mouse_borrow_parks_in_a_game_on_a_screen_with_negative_coordinates(monkeypatch):
+    _FakeHooks.instances.clear()
+    state = _wire_fake_mouse(
+        monkeypatch, start=(500, 300), client_origin=(-1920, -200), size=(1920, 1080)
+    )
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    m = Mouse(hwnd=123, policy="autonomous")
+
+    with m.borrow("click", max_duration=2.0, park=(1610, 1056), always_park=True) as loan:
+        loan.move(200, 100)
+
+    assert state["cursor"] == (-310, 856)
+    last = state["messages"][-1]
+    assert last == (123, mouse_mod.WM_MOUSEMOVE, 0, mouse_mod.lparam(1610, 1056))
+
+
+@pytest.mark.parametrize("tries", [0, 1, 5])
+def test_return_cursor_on_another_screen(monkeypatch, tries):
+    asked = []
+
+    def set_position(x, y):
+        asked.append((x, y))
+
+    monkeypatch.setattr(mouse_mod, "set_cursor_position", set_position)
+    monkeypatch.setattr(
+        mouse_mod, "cursor_position", lambda: asked[-1] if len(asked) > tries else (0, 0)
+    )
+    place = (-1500, -40)
+    assert mouse_mod.return_cursor(place) == (place if tries < 2 else (0, 0))
+    assert asked == [place] * min(tries + 1, 2)
+
+
+def test_used_since_loan(monkeypatch):
+    _FakeHooks.instances.clear()
+    _wire_fake_mouse(monkeypatch, start=(20, 20), client_origin=(100, 50), size=(800, 600))
+    monkeypatch.setattr(Mouse, "hooks_cls", _FakeHooks)
+    m = Mouse(hwnd=123, policy="autonomous")
+    assert not m.used_since_loan()
+    with m.borrow("click", max_duration=2.0):
+        m._hooks.last_activity = mouse_mod.time.monotonic()  # blocked: it moved nothing
+    assert not m.used_since_loan()
+    m._hooks.last_activity = mouse_mod.time.monotonic() + 1
+    assert m.used_since_loan()
+
+
 def test_mouse_borrow_without_park_restores_origin_inside_client(monkeypatch):
     _FakeHooks.instances.clear()
     state = _wire_fake_mouse(

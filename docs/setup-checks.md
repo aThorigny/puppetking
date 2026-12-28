@@ -34,7 +34,7 @@ $env:CK3_EXE = "D:\SteamLibrary\steamapps\common\Crusader Kings III\binaries\ck3
 python -m puppetking doctor
 ```
 
-If the user directory shows `[MISSING]`, start the game once: it creates the folder. To use another folder, for example for tests, give it to the launch itself: `Game.launch(..., user_dir="C:/ck3-test/user")`, `--user-dir` for the `run`, `record`, `selfcheck`, and `mcp` commands, or `--ck3-user-dir` with pytest. See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game).
+If the user directory shows `[MISSING]`, start the game once: it creates the folder. To use another folder, for example for tests, give it to the launch itself: `Game.launch(..., user_dir="C:/ck3-test/user")`, `--user-dir` for the `run`, `record`, `selfcheck`, `try-events`, and `mcp` commands, or `--ck3-user-dir` with pytest. See [Running Tests on a Separate Copy of the Game](safety.md#running-tests-on-a-separate-copy-of-the-game).
 
 ## Check that everything works in the game
 
