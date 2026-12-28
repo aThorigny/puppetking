@@ -21,7 +21,7 @@ Game tests load a save and play on from it. Use a save made for testing, never o
 1. Start a new game in CK3 (not Ironman: console commands are disabled in Ironman).
 2. Save under a clear name, for example `MyMod_Test_1066_09_15`, and quit the game.
 
-Pass the save name without `.ck3`. Close the game before every test run: Puppet King refuses to launch while CK3 is already running.
+Pass the save name without `.ck3`. Close the game before every test run: Puppet King [waits](queue.md) while CK3 is already running, up to one hour.
 
 ## Write Tests
 

@@ -408,8 +408,8 @@ def _run_find_mod(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     problem = "this error" if args.error else "a crash while loading"
     out.write(
         f"Looking for {problem} with {_count(len(mods), 'mod')}. The game is launched many times, "
-        "without a window: do not start CK3 meanwhile. Ctrl+C stops, and the same command goes "
-        "on later.\n"
+        "without a window. To play meanwhile: python -m puppetking queue reserve. Ctrl+C stops, "
+        "and the same command goes on later.\n"
     )
 
     def on_start(trial: Trial, number: int, seconds: float | None) -> None:

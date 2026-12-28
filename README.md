@@ -165,6 +165,7 @@ See [`docs/scripts.md`](https://github.com/aThorigny/puppetking/blob/main/docs/s
 | **Compare two cases** over several runs, such as with and without an event, and measure the speed of the game | `compare`, `compare_launches`, `measure_speed` | [Experiments](https://github.com/aThorigny/puppetking/blob/main/docs/experiments.md) |
 | Ask the running game a question, or **why an event does not fire** | `game.is_true`, `game.value`, `game.explain` | [Live questions](https://github.com/aThorigny/puppetking/blob/main/docs/live-questions.md) |
 | Know how long a series takes, follow it, be told on Discord | `python -m puppetking estimate --series NAME`, `python -m puppetking status FOLDER` | [Timing](https://github.com/aThorigny/puppetking/blob/main/docs/timing.md) |
+| **Share the game** between several scripts or AI agents on one computer, and reserve it for yourself | `python -m puppetking queue`, `python -m puppetking queue reserve` | [Queue](https://github.com/aThorigny/puppetking/blob/main/docs/queue.md) |
 | Free the disk space of old runs | `python -m puppetking clean FOLDER --max-runs 5` (shows the plan, deletes nothing) | [Disk space](https://github.com/aThorigny/puppetking/blob/main/docs/disk-space.md) |
 | Write a test from the commands you type in the game *(experimental)* | `python -m puppetking record my_test.ck3test.toml --save NAME` | [Recording](https://github.com/aThorigny/puppetking/blob/main/docs/recording.md) |
 | Let an AI agent drive a test session *(experimental)* | `pip install "puppetking[mcp]"`, then add the server to your AI client | [MCP server](https://github.com/aThorigny/puppetking/blob/main/docs/mcp.md) |
@@ -184,7 +185,7 @@ flowchart LR
 
 ## Protecting Your Saves
 
-Before launching CK3, `Guardian` snapshots your `save games` folder and backs up the loaded save, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`. Launch is refused if CK3 is already running, if the save is Ironman, if `output` points inside `save games`, if an un-restored backup already exists, or if free disk space is below twice the backup size.
+Before launching CK3, `Guardian` snapshots your `save games` folder and backs up the loaded save, `autosave*.ck3`, `last_save.ck3`, `continue_game.json`, `pdx_settings.txt`, `dlc_load.json`, and `console_history.txt`. A launch waits while CK3 is already running. It is refused if the save is Ironman, if `output` points inside `save games`, if an un-restored backup already exists, or if free disk space is below twice the backup size.
 
 When the `with` block exits, newly created saves are moved to `output` and every modified player file is restored. See [`docs/safety.md`](https://github.com/aThorigny/puppetking/blob/main/docs/safety.md) for full details and crash recovery instructions.
 

@@ -108,7 +108,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from puppetking import __version__, keep_open
+from puppetking import __version__, game_queue, keep_open
 from puppetking.attempts import run_test
 from puppetking.capture_files import CaptureFiles
 from puppetking.cleanup import CleanupPolicy
@@ -558,7 +558,8 @@ class _RunCollector:
                 printer=lambda line: _write_line(self.config, line),
                 milestones=_parse_milestones(self.config.getoption("--ck3-milestones")),
             )
-            state.series_t0 = time.monotonic()
+            series._one_launch = True
+            state.series_t0 = time.monotonic() - game_queue.waited()
             series.__enter__()
         except pytest.UsageError:
             raise
@@ -1059,7 +1060,9 @@ class _RunCollector:
                 and r.fresh_save is not None and r.fresh_save.status != "not needed"
             ]
             if state.series_t0 is not None:
-                run_info.total_seconds = time.monotonic() - state.series_t0
+                run_info.total_seconds = (
+                    time.monotonic() - game_queue.waited() - state.series_t0
+                )
                 if state.kept_open is not None:
                     run_info.total_seconds -= state.kept_open.seconds
                 run_info.estimate = state.estimate

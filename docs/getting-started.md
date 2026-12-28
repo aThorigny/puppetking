@@ -273,7 +273,7 @@ Nothing is sent. Run it soon after the problem, before you start the game again,
 
 ### The Game Is Already Running
 
-`CK3 is already running` means that Puppet King started nothing, to leave your own game alone. Quit the game, wait a few seconds, and try again. If no game is open on the screen, look for `ck3.exe` in the Task Manager: a game that is still closing counts.
+`Waiting for the game`, then `already running`, means that Puppet King starts nothing for now, to leave your own game alone. Quit the game: the test starts two minutes later (see [Sharing the Game Between Programs](queue.md)). If no game is open on the screen, look for `ck3.exe` in the Task Manager: a game that is still closing counts.
 
 ### The Console Does Not Open
 

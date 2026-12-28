@@ -455,7 +455,7 @@ def run_selfcheck(
     game is closed and the player files are restored in every case. Returns ``2`` when the
     user folder is refused, in which case nothing was launched.
     """
-    from .game import Game, PilotError, find_exe, launch_user_dir
+    from .game import Game, PilotError, find_exe, game_turn, launch_user_dir
 
     stream = sys.stdout if out is None else out
     try:
@@ -488,6 +488,19 @@ def run_selfcheck(
     )
     for name, version in versions().items():
         say(f"{name}: {version}")
+    try:
+        # Until the last step: another program could change the files that it compares.
+        turn = game_turn(
+            f"puppetking selfcheck (save {Path(save).name})",
+            user_dir=user_dir,
+            options=options,
+        )
+    except PilotError as exc:
+        (sys.stderr if err is None else err).write(f"{exc}\n")
+        return EXIT_REFUSED
+    except KeyboardInterrupt:
+        say("Interrupted while waiting: the game was not launched.")
+        return EXIT_INTERRUPTED
     say("Starting the game. Leave the computer alone until the end. Ctrl+C stops the check.")
     try:
         interrupted = _run_steps(check, [step for step in STEPS if not step.closing], say)
@@ -496,6 +509,7 @@ def run_selfcheck(
         interrupted |= _run_steps(check, [step for step in STEPS if step.closing], say)
     finally:
         check.ensure_closed()
+        turn.release()
     states = [outcome.state for outcome in check.outcomes.values()]
     say(", ".join(f"{states.count(state)} {state}" for state in (PASSED, FAILED, NOT_TRIED)))
     if interrupted:

@@ -20,7 +20,7 @@ They can be combined: `pip install "puppetking[pytest,screen]"`.
 
 `pip` does not install the example files. [Download the repository as a ZIP](https://github.com/aThorigny/puppetking/archive/refs/heads/main.zip), extract it, and open a terminal in the extracted folder (the one that holds `examples`): the commands below start from there.
 
-1. **Close Crusader Kings III** if it is open. `Game.launch()` refuses to start a second instance so it never interferes with an active manual session.
+1. **Close Crusader Kings III** if it is open. `Game.launch()` never starts a second instance and never closes yours: it [waits](queue.md) until you quit the game.
 2. **Pick a non-Ironman save** inside `<CK3 user directory>\save games\` (see [Which Saves Work](saves.md#which-saves-work)). `python -m puppetking saves` lists the names to use, **without** the `.ck3` extension (for example `MySave_1180_03_02`). Any in-game date works: the starter script advances time relative to the save date.
 3. **Run [`examples/advance_and_save.py`](../examples/advance_and_save.py)** with your save name:
 

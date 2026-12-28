@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import game_queue
 from .debug_log import DebugLog
 from .game import (
     PilotError,
@@ -28,6 +29,7 @@ from .game import (
     _undo_launch,
     _write_mod_list,
     find_exe,
+    game_turn,
     is_game_running,
     launch_user_dir,
     refuse_leftovers,
@@ -150,6 +152,7 @@ def check_load(
     timeout: float = 300,
     user_dir: str | Path | None = None,
     temporary_user_dir: bool = False,
+    wait: float = game_queue.DEFAULT_WAIT,
 ) -> LoadCheckResult:
     """Launch CK3 without a window, wait for it to finish history and exit, and report results.
 
@@ -159,12 +162,30 @@ def check_load(
 
     ``temporary_user_dir`` tells that ``user_dir`` was made for this launch only and holds no
     file of the player: if it is stopped abruptly, it does not prevent the next launches.
+
+    When another program or the player uses the game, it waits for its turn, up to ``wait``
+    seconds, then raises :class:`~puppetking.GameBusy`: at once with ``0``.
     """
     options_tuple = tuple(options)
     for opt in options_tuple:
         if opt.lower().startswith("-loadsave"):
             raise ValueError(f"check_load never loads a save; refusing option {opt!r}")
     refuse_two_folders(user_dir, options_tuple)
+    with game_turn(wait=wait, user_dir=user_dir, options=options_tuple):
+        return _check_now(
+            output, tuple(mods), options_tuple, timeout, user_dir, temporary_user_dir
+        )
+
+
+def _check_now(
+    output: str | Path,
+    mods: tuple[str, ...],
+    options_tuple: tuple[str, ...],
+    timeout: float,
+    user_dir: str | Path | None,
+    temporary_user_dir: bool,
+) -> LoadCheckResult:
+    """Launch the game: its turn has come."""
     if is_game_running():
         raise PilotError(
             "CK3 is already running: refusing to start a second instance "
@@ -195,7 +216,7 @@ def check_load(
     dlc_load = user_dir / "dlc_load.json"
     dlc_created = not dlc_load.exists()
     dlc_modified = False
-    mods_tuple = tuple(mods)
+    mods_tuple = mods
     debug_log = DebugLog(user_dir / "logs" / "debug.log")
     error_log = DebugLog(user_dir / "logs" / "error.log")
     args = [
@@ -233,6 +254,7 @@ def check_load(
     errors: list[str] = []
     report: Report | None = None
     try:
+        game_queue.game_started(proc.pid)
         try:
             exit_code = _wait_exit(proc, timeout)
         except subprocess.TimeoutExpired:

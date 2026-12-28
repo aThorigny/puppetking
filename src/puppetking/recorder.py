@@ -331,7 +331,7 @@ def record(
         err.write(f"{refusal}\nThe game was not launched.\n")
         return EXIT_REFUSED
 
-    from .game import Game, PilotError, launch_user_dir, save_date
+    from .game import PilotError, game_turn, launch_user_dir
 
     try:
         folder_in_use, _ = launch_user_dir(user_dir, options)
@@ -342,6 +342,49 @@ def record(
     if problems:
         err.write("\n".join(problems) + "\nThe game was not launched.\n")
         return EXIT_REFUSED
+
+    try:
+        # Before reading console_history.txt, which another program could still be changing.
+        turn = game_turn(
+            f"puppetking record (save {Path(save.strip()).name})",
+            user_dir=user_dir,
+            options=options,
+        )
+    except PilotError as exc:
+        err.write(f"{exc}\n")
+        return EXIT_REFUSED
+    with turn:
+        return _record(
+            path,
+            save=save,
+            mods=mods,
+            ai=ai,
+            options=options,
+            output=output,
+            user_dir=user_dir,
+            folder_in_use=folder_in_use,
+            console_scancode=console_scancode,
+            out=out,
+            err=err,
+        )
+
+
+def _record(
+    path: Path,
+    *,
+    save: str,
+    mods: Sequence[str],
+    ai: bool,
+    options: Sequence[str],
+    output: str | Path,
+    user_dir: str | Path | None,
+    folder_in_use: Path,
+    console_scancode: int,
+    out: TextIO,
+    err: TextIO,
+) -> int:
+    """Record once the game is free."""
+    from .game import Game, save_date
 
     title = path.name[: -len(suffix_of(path) or "")]
     folder = _session_folder(Path(output) / f"{title}_recording")

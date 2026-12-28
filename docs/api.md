@@ -32,6 +32,7 @@ def launch(
     series: Series | None = None,
     cleanup: CleanupPolicy | None = None,
     user_dir: str | Path | None = None,
+    wait: float = 3600,
 ) -> Game
 ```
 
@@ -52,6 +53,7 @@ Launch CK3, load `save` (name inside `save games` without `.ck3`), and wait.
 | `series` | `None` | A running [`Series`](#series): every completed step is written to its timing journal, tagged with the series, run and current scenario, and the series follows the steps for its progress line, `status.json` and stall warning. See [Timing a Series](timing.md). |
 | `cleanup` | `None` | A [`CleanupPolicy`](#cleanup): delete or compress files of old runs in `output` before the launch. A cleanup that fails is written to `pilot_log.txt` and never stops the run. |
 | `user_dir` | `None` | Existing CK3 user folder to use instead of the one in Documents. The game is launched with `-userdir=<user_dir>/` (`[T]` CK3 1.21.1.1), and the starting save, logs, mods, and guardian backups come from that folder. Cannot be combined with a `-userdir=` option. |
+| `wait` | `3600` | Seconds to wait for the game when another program or you are using it, then [`GameBusy`](#gamebusy) is raised: at once with `0`. See [Sharing the Game Between Programs](queue.md). |
 
 The launch is refused when the game and Puppet King would not use the same user folder: a `-userdir=` option that names another folder than the one in use, or `CK3_USER_DIR` set to another folder than the default one without `user_dir` or `-userdir=`. Links are followed and case is ignored.
 
@@ -595,6 +597,7 @@ def check_load(
     timeout: float = 300,
     user_dir: str | Path | None = None,
     temporary_user_dir: bool = False,
+    wait: float = 3600,
 ) -> LoadCheckResult
 ```
 
@@ -606,8 +609,9 @@ def check_load(
 | `timeout` | `300` | Maximum seconds to wait for CK3 to exit on its own. |
 | `user_dir` | `None` | Existing folder to use instead of the player's CK3 user folder. The game is launched with `-userdir=<user_dir>/`, and logs, `dlc_load.json`, and guardian backups come from that folder. Cannot be combined with a `-userdir` option (`ValueError`). Two different folders for the game and Puppet King are refused as in [`Game.launch`](#gamelaunch). Measured `[T]` on CK3 1.21.1.1, also with a path that contains spaces; `result.log_written` tells whether the game used the folder. |
 | `temporary_user_dir` | `False` | `True` when `user_dir` was made for this launch only and holds no file of the player. If the launch is stopped abruptly, it then does not prevent [the next ones](safety.md#files-left-by-an-earlier-run). |
+| `wait` | `3600` | As in [`Game.launch`](#gamelaunch). |
 
-Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running, `output` outside `save games`, sufficient free disk space, no [files left by an earlier run](safety.md#files-left-by-an-earlier-run)) and protects player files with `Guardian`.
+Runs the same pre-launch safety checks as `Game.launch()` (no CK3 already running once its [turn](queue.md) has come, `output` outside `save games`, sufficient free disk space, no [files left by an earlier run](safety.md#files-left-by-an-earlier-run)) and protects player files with `Guardian`.
 
 - A non-zero exit code does **not** raise: `result.exit_code` records it and `result.ok` is `False`.
 - If the game does not exit within `timeout` seconds, `check_load` force-terminates `ck3.exe`, restores player files, and raises `LoadTimeout` (`from puppetking.load_check import LoadTimeout`), a kind of `PilotError`. If the files could not all be restored, it raises a plain `PilotError`.
@@ -1049,10 +1053,21 @@ Raised by `Game.wait_until` and `Game.expect_text` when its budget in game days 
 
 ---
 
+### `GameBusy`
+
+```python
+from puppetking import GameBusy
+
+class GameBusy(PilotError):
+    queue: dict
+```
+
+Raised by `Game.launch()`, `check_load()`, and `game_turn()` when the game was not free in time. Nothing was launched or changed. `queue` holds what `python -m puppetking queue --json` shows: see [Sharing the Game Between Programs](queue.md).
+
 ## Helper Functions
 
 ```python
-from puppetking import find_exe, find_user_dir, is_game_running, save_date
+from puppetking import find_exe, find_user_dir, game_turn, is_game_running, save_date
 ```
 
 #### `find_exe`
@@ -1062,6 +1077,27 @@ def find_exe() -> Path
 ```
 
 Locate `ck3.exe` via `CK3_EXE`, Steam libraries, or the default Steam path.
+
+#### `game_turn`
+
+```python
+def game_turn(
+    what: str | None = None,
+    *,
+    wait: float = 3600,
+    user_dir: str | Path | None = None,
+    options: Iterable[str] = (),
+    series: Series | None = None,
+    say: Callable[[str], None] | None = None,
+    on_news: Callable[[Waiting], None] = ...,
+    stop: Callable[[], bool] = ...,
+    before_waiting: Callable[[], None] = ...,
+) -> Turn
+```
+
+Wait until the game is free, then keep it for this process until the end of the `with` block, or `Turn.release()`. `Game.launch()` and `check_load()` already do it for each launch: call it to [keep the game between several launches](queue.md#keep-the-game-between-several-launches).
+
+`what` is the name that the other programs see. `user_dir` and `options` are those of the launches to come. With `series`, the others also see how long it usually takes. `say` receives the news as text instead of the error output, and `on_news` every look at the queue. `stop` ends the wait with `puppetking.game_queue.Stopped` once it returns true. `before_waiting` is called once if there is something to wait for. Raises [`GameBusy`](#gamebusy) after `wait` seconds.
 
 #### `find_user_dir`
 
@@ -1771,6 +1807,15 @@ python -m puppetking tiger --mod MOD [--mod MOD ...] [--baseline FILE | --save-b
 ```
 
 Check the files of mods with ck3-tiger, a separate program that you install yourself, without launching the game; with `--baseline`, show only the remarks that are not in the record. The program is found through the `PUPPETKING_TIGER` environment variable (its full path), then in `PATH`. Returns `0` when the check ran, `1` when `--baseline` is given and a new remark is an `error` or a `fatal`, `2` when the check could not run, or `130` after Ctrl+C. See [Checking the Mod Files with ck3-tiger](mods.md#checking-the-mod-files-with-ck3-tiger).
+
+```bash
+python -m puppetking queue [--json]
+python -m puppetking queue reserve [--minutes N] [--wait]
+python -m puppetking queue release
+python -m puppetking queue first NUMBER
+```
+
+Show which program has the game and which ones wait, reserve the game for yourself, end the reservation, or let a waiting program go next. Never launches or closes the game. Returns `0`, `1` when the queue cannot be read or no waiting program has this number, or `130` after Ctrl+C. See [Sharing the Game Between Programs](queue.md).
 
 ```bash
 python -m puppetking mcp --save NAME [--save NAME ...] --output FOLDER [options]
