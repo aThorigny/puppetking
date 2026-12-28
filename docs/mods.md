@@ -4,8 +4,48 @@ Check your mod files statically with ck3-tiger first, then launch the real game 
 
 ## Recommended Flow: ck3-tiger, then Puppet King
 
-1. **Run [ck3-tiger](https://github.com/amtep/tiger) first.** It checks your mod files without launching Crusader Kings III, so you can run it quickly after every edit to catch issues before waiting on a game launch. See the ck3-tiger README for installation and usage.
+1. **Run [ck3-tiger](https://github.com/amtep/tiger) first.** It checks your mod files without launching Crusader Kings III, so you can run it quickly after every edit to catch issues before waiting on a game launch. `python -m puppetking tiger` can start it for you and show only what is new: see [Checking the Mod Files with ck3-tiger](#checking-the-mod-files-with-ck3-tiger).
 2. **Run Puppet King second.** Once static checks are clean, launch the real game with your mod enabled to see what the game reports and how your mod behaves in play.
+
+## Checking the Mod Files with ck3-tiger
+
+[ck3-tiger](https://github.com/amtep/tiger) is a separate program, made by other people under its own license (GPL). Puppet King does not contain it, download it, or update it: it only starts the copy that you installed.
+
+ck3-tiger has no installer. Download the package for your system from its [releases page](https://github.com/amtep/tiger/releases), unpack it in a folder of your choice, and give Puppet King the full path of the program `ck3-tiger` (not `ck3-tiger-auto`):
+
+```bat
+setx PUPPETKING_TIGER "C:\Tools\ck3-tiger\ck3-tiger.exe"
+```
+
+Open a new terminal afterwards. Without this variable, Puppet King looks in the folders of `PATH`, never in the current folder. Then check your mod, without starting the game:
+
+```bash
+python -m puppetking tiger --mod mod/my_mod.mod
+```
+
+The 20 most severe remarks are shown (`--all` shows them all). They come from ck3-tiger and can be wrong, above all when its version is not the one of your game: the first lines tell you.
+
+### Seeing Only the New Remarks
+
+Save the remarks of today once, then compare after each change:
+
+```bash
+python -m puppetking tiger --mod mod/my_mod.mod --save-baseline tiger-record.json
+python -m puppetking tiger --mod mod/my_mod.mod --baseline tiger-record.json
+```
+
+The command exits with code `0` when the check ran, `1` when `--baseline` is given and a new remark is an `error` or a `fatal`, and `2` when the check could not run.
+
+- Line numbers do not matter: a remark stays known when you add lines above it. It becomes new again when its own line changes.
+- **What the record does not see:** the same mistake made again, on an identical line of the same file.
+- Repeat `--mod` to check several mods. The record keeps them apart. A mod that is not in the record is named, and its remarks are not called new.
+- Save a new record after an update of ck3-tiger or of the game (`--overwrite` replaces the file).
+- The record holds lines of your mod files. The full paths that ck3-tiger gives are left out. Read it before you share it.
+- **A mod that needs another one** must name it in a `load_mod` block of the `ck3-tiger.conf` file, in its own folder. Without it, ck3-tiger can report things that the other mod defines. See the ck3-tiger README for this file; its other settings keep working too.
+- A descriptor with several `path=` values, or named `mod/descriptor.mod`, is refused: ck3-tiger would check another folder than the one of the mod, sometimes your whole CK3 user folder.
+- ck3-tiger is stopped when one mod takes more than 300 seconds; `--timeout` changes this limit. `--user-dir FOLDER` reads the mods of another CK3 user folder.
+
+Tried with ck3-tiger 1.19.0 on Linux, on a tiny made-up mod `[T]`. Not tried yet on Windows, nor on a large mod `[?]`.
 
 ## Launching the Game with Your Mod
 

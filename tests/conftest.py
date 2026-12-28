@@ -9,10 +9,14 @@ Loading it both ways would fail: pytest refuses to register a plugin twice.
 
 from __future__ import annotations
 
+import os
+import sys
 from importlib.metadata import entry_points
+from pathlib import Path
 
 import pytest
 import windows_stubs
+from fake_tiger import FakeTiger
 
 windows_stubs.install()
 
@@ -71,3 +75,26 @@ def _default_user_dir(request, monkeypatch):
     """Ignore the CK3_USER_DIR of this computer, except in the tests that launch the game."""
     if request.node.get_closest_marker("game") is None:
         monkeypatch.delenv("CK3_USER_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_installed_tiger(monkeypatch):
+    """Never start the ck3-tiger of this computer."""
+    monkeypatch.delenv("PUPPETKING_TIGER", raising=False)
+    kept = [
+        folder
+        for folder in os.environ.get("PATH", "").split(os.pathsep)
+        if not any(Path(folder, name).is_file() for name in ("ck3-tiger", "ck3-tiger.exe"))
+    ]
+    monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+@pytest.fixture
+def tiger(tmp_path, monkeypatch) -> FakeTiger:
+    """A fake ck3-tiger, found through its variable, and started by this Python."""
+    fake = FakeTiger(tmp_path / "tools é" / "tiger")
+    monkeypatch.setenv("PUPPETKING_TIGER", str(fake.program))
+    monkeypatch.setattr(
+        "puppetking.tiger._command", lambda program: [sys.executable, "-I", str(program)]
+    )
+    return fake
