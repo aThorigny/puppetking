@@ -37,6 +37,7 @@ from . import (
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from .extras import SCREEN_MODULES as _OPTIONAL_DEPS
 from .extras import check_module as _check_optional_dep
+from .game_queue import DEFAULT_WAIT, WAIT_HELP, wait_argument
 from .guardian import same_folder
 from .measured_versions import describe_version, version_notice
 from .user_folder import folder_argument
@@ -253,6 +254,9 @@ def _add_launch_options(parser: argparse.ArgumentParser) -> None:
         metavar="CODE",
         help=SCANCODE_HELP,
     )
+    parser.add_argument(
+        "--wait", type=wait_argument, default=DEFAULT_WAIT, metavar="MINUTES", help=WAIT_HELP
+    )
 
 
 def _add_run_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -337,6 +341,7 @@ def run_scenarios(args: argparse.Namespace) -> int:
             failure_save=not args.no_failure_save,
             user_dir=args.user_dir,
             console_scancode=args.console_scancode,
+            wait=args.wait,
             tiger=not args.no_tiger,
             tiger_baseline=args.tiger_baseline,
             tiger_stop=args.tiger_stop,
@@ -397,6 +402,7 @@ def run_record(args: argparse.Namespace) -> int:
             overwrite=args.overwrite,
             user_dir=args.user_dir,
             console_scancode=args.console_scancode,
+            wait=args.wait,
         )
     except KeyboardInterrupt:
         sys.stderr.write("Interrupted.\n")

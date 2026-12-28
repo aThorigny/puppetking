@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 from . import __version__, dates
 from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .extras import SCREEN_INSTALL, missing_screen_modules
+from .game_queue import DEFAULT_WAIT, EXIT_BUSY
 from .guardian import CREATED_IF_ABSENT, Guardian
 
 if TYPE_CHECKING:
@@ -446,6 +447,7 @@ def run_selfcheck(
     use_mouse: bool = True,
     user_dir: str | Path | None = None,
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    wait: float = DEFAULT_WAIT,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
@@ -453,9 +455,10 @@ def run_selfcheck(
 
     Returns ``0`` when no step failed, ``1`` when one did, or ``130`` after Ctrl+C. The
     game is closed and the player files are restored in every case. Returns ``2`` when the
-    user folder is refused, in which case nothing was launched.
+    user folder is refused, and ``3`` when the game was still in use after ``wait`` seconds:
+    in both cases, nothing was launched.
     """
-    from .game import Game, PilotError, find_exe, game_turn, launch_user_dir
+    from .game import Game, GameBusy, PilotError, find_exe, game_turn, launch_user_dir
 
     stream = sys.stdout if out is None else out
     try:
@@ -492,12 +495,13 @@ def run_selfcheck(
         # Until the last step: another program could change the files that it compares.
         turn = game_turn(
             f"puppetking selfcheck (save {Path(save).name})",
+            wait=wait,
             user_dir=user_dir,
             options=options,
         )
     except PilotError as exc:
         (sys.stderr if err is None else err).write(f"{exc}\n")
-        return EXIT_REFUSED
+        return EXIT_BUSY if isinstance(exc, GameBusy) else EXIT_REFUSED
     except KeyboardInterrupt:
         say("Interrupted while waiting: the game was not launched.")
         return EXIT_INTERRUPTED
@@ -558,4 +562,5 @@ def run_command(args: argparse.Namespace) -> int:
         use_mouse=not args.no_mouse,
         user_dir=args.user_dir,
         console_scancode=args.console_scancode,
+        wait=args.wait,
     )

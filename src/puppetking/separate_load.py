@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from .game_queue import DEFAULT_WAIT
 from .mods import _PATH_LINE_RE, ModDescriptorError, mod_dir
 
 if TYPE_CHECKING:
@@ -191,6 +192,7 @@ def load_separately(
     mods: Iterable[ModInfo],
     disabled_dlcs: Iterable[str] = (),
     timeout: float = 300,
+    wait: float = DEFAULT_WAIT,
 ) -> LoadCheckResult:
     """Load exactly ``mods`` with :func:`check_load`, away from the player's files.
 
@@ -203,7 +205,7 @@ def load_separately(
     if run_dir.is_relative_to(player_dir.resolve()):
         raise ValueError(f"the output folder cannot be inside the CK3 user folder: {run_dir}")
     # Until the player's files are compared: another program could change them.
-    with game_turn():
+    with game_turn(wait=wait):
         return _load(run_dir, player_dir, mods, disabled_dlcs, timeout)
 
 

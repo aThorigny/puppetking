@@ -17,6 +17,7 @@ from typing import TextIO
 
 from .error_baseline import Comparison, compare, read_baseline, write_baseline
 from .error_groups import ErrorGroup, group_errors, signature, without_time
+from .game_queue import DEFAULT_WAIT, EXIT_BUSY, WAIT_HELP, wait_argument
 from .mod_search import Trial, find_smallest_group
 from .mod_trials import (
     Journal,
@@ -96,6 +97,7 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
         metavar="SECONDS",
         help="close the game if it is still loading after that long (default: %(default)s)",
     )
+    _add_wait(errors)
 
     find = subparsers.add_parser(
         "find-mod",
@@ -148,19 +150,29 @@ def add_commands(subparsers: argparse._SubParsersAction) -> None:
         metavar="SECONDS",
         help="close the game if it is still loading after that long (default: %(default)s)",
     )
+    _add_wait(find)
+
+
+def _add_wait(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--wait", type=wait_argument, default=DEFAULT_WAIT, metavar="MINUTES", help=WAIT_HELP
+    )
 
 
 def run_command(
     args: argparse.Namespace, out: TextIO | None = None, err: TextIO | None = None
 ) -> int:
     """Run a command of this module and return its exit code."""
-    from .game import PilotError
+    from .game import GameBusy, PilotError
 
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     try:
         run = _run_find_mod if args.command == "find-mod" else _run_errors
         return run(args, out, err)
+    except GameBusy as exc:
+        err.write(f"error: {exc}\n")
+        return EXIT_BUSY
     except (CommandError, PilotError, PlayerFilesChanged, OSError, ValueError) as exc:
         err.write(f"error: {exc}\n")
     except KeyboardInterrupt:
@@ -280,6 +292,7 @@ def _run_errors(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             mods=mods,
             disabled_dlcs=disabled_dlcs,
             timeout=args.timeout,
+            wait=args.wait,
         )
     except LoadTimeout as exc:
         raise CommandError(f"{exc} (logs in {run_dir})") from exc
@@ -442,6 +455,7 @@ def _run_find_mod(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         disabled_dlcs=disabled_dlcs,
         next_folder=next_run_folder,
         timeout=args.timeout,
+        wait=args.wait,
         error=args.error,
         on_start=on_start,
         on_end=on_end,

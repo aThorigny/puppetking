@@ -1338,6 +1338,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     group.addoption(
+        "--ck3-wait",
+        type=game_queue.wait_argument,
+        default=game_queue.DEFAULT_WAIT,
+        metavar="MINUTES",
+        help=game_queue.WAIT_HELP,
+    )
+    group.addoption(
         "--ck3-output",
         default="puppetking-results",
         help=(
@@ -1912,6 +1919,9 @@ def game(
     scancode = pytestconfig.getoption("--ck3-console-scancode")
     if scancode != DEFAULT_CONSOLE_SCANCODE:
         extra["console_scancode"] = scancode
+    wait = pytestconfig.getoption("--ck3-wait")
+    if wait != game_queue.DEFAULT_WAIT:
+        extra["wait"] = wait
     _check_mod_files(pytestconfig, state, state.mods, ck3_user_dir, tuple(ck3_options))
     try:
         running = Game.launch(

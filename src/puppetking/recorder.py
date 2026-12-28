@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, TextIO
 from . import __version__, dates
 from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .debug_log import LogTimeout
+from .game_queue import DEFAULT_WAIT, EXIT_BUSY
 from .recording import (
     HistoryFollower,
     Item,
@@ -315,13 +316,15 @@ def record(
     overwrite: bool = False,
     user_dir: str | Path | None = None,
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    wait: float = DEFAULT_WAIT,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
     """Launch the game, record the typed commands until Ctrl+C, and write ``target``.
 
     Returns ``0`` when the file was written, ``1`` when nothing usable was recorded or
-    the game did not start or close cleanly, and ``2`` when nothing was launched.
+    the game did not start or close cleanly, and ``2`` when nothing was launched, or ``3``
+    when that is because the game was still in use after ``wait`` seconds.
     """
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -331,7 +334,7 @@ def record(
         err.write(f"{refusal}\nThe game was not launched.\n")
         return EXIT_REFUSED
 
-    from .game import PilotError, game_turn, launch_user_dir
+    from .game import GameBusy, PilotError, game_turn, launch_user_dir
 
     try:
         folder_in_use, _ = launch_user_dir(user_dir, options)
@@ -347,12 +350,13 @@ def record(
         # Before reading console_history.txt, which another program could still be changing.
         turn = game_turn(
             f"puppetking record (save {Path(save.strip()).name})",
+            wait=wait,
             user_dir=user_dir,
             options=options,
         )
     except PilotError as exc:
         err.write(f"{exc}\n")
-        return EXIT_REFUSED
+        return EXIT_BUSY if isinstance(exc, GameBusy) else EXIT_REFUSED
     with turn:
         return _record(
             path,

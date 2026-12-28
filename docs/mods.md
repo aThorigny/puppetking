@@ -181,6 +181,7 @@ Number of launches in simulations (500 random draws each, median, all checks inc
 | `--always-load mod/x.mod` | Keep a mod loaded in every launch |
 | `--without mod/x.mod` | Leave a mod out, for example one already found |
 | `--timeout SECONDS` | Close the game if it is still loading after that long (default: 600) |
+| `--wait MINUTES` | How long to wait while another program or you use the game (default: 60), see [Sharing the Game](queue.md) |
 | `--output FOLDER` | Where the journal, the result, and the logs go (default: `puppetking-results/find-mod`) |
 
 - **Stopping and going on**: press `Ctrl+C`, then run the same command later. Launches already done are not done again, unless a mod, the mod list, or the game changed: then a new search starts.

@@ -33,6 +33,10 @@ expect = [{ character = "player", field = "gold", change_from = "before", equals
 FAILING = PASSING.replace("equals = 100 }", "equals = 50 }")
 
 
+class GameBusy(RuntimeError):
+    pass
+
+
 class Launcher:
     """Stands for the ``Game`` class: keeps the launched games."""
 
@@ -45,7 +49,7 @@ class Launcher:
         self.fail_on: dict[str, BaseException] = {}
         self.exit_code: int | None = None
 
-    def launch(self, save, *, output, ai, mods, options, series, user_dir, console_scancode):
+    def launch(self, save, *, output, ai, mods, options, series, user_dir, console_scancode, wait):
         self.launches.append(
             {
                 "save": save,
@@ -55,6 +59,7 @@ class Launcher:
                 "options": options,
                 "user_dir": user_dir,
                 "console_scancode": console_scancode,
+                "wait": wait,
             }
         )
         assert series.current_scenario is not None
@@ -88,6 +93,7 @@ def launcher(tmp_path, monkeypatch) -> Launcher:
     module = types.ModuleType("puppetking.game")
     module.Game = fake
     module.PilotError = UserFolderError
+    module.GameBusy = GameBusy
     module.launch_user_dir = lambda wanted, options: choose_user_folder(
         wanted, options, find=lambda: user_dir, default=lambda: user_dir
     )
@@ -124,6 +130,7 @@ def test_a_passing_scenario(launcher, tmp_path):
             "options": ("-debug_mode",),
             "user_dir": None,
             "console_scancode": 0x29,
+            "wait": 3600.0,
         }
     ]
     assert launcher.games[0].closed == 1
@@ -244,6 +251,31 @@ def test_launch_failure_stops_the_run(launcher):
     assert "Launch error: RuntimeError: CK3 is already running" in report
 
 
+def test_a_game_still_in_use_is_not_a_failure(launcher):
+    launcher.launch_error = GameBusy("not free after 60 min")
+    code, out, _ = _run(_write("a", PASSING), _write("b", PASSING))
+    assert code == 3
+    assert "NOT RUN Gold event: the game did not start: not free after 60 min" in out
+    assert out.endswith("0 passed, 0 failed, 2 not run\n")
+    assert len(launcher.launches) == 1
+
+
+def test_a_failure_before_a_game_in_use_is_still_a_failure(launcher, monkeypatch):
+    launch = launcher.launch
+
+    def busy_after_one(save, **kwargs):
+        launcher.launch_error = GameBusy("in use") if launcher.launches else None
+        return launch(save, **kwargs)
+
+    monkeypatch.setattr(launcher, "launch", busy_after_one)
+    launcher.fail_on = {"advance": RuntimeError("no")}
+    code, out, _ = _run(
+        _write("a", 'save = "start"\n[[step]]\nadvance = 1\n'), _write("b", PASSING)
+    )
+    assert code == 1
+    assert out.endswith("0 passed, 1 failed, 1 not run\n")
+
+
 def test_close_failure_stops_the_run(launcher):
     launcher.close_error = RuntimeError("player files not restored")
     code, out, _ = _run(_write("a", PASSING), _write("b", PASSING))
@@ -276,7 +308,7 @@ def test_command_line(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "run_files", fake_run_files)
     command = "run a.ck3test.toml b --save s --option=-x --no-failure-save --check --output o"
-    command += " --user-dir u --console-scancode 43 --tiger-baseline r --tiger-stop"
+    command += " --user-dir u --console-scancode 43 --wait 1.5 --tiger-baseline r --tiger-stop"
     assert main.main(command.split()) == 7
     assert seen == {
         "paths": ["a.ck3test.toml", "b"],
@@ -288,6 +320,7 @@ def test_command_line(monkeypatch, capsys):
         "failure_save": False,
         "user_dir": "u",
         "console_scancode": 43,
+        "wait": 90.0,
         "tiger": True,
         "tiger_baseline": "r",
         "tiger_stop": True,

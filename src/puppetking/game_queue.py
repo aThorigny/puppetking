@@ -16,7 +16,9 @@ This module knows nothing about Windows: the caller says how to look for a runni
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import os
 import sys
 import threading
@@ -47,6 +49,12 @@ OPEN_POLL_SECONDS = 5.0
 REMIND_SECONDS = 300.0
 #: After a game opened by the player was closed: time for them to start it again.
 CALM_SECONDS = 120.0
+#: Exit code of the commands that gave up waiting: nothing was launched, nothing failed.
+EXIT_BUSY = 3
+WAIT_HELP = (
+    "how long to wait while another program or you use the game, 0 to give up at once "
+    f"(default: {DEFAULT_WAIT / 60:.0f})"
+)
 #: Windows may list a game for some time after its end.
 CLOSING_SECONDS = 60.0
 #: A waiting program that gave no sign for this long is passed by the next one. Selecting text
@@ -62,6 +70,17 @@ _STATES = (WAITING, PLAYING, RESERVED)
 _now = time.time
 _clock = time.monotonic
 _sleep = time.sleep
+
+
+def wait_argument(text: str) -> float:
+    """Type of the command-line options: minutes, returned in seconds."""
+    try:
+        minutes = float(text)
+    except ValueError:
+        minutes = math.nan
+    if not 0 <= minutes < math.inf:
+        raise argparse.ArgumentTypeError(f"expected minutes, 0 or more, got {text!r}")
+    return minutes * 60
 
 
 class GameInUse(Exception):

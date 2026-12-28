@@ -17,6 +17,7 @@ The game is free: going on.
 - A line is printed when something changes, and every 5 minutes otherwise.
 - The time left comes from the [timing journal](timing.md): it is known for a series that has already passed once, and "not known" otherwise.
 - After one hour, the program gives up with `GameBusy`, and nothing was launched or changed. The time during which the computer sleeps does not count. In Python, `Game.launch(..., wait=600)` waits 10 minutes, and `wait=0` does not wait.
+- The commands take `--wait MINUTES`, and pytest takes `--ck3-wait MINUTES`; `0` does not wait. A command that gave up returns the exit code `3`, so that a script can tell a game in use from a failed test. With pytest, the tests that need the game are in error, as for any launch that failed.
 - A mistake that would refuse the launch, such as an unknown save, is reported at once and not after the wait.
 - The time spent waiting is left out of the durations in the journal, the estimates, and the reports.
 

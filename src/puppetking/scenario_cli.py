@@ -58,6 +58,10 @@ class _NotPassed(Exception):
 class _Stop(Exception):
     """The game did not start or did not close: do not launch the next scenarios."""
 
+    def __init__(self, *, busy: bool = False) -> None:
+        super().__init__()
+        self.busy = busy  # another program or the player was still using the game
+
 
 def find_files(paths: Sequence[str | Path]) -> list[Path]:
     """Scenario files among ``paths``; a folder stands for all the files inside it.
@@ -120,6 +124,7 @@ def run_files(
     failure_save: bool = True,
     user_dir: str | Path | None = None,
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    wait: float = game_queue.DEFAULT_WAIT,
     tiger: bool = True,
     tiger_baseline: str | Path | None = None,
     tiger_stop: bool = False,
@@ -130,6 +135,7 @@ def run_files(
 
     Returns ``0`` when every scenario passed (or, with ``check_only``, is valid), ``1``
     when one failed, or ``2`` when a file was refused, in which case nothing was launched.
+    Returns ``3`` when none failed, but the game was still in use after ``wait`` seconds.
 
     Before the first launch, ck3-tiger checks the mods of all the scenarios if it is installed
     and ``tiger`` is true. ``tiger_baseline`` is a record of known remarks. With
@@ -200,6 +206,7 @@ def run_files(
     names = _unique([scenario.name for scenario in scenarios])
     folders = _unique([_folder_name(scenario) for scenario in scenarios])
     passed = done = 0
+    busy = False
     with Series(
         series_name, scenarios=names, output=root, printer=lambda line: _write_line(out, line)
     ) as series:
@@ -212,6 +219,7 @@ def run_files(
                 out,
                 user_dir,
                 console_scancode,
+                wait,
                 check.only(scenario.mods) if check is not None and scenario.mods else None,
             )
             try:
@@ -220,8 +228,11 @@ def run_files(
                 passed += 1
             except _NotPassed:
                 pass
-            except _Stop:
-                done += 1
+            except _Stop as stop:
+                if stop.busy:
+                    busy = passed == done
+                else:
+                    done += 1
                 break
             done += 1
     not_run = len(scenarios) - done
@@ -229,6 +240,8 @@ def run_files(
     if not_run:
         summary += f", {not_run} not run"
     _write_line(out, summary)
+    if busy:
+        return game_queue.EXIT_BUSY
     return 0 if passed == len(scenarios) else EXIT_FAILED
 
 
@@ -303,6 +316,7 @@ class _Runner:
         out: TextIO,
         user_dir: str | Path | None,
         console_scancode: int,
+        wait: float,
         tiger: TigerCheck | None,
     ) -> None:
         self.scenario = scenario
@@ -312,6 +326,7 @@ class _Runner:
         self.options = tuple(options)
         self.user_dir = user_dir
         self.console_scancode = console_scancode
+        self.wait = wait
         self.info = RunInfo(
             puppetking_version=__version__,
             save=save,
@@ -323,6 +338,8 @@ class _Runner:
 
     def run(self, game_class: type[Game], series: Series, *, failure_save: bool) -> None:
         """Run the scenario. Raises ``_NotPassed`` or ``_Stop`` when it did not pass."""
+        from .game import GameBusy
+
         started = time.monotonic() - game_queue.waited()
         self.info.started_at = datetime.now().astimezone()
         self.info.series = series.name
@@ -337,12 +354,17 @@ class _Runner:
                     series=series,
                     user_dir=self.user_dir,
                     console_scancode=self.console_scancode,
+                    wait=self.wait,
                 )
             except Exception as exc:
                 self.info.launch_error = f"{type(exc).__name__}: {exc}"
                 self.info.guardian_unavailable = "the game did not start"
-                _write_line(self.out, f"FAILED {self.scenario.name}: the game did not start: {exc}")
-                raise _Stop from exc
+                busy = isinstance(exc, GameBusy)
+                state = "NOT RUN" if busy else "FAILED"
+                _write_line(
+                    self.out, f"{state} {self.scenario.name}: the game did not start: {exc}"
+                )
+                raise _Stop(busy=busy) from exc
             result = self._play(game, failure_save)
         finally:
             # Without the wait for other programs.
