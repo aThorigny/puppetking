@@ -34,7 +34,7 @@ _STORE_ERROR = "Could not find item in store backend"
 #     [12:53:04][E][...]: Error: "warning_icon! X Missing DLCs:!
 #     indent_newline:2 • Coronations!
 #     indent_newline:2 • Wards & Wardens!: }, near line: 546" in file: "" near line: 546
-_MISSING_TITLE = re.compile(r'"warning_icon! X ([^"!]*?)\s*:?\s*!\s*$')
+_MISSING_TITLE = re.compile(r'"warning_icon! X ([^"!]*)!\s*$')
 _MISSING_NAME = re.compile(r"\s*indent_newline:\d+ • ([^!]+)!")
 _CONTROL = re.compile(r"[\x00-\x1f]")
 _NAMES_SHOWN = 5
@@ -87,7 +87,8 @@ def missing_items(error_lines: Iterable[str]) -> dict[str, list[str]]:
     for raw in error_lines:
         line = _CONTROL.sub("", raw)
         if title := _MISSING_TITLE.search(line):
-            names = found.setdefault(title[1], [])
+            label = title[1].rstrip().removesuffix(":").rstrip()
+            names = found.setdefault(label, [])
         elif names is not None:
             if not (name := _MISSING_NAME.match(line)):
                 names = None

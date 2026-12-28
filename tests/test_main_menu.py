@@ -135,6 +135,12 @@ def test_missing_items_are_read_from_error_log():
     }
 
 
+@pytest.mark.parametrize("end", [":!", " : !", "!", ":\t! "])
+def test_the_title_ends_before_its_colon(end):
+    lines = [f'Error: "warning_icon! X Missing DLCs{end}', "indent_newline:2 • Coronations!"]
+    assert main_menu.missing_items(lines) == {"Missing DLCs": ["Coronations"]}
+
+
 def test_missing_items_do_not_depend_on_the_language():
     lines = [MISSING[1].replace("Missing DLCs:", "DLC manquants :"), MISSING[2]]
     assert main_menu.missing_items(lines) == {"DLC manquants": ["Coronations"]}
