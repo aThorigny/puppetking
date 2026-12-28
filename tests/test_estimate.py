@@ -208,7 +208,22 @@ def test_lower_bound_when_a_scenario_was_never_measured():
 def test_nothing_measured():
     result = estimate_series([], "bench", ["c1"])
     assert result.known is False
-    assert result.message == "no estimate for bench (never measured)"
+    assert result.message == "not known yet (needs a passed run)"
+
+
+def test_not_known_yet_after_a_run_whose_only_scenario_failed():
+    records = [_scenario("bench", "r1", "c1", 90, outcome="failed"), _series("bench", "r1", 90)]
+    result = estimate_series(records, "bench", ["c1"])
+    assert result.overhead == 0
+    assert result.known is False
+    assert result.message == "not known yet (needs a passed run)"
+    assert result.lines()[-1] == "total: not known yet (needs a passed run)"
+
+
+def test_series_without_scenarios_is_known_from_its_own_duration():
+    result = estimate_series([_series("bench", "r1", 90)], "bench")
+    assert result.known is True
+    assert result.message == "about 2 min"
 
 
 def test_default_scenarios_come_from_last_run():

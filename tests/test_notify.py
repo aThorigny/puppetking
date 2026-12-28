@@ -140,7 +140,7 @@ def test_events_for_a_passing_series(tmp_path, clock):
         ("series_end", None),
     ]
     assert all(e.series == "bench" and e.run == "20261217-100005" for e in events)
-    assert events[0].data["estimate"] == "no estimate for bench (never measured)"
+    assert events[0].data["estimate"] == "not known yet (needs a passed run)"
     assert events[0].data["scenarios"] == 2
     assert events[1].data == {"outcome": "passed", "seconds": 10.0}
     assert events[3].data == {"outcome": "passed", "seconds": 30.0, "done": 2, "failed": 0}

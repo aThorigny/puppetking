@@ -83,7 +83,7 @@ class SeriesEstimate:
     ``seconds`` is the sum of the known scenario medians plus ``overhead``
     (median time spent outside scenarios in past runs, when known). When any
     scenario has no measurement, ``lower_bound`` is true and ``seconds`` is
-    only a minimum.
+    only a minimum. When none has one, ``known`` is false.
     """
 
     series: str
@@ -94,14 +94,20 @@ class SeriesEstimate:
 
     @property
     def known(self) -> bool:
-        """True when at least one duration was measured."""
-        return any(s.seconds is not None for s in self.scenarios) or self.overhead is not None
+        """True when a scenario was measured, or the series itself if it has no scenario.
+
+        The time outside scenarios alone says nothing: it can be known, and be 0 s, after a
+        run whose only scenario failed.
+        """
+        if self.scenarios:
+            return any(s.seconds is not None for s in self.scenarios)
+        return self.overhead is not None
 
     @property
     def message(self) -> str:
         """One-line summary of the total, for example ``about 54 min``."""
         if not self.known:
-            return f"no estimate for {self.series} (never measured)"
+            return "not known yet (needs a passed run)"
         prefix = "at least" if self.lower_bound else "about"
         return f"{prefix} {format_duration(self.seconds)}"
 

@@ -74,7 +74,7 @@ total: about 42 min
 ```
 
 - Each scenario uses the **median** of its last 5 passed runs in the same series, so one slow run (a Windows update, another program) does not skew the estimate. Failed and interrupted runs are ignored. Two series that use the same scenario name never share measurements.
-- 3 runs or more: "median of the last N runs"; 1 or 2 runs: "rough estimate"; none: "no estimate for NAME (never measured)". Nothing is made up: when any scenario was never measured, the total reads "at least ...".
+- 3 runs or more: "median of the last N runs"; 1 or 2 runs: "rough estimate"; none: "no estimate for NAME (never measured)". Nothing is made up: when any scenario was never measured, the total reads "at least ...", and "not known yet" when none of them was.
 - The time spent outside scenarios in past runs (for example one shared launch) is added when it is known.
 - Without `--scenario`, the scenarios of the last recorded run of the series are used. Repeat `--scenario NAME` to choose them. `--journal PATH` reads another journal.
 

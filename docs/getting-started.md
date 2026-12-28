@@ -212,7 +212,7 @@ FAILED First test of My Mod
     1. errors of the mods: expected none, got 1 error(s) in error.log: ... "Unknown effect: add_goldd, near line: 7" in file: "events/my_events.txt" near line: 7
 ```
 
-Correct the file, then type the same `run` command again. A mistake made while loading is shown under both steps.
+Correct the file, then type the same `run` command again. A mistake made while loading fails step 1 only: step 2 fails for the errors that came after it.
 
 `FAILED` with another message is not always about your mod: see [When It Does Not Work](#when-it-does-not-work).
 

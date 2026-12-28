@@ -239,7 +239,7 @@ def test_eta_without_measurements_is_null(tmp_path, clock):
         assert data["eta_s"] is None
         assert data["eta_basis"] is None
     assert lines[0].startswith(
-        "[bench] estimated duration: no estimate for bench (never measured). "
+        "[bench] estimated duration: not known yet (needs a passed run). "
         "Progress milestones are off"
     )
     assert lines[1:] == ["[1/1 c1] observe"]
