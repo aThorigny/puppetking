@@ -21,7 +21,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,7 @@ from puppetking.report import (
 )
 from puppetking.trace import TraceCommand, TraceStep
 
-_SCRIPTS = ("texts.js", "list.js", "replay.js", "slideshow.js", "main.js")
+_SCRIPTS = ("texts.js", "common.js", "list.js", "replay.js", "slideshow.js", "main.js")
 _ERROR_LINES_MAX = 50
 _TEXT_MAX = 4000
 
@@ -391,10 +391,10 @@ def _source_hash(source: str) -> str:
     return f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
 
 
-def render_html(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
-    """Render the HTML report for a Puppet King test run."""
-    style = _page_file("style.css")
-    script = '"use strict";\n{\n' + "\n".join(_page_file(name) for name in _SCRIPTS) + "}\n"
+def render_page(page: str, styles: Sequence[str], scripts: Sequence[str], data: object) -> str:
+    """Put its style, script, logo and data inside a page of ``report_page``."""
+    style = "".join(_page_file(name) for name in styles)
+    script = '"use strict";\n{\n' + "\n".join(_page_file(name) for name in scripts) + "}\n"
     policy = "; ".join(
         (
             "default-src 'none'",
@@ -408,11 +408,17 @@ def render_html(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
     parts = {
         "CSP": policy,
         "STYLE": style,
+        "LOGO": _page_file("logo.svg").rstrip(),
         "SCRIPT": script,
-        "DATA": _embed_json(report_data(run, tests, output_dir)),
+        "DATA": _embed_json(data),
     }
     # One pass: a "{{...}}" inside the data is never replaced.
-    return re.sub(r"\{\{([A-Z]+)\}\}", lambda match: parts[match[1]], _page_file("page.html"))
+    return re.sub(r"\{\{([A-Z]+)\}\}", lambda match: parts[match[1]], _page_file(page))
+
+
+def render_html(run: RunInfo, tests: list[TestRecord], output_dir: Path) -> str:
+    """Render the HTML report for a Puppet King test run."""
+    return render_page("page.html", ("style.css",), _SCRIPTS, report_data(run, tests, output_dir))
 
 
 def write_html_report(path: Path, run: RunInfo, tests: list[TestRecord]) -> Path:

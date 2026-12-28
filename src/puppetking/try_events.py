@@ -288,7 +288,7 @@ def _with_count(error: dict[str, Any]) -> str:
 
 
 class _Files:
-    """The two files of a run, written again after each event."""
+    """The three files of a run, written again after each event."""
 
     def __init__(self, folder: Path, say: Callable[[str], None]) -> None:
         self.folder = folder
@@ -302,13 +302,18 @@ class _Files:
     @property
     def main(self) -> Path:
         """The file to open first."""
-        return self.path("md")
+        return self.path("html")
 
     def write(self, results: Results) -> None:
+        from .events_page import render_events_page
         from .report_html import _cleaner
 
         data = results.as_dict(_cleaner(self.folder))
-        texts = {"json": json.dumps(data, indent=1) + "\n", "md": format_markdown(data)}
+        texts = {
+            "json": json.dumps(data, indent=1) + "\n",
+            "md": format_markdown(data),
+            "html": render_events_page(data),
+        }
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             for suffix, text in texts.items():

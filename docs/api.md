@@ -1839,7 +1839,7 @@ List the events of a mod from its files, without launching the game: identifier,
 python -m puppetking try-events --mod MOD --save NAME [--only NAME ...] [--always-load MOD ...] [--no-captures] [--output FOLDER] [--option=OPTION ...] [--user-dir FOLDER] [--console-scancode CODE] [--wait MINUTES]
 ```
 
-Launch the game, fire every event of a mod once, keep an image of each window, close it, and write the results, without saying whether an event is good or broken. Borrows the mouse for a moment to close each window; needs the screen extra and the game in English. Returns `0` when the run went to its end whatever the errors, `1` when it stopped before, `2` when it was refused and nothing was launched, `3` when the game was still in use after `--wait`, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. See [Looking at the Window of Every Event](mods.md#looking-at-the-window-of-every-event).
+Launch the game, fire every event of a mod once, keep an image of each window, close it, and write a page with all of them, without saying whether an event is good or broken. Borrows the mouse for a moment to close each window; needs the screen extra and the game in English. Returns `0` when the run went to its end whatever the errors, `1` when it stopped before, `2` when it was refused and nothing was launched, `3` when the game was still in use after `--wait`, or `130` after Ctrl+C; the game is closed and the player files are restored in every case. See [Looking at the Window of Every Event](mods.md#looking-at-the-window-of-every-event).
 
 ```bash
 python -m puppetking tiger --mod MOD [--mod MOD ...] [--baseline FILE | --save-baseline FILE] [--overwrite] [--all] [--timeout SECONDS] [--user-dir FOLDER]
