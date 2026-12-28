@@ -52,7 +52,7 @@ Reloading took 36 to 72 s each time it was measured ([Measured Game Facts](measu
 
 Each reload borrows the mouse several times and needs the `screen` extra and the English user interface: see [What Reloading Needs](pytest.md#what-reloading-needs). Run long experiments when you do not use the computer; if you do need the mouse, see [When You Use the Mouse](#when-you-use-the-mouse).
 
-With the AI on, event windows for the played character can block a long advance ([Measured Game Facts](measured-facts.md)). Such a run is recorded as failed.
+With the AI on, event windows for the played character can block a long advance ([Measured Game Facts](measured-facts.md)). Such a run is recorded as failed. It does not always happen: on CK3 1.21.2, two advances of 360 days reached the end with an event window open, and the reload after each of them worked `[T]`.
 
 ## Reading the Result
 
@@ -118,7 +118,7 @@ If the game does replay the same chance:
 - `repeat=2` is enough: the second run only confirms the replay;
 - the difference shown is real for that one history, but nothing says how much of it is due to chance;
 - compare the arms from **several starting saves**, one experiment per save;
-- `vary_start=1` prepares each new round one day later. It shows whether the difference holds on other days, but it does **not** create independent runs: an arm that changes nothing follows the same history, read a few days later. One extra run checks whether the game replays the same chance, and the notes give the range of the difference over the start days. If that check run fails, nothing tells copies from measurements, so the result is `replay not checked, no conclusion`.
+- `vary_start=1` prepares each new round one day later. It shows whether the difference holds on other days, but it does **not** create independent runs: an arm that changes nothing follows the same history, read a few days later. One extra run checks whether the game replays the same chance, and the notes give the range of the difference over the start days. Measured on CK3 1.21.2 with the AI off: 100 gold against nothing gave a difference of exactly 100 on each of 5 start days `[T]`. If that check run fails, nothing tells copies from measurements, so the result is `replay not checked, no conclusion`.
 
 ## When You Use the Mouse
 
