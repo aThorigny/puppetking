@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import types
+from contextlib import contextmanager
 
 import pytest
 from scenario_fakes import fixture_save
@@ -114,6 +115,8 @@ class Session:
         self.launches: list[dict] = []
         self.launch_error: Exception | None = None
         self.launch_probe = False
+        self.turn_error: Exception | None = None
+        self.turns: list[str] = []
         self.actions: list = []
         self.live: list[str] = []
         self.clock = 0.0
@@ -122,6 +125,7 @@ class Session:
         module.PilotError = PilotError
         module.launch_user_dir = self.launch_user_dir
         module.save_date = self.read_date
+        module.game_turn = self.game_turn
         monkeypatch.setitem(sys.modules, "puppetking.game", module)
         monkeypatch.setattr(recorder.time, "sleep", self.sleep)
         monkeypatch.setattr(recorder.time, "monotonic", lambda: self.clock)
@@ -132,6 +136,14 @@ class Session:
             return choose_user_folder(wanted, options, find=lambda: usual, default=lambda: usual)
         except UserFolderError as exc:
             raise PilotError(str(exc)) from None
+
+    @contextmanager
+    def game_turn(self, what, **kwargs):
+        if self.turn_error is not None:
+            raise self.turn_error
+        self.turns.append(what)
+        yield
+        self.turns.append("released")
 
     @staticmethod
     def read_date(path) -> str:

@@ -34,7 +34,9 @@ from typing import TYPE_CHECKING, Any, NoReturn, Self
 from . import (
     console_rules,
     dates,
+    game_queue,
     keys,
+    leftovers,
     main_menu,
     mod_refresh,
     output_files,
@@ -43,13 +45,14 @@ from . import (
 )
 from .console_key import check_console_scancode
 from .debug_log import DebugLog, LogSilent, LogTimeout
-from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since
+from .guardian import AlreadyRestored, Guardian, Report, RestoreBusy, played_since, same_folder
 from .leftovers import LeftoverFiles, refuse
 from .measured_versions import describe_version
 from .mods import ModDescriptorError
 from .console_rules import can_be_typed
 from .starting_save import (
     SaveRefused,
+    StartingSave,
     check_starting_save,
     header_date,
     missing_save,
@@ -144,6 +147,17 @@ _PDX_LANGUAGE_RE = re.compile(r'"language"\s*=\s*\{[^{}]*?\bvalue\s*=\s*"([^"]+)
 
 class PilotError(RuntimeError):
     """Raised when an automation step fails or a safety check refuses an operation."""
+
+
+class GameBusy(PilotError):
+    """Raised when the game was not free in time: nothing was launched or changed.
+
+    ``queue`` tells who has the game and who waits, as ``python -m puppetking queue --json``.
+    """
+
+    def __init__(self, message: str, queue: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.queue: dict[str, Any] = {} if queue is None else queue
 
 
 class WaitTimeout(PilotError, AssertionError):
@@ -378,6 +392,8 @@ def _listed_games(program: str = "ck3.exe", name: str = "Crusader Kings III") ->
         stdin=subprocess.DEVNULL,
         text=True,
         errors="replace",
+        # Asked again and again while a program waits: no window may flash over the game.
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0:
         reason = " ".join((result.stderr or "").split()) or "no message"
@@ -477,12 +493,107 @@ def refuse_leftovers(user_dir: Path) -> None:
         raise PilotError(str(exc)) from None
 
 
+def being_put_back(user_dir: Path | None = None) -> str | None:
+    """Return what to say while a process still puts back the files of an earlier run.
+
+    A process that restores after a sudden stop counts for every user folder: it gives up if a
+    game starts meanwhile.
+    """
+    me = os.getpid()
+    for item in leftovers.find().leftovers:
+        if item.process is None or item.record is None or item.process.pid == me:
+            continue
+        restores = item.process != item.record.session
+        if restores or (user_dir is not None and same_folder(item.record.user_dir, user_dir)):
+            return (
+                "closed, but the player files of an earlier run are not back yet: process "
+                f"{item.process.pid} looks after them. If this lasts, "
+                "'python -m puppetking doctor' says what to do"
+            )
+    return None
+
+
+def game_turn(
+    what: str | None = None,
+    *,
+    wait: float = game_queue.DEFAULT_WAIT,
+    user_dir: str | Path | None = None,
+    options: Iterable[str] = (),
+    series: Series | None = None,
+    say: Callable[[str], None] | None = None,
+    on_news: Callable[[game_queue.Waiting], None] = lambda news: None,
+    stop: Callable[[], bool] = lambda: False,
+    before_waiting: Callable[[], None] = lambda: None,
+) -> game_queue.Turn:
+    """Wait until no other program and no player uses the game, then keep it for this process.
+
+    ``Game.launch`` and ``check_load`` do it themselves. Call it to keep the game between
+    several launches, or to prepare something once the game is yours::
+
+        with game_turn("my long test"):
+            ...  # launches in here follow each other
+
+    ``wait`` is in seconds, one hour by default. Raises :class:`GameBusy` after that time, or
+    at once with ``0``. ``what`` is the name that the others see. See ``docs/queue.md``.
+    """
+    try:
+        folder = launch_user_dir(user_dir, options)[0]
+    except (PilotError, ValueError):
+        folder = None  # the launch will say it
+    seconds, at_least = (None, False) if series is None else series._turn_estimate()
+    try:
+        return game_queue.take(
+            what or game_queue.program_name(),
+            is_game_running=lambda: is_game_running(),
+            is_another_running=lambda pid: is_another_game_running(pid),
+            wait=wait,
+            not_ready=lambda: being_put_back(folder),
+            before_waiting=before_waiting,
+            say=series._print if say is None and series is not None else say,
+            on_news=on_news,
+            stop=stop,
+            expected=seconds,
+            at_least=at_least,
+        )
+    except game_queue.GameInUse as exc:
+        after = f" after {game_queue.format_duration(wait)}" if wait else ""
+        raise GameBusy(
+            f"{exc} It was not free{after}, so nothing was launched or changed. Try again later, "
+            "or wait longer. To see the queue: python -m puppetking queue",
+            exc.queue,
+        ) from None
+
+
 def _protect(guardian: Guardian, loaded_save: Path | None = None) -> None:
     """Back up the player files; ``PilotError`` when an earlier run is in the way."""
     try:
         guardian.protect(loaded_save)
     except (LeftoverFiles, RestoreBusy) as exc:
         raise PilotError(str(exc)) from exc
+
+
+def _check_start(
+    save: str, output: str | Path, user_dir: Path
+) -> tuple[Guardian, Path, StartingSave]:
+    """Check the save and the output folder of a launch; raise ``PilotError``."""
+    output_path = Path(output).resolve()
+    guardian = Guardian(user_dir, output_path / "_guardian_backup")
+    save_file = guardian.find_save(save)
+    if save_file is None:
+        raise PilotError(
+            f"the save {save!r} is not inside {guardian.saves_dir}: its backup could not be "
+            "restored after a sudden stop. Copy it there first"
+        )
+    if not save_file.is_file():
+        raise PilotError(missing_save(user_dir / "save games", save))
+    try:
+        starting = check_starting_save(save_file)
+    except SaveRefused as exc:
+        raise PilotError(str(exc)) from None
+    save_games_dir = guardian.saves_dir.resolve()
+    if output_path == save_games_dir or save_games_dir in output_path.parents:
+        raise PilotError(f"output directory cannot be inside 'save games': {output_path}")
+    return guardian, save_file, starting
 
 
 def _undo_launch(guardian: Guardian, exc: BaseException) -> bool:
@@ -581,6 +692,7 @@ class Game:
         self.report: Report | None = None
         # Restores the player files if this process is killed (see restore_watch)
         self._watcher: restore_watch.Watcher | None = None
+        self._turn: game_queue.Turn | None = None  # in the queue of the programs
         self.history: list[HistoryEntry] = []
         self.current_step: str | None = None
         self.current_step_path: tuple[str, ...] = ()
@@ -726,6 +838,7 @@ class Game:
         series: Series | None = None,
         cleanup: CleanupPolicy | None = None,
         user_dir: str | Path | None = None,
+        wait: float = game_queue.DEFAULT_WAIT,
     ) -> Game:
         """Launch CK3, load ``save`` (name inside ``save games`` without ``.ck3``), and wait.
 
@@ -748,6 +861,10 @@ class Game:
 
         It is refused too, with ``PilotError``, as long as an earlier run of the same user
         folder still has files to put back, even if its output folder was another one.
+
+        When another program or the player uses the game, the launch waits for its turn, up to
+        ``wait`` seconds, then raises :class:`GameBusy`: at once with ``0``. The turn ends when
+        :meth:`close` has restored the player files.
         """
         if mouse_policy not in mouse.POLICIES:
             raise ValueError(
@@ -756,6 +873,65 @@ class Game:
         check_console_scancode(console_scancode)
         options = tuple(options)
         refuse_two_folders(user_dir, options)
+
+        def check_now() -> None:
+            """Refuse before the wait what would be refused after it."""
+            find_exe()
+            folder, _ = launch_user_dir(user_dir, options)
+            if any(item.process is None for item in leftovers.find(folder).leftovers):
+                refuse_leftovers(folder)
+            if not Path(save).name.lower().startswith("autosave"):  # it can be changing now
+                _check_start(save, output, folder)
+
+        turn = game_turn(
+            f"{game_queue.program_name()} (save {Path(save).name})",
+            wait=wait,
+            user_dir=user_dir,
+            options=options,
+            series=series,
+            before_waiting=check_now,
+        )
+        try:
+            game = cls._launch_now(
+                save,
+                output=output,
+                ai=ai,
+                mods=mods,
+                options=options,
+                load_timeout=load_timeout,
+                mouse_policy=mouse_policy,
+                background=background,
+                console_scancode=console_scancode,
+                ocr_language=ocr_language,
+                series=series,
+                cleanup=cleanup,
+                user_dir=user_dir,
+            )
+        except BaseException:
+            turn.release()
+            raise
+        game._turn = turn
+        return game
+
+    @classmethod
+    def _launch_now(
+        cls,
+        save: str,
+        *,
+        output: str | Path,
+        ai: bool,
+        mods: tuple[str, ...],
+        options: tuple[str, ...],
+        load_timeout: float,
+        mouse_policy: str,
+        background: bool,
+        console_scancode: int,
+        ocr_language: str,
+        series: Series | None,
+        cleanup: CleanupPolicy | None,
+        user_dir: str | Path | None,
+    ) -> Game:
+        """Launch the game: its turn has come."""
         if is_game_running():
             raise PilotError(
                 "CK3 is already running: refusing to start a second instance "
@@ -765,25 +941,8 @@ class Game:
         user_dir, options = launch_user_dir(user_dir, options)
         refuse_leftovers(user_dir)  # before the checks that the stopped run could mislead
         output_path = Path(output).resolve()
-        guardian = Guardian(user_dir, output_path / "_guardian_backup")
-        save_file = guardian.find_save(save)
-        if save_file is None:
-            raise PilotError(
-                f"the save {save!r} is not inside {guardian.saves_dir}: its backup could not be "
-                "restored after a sudden stop. Copy it there first"
-            )
-        if not save_file.is_file():
-            raise PilotError(missing_save(user_dir / "save games", save))
-        try:
-            starting = check_starting_save(save_file)
-        except SaveRefused as exc:
-            raise PilotError(str(exc)) from None
+        guardian, save_file, starting = _check_start(save, output_path, user_dir)
         kind, initial_date = starting.kind, starting.date
-        save_games_dir = guardian.saves_dir.resolve()
-        if output_path == save_games_dir or save_games_dir in output_path.parents:
-            raise PilotError(
-                f"output directory cannot be inside 'save games': {output_path}"
-            )
         if cleanup is not None and cleanup.active:
             _clean_output(output_path, cleanup)
         total_bytes = sum(
@@ -860,6 +1019,7 @@ class Game:
         active_token: tuple[int, int | None, str, float] | None = None
         active_kind: str | None = None
         try:
+            game_queue.game_started(proc.pid)
             game._log(f"CK3 version: {describe_version(game.game_version)}")
             game._mods_hash = timing.mods_hash(mods)
             launch_id, launch_parent, launch_label, _ = game._begin(
@@ -2340,6 +2500,8 @@ class Game:
                 raise
         if self._watcher is not None:
             self._watcher.release()
+        if self._turn is not None:
+            self._turn.release()
         return self.report
 
     def _close(self) -> Report:

@@ -42,6 +42,7 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, P
     output = tmp_path / "out"
     monkeypatch.setattr(load_check_mod, "find_exe", lambda: exe)
     monkeypatch.setattr(game_mod, "default_user_dir", lambda: user_dir)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: False)  # for the queue
     monkeypatch.setattr(load_check_mod, "is_game_running", lambda: False)
     clock = [0.0]  # fake clock: sleeping advances it, so polling loops end at once
 

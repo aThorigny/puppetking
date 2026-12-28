@@ -34,7 +34,7 @@ from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import dates, timing
+from . import dates, game_queue, timing
 from .estimate import format_duration
 from .experiment_stats import (
     CLEAR,
@@ -588,6 +588,7 @@ def compare(
 
 
 _CONTINUE = "call again with the same path to continue"
+_CONTINUE_LAUNCHES = "call again with the same output folder to continue"
 _PAUSE_REASON = f"Pause was pressed; {_CONTINUE}"
 
 
@@ -671,7 +672,10 @@ def compare_launches(
         def launch_and_measure() -> _Measured:
             try:
                 game = launch[arm](run_folder)
-            except BaseException:
+            except BaseException as exc:
+                # By name: importing GameBusy would load the Windows-only modules.
+                if type(exc).__name__ == "GameBusy":  # says nothing about the arm
+                    raise _Stop(f"the game was not free: {exc}; {_CONTINUE_LAUNCHES}") from exc
                 if (run_folder / _BACKUP_FILE).exists():
                     unsafe.append(_unrestored((run_folder / _BACKUP_FILE).parent))
                 raise
@@ -832,11 +836,13 @@ def _record(
     round_index: int, arm: str, start_day: int, output: Path, action: Callable[[], _Measured]
 ) -> Run:
     """Call ``action`` and turn its result, or its error, into a run."""
-    started = timing._clock()
+    started = timing._clock() - game_queue.waited()
     measured = _Measured({}, None)
     error: str | None = None
     try:
         measured = action()
+    except _Stop:
+        raise
     except Exception as exc:  # noqa: BLE001  a failed run is a result: recorded and shown
         error = timing.clean_label(f"{type(exc).__name__}: {exc}", output)[:_ERROR_LIMIT]
     return Run(
@@ -845,7 +851,7 @@ def _record(
         values=measured.values,
         error=error,
         date=measured.date,
-        seconds=timing._clock() - started,
+        seconds=timing._clock() - game_queue.waited() - started,  # without the queue
         at=timing._now().isoformat(timespec="seconds"),
         start_day=start_day,
     )

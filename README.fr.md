@@ -165,6 +165,7 @@ Voir [`docs/scripts.md`](docs/scripts.md) pour lancer votre premier script, et [
 | **Comparer deux cas** sur plusieurs essais, par exemple avec et sans un événement, et mesurer la vitesse du jeu | `compare`, `compare_launches`, `measure_speed` | [Expériences](docs/experiments.md) |
 | Poser une question au jeu en cours, ou savoir **pourquoi un évènement ne se déclenche pas** | `game.is_true`, `game.value`, `game.explain` | [Questions au jeu](docs/live-questions.md) |
 | Connaître la durée d'une série, la suivre, être prévenu sur Discord | `python -m puppetking estimate --series NOM`, `python -m puppetking status DOSSIER` | [Chronométrage](docs/timing.md) |
+| **Partager le jeu** entre plusieurs scripts ou agents d'IA sur un même PC, et le réserver pour vous | `python -m puppetking queue`, `python -m puppetking queue reserve` | [File d'attente](docs/queue.md) |
 | Libérer la place prise par les anciens essais | `python -m puppetking clean DOSSIER --max-runs 5` (montre le plan, ne supprime rien) | [Espace disque](docs/disk-space.md) |
 | Écrire un test à partir des commandes que vous tapez dans le jeu *(expérimental)* | `python -m puppetking record my_test.ck3test.toml --save NOM` | [Enregistrement](docs/recording.md) |
 | Laisser un agent d'IA piloter une session de test *(expérimental)* | `pip install "puppetking[mcp]"`, puis ajoutez le serveur à votre client IA | [Serveur MCP](docs/mcp.md) |

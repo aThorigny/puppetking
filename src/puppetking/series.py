@@ -19,7 +19,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 
-from . import timing
+from . import game_queue, timing
 from .timing import Journal, StepRecord
 
 if TYPE_CHECKING:
@@ -110,8 +110,12 @@ class Series:
         self._done: int = 0
         self._failed: int = 0
         self._scenario_t0: float | None = None
+        self._scenario_waited: float = 0.0
         self._steps: list[dict[str, Any]] = []
         self._pid_started: float | None = None
+        #: One launch serves the whole series, not one scenario (pytest).
+        self._one_launch: bool = False
+        self._waited_before: float = 0.0  # for other programs, before the series
         from .stall import StallWatchdog
 
         self._watchdog = StallWatchdog(self._on_stall)
@@ -132,6 +136,7 @@ class Series:
         t0 = timing._clock()
         self.run = start.strftime("%Y%m%d-%H%M%S")
         self._t0 = t0
+        self._waited_before = game_queue.waited()
         self._start_progress()
         return self
 
@@ -145,6 +150,8 @@ class Series:
         self._closed = True
         self.current_scenario = None
         outcome = _outcome(exc_type)
+        # The time spent waiting for other programs is not part of the series.
+        t0 += game_queue.waited() - self._waited_before
         seconds = self._finish("series", self.name, t0, outcome)
         with self._lock:
             self._state = _FINAL_STATES[outcome]
@@ -184,10 +191,12 @@ class Series:
                 "nested scenarios are not allowed: finish the current scenario first"
             )
         t0 = timing._clock()
+        waited = game_queue.waited()
         with self._lock:
             self.current_scenario = checked
             self._index += 1
             self._scenario_t0 = t0
+            self._scenario_waited = waited
             self._clear_steps()
             self._write_status()
         outcome = "passed"
@@ -205,6 +214,7 @@ class Series:
                     self._done += 1
                 elif outcome == "failed":
                     self._failed += 1
+            t0 += game_queue.waited() - waited
             seconds = self._finish("scenario", checked, t0, outcome)
             with self._lock:
                 self._write_status()
@@ -249,6 +259,19 @@ class Series:
             },
         )
 
+    def _turn_estimate(self) -> tuple[float | None, bool]:
+        """Usual length of the launch to come, and whether it is only a minimum. Never raises."""
+        try:
+            if self.current_scenario is not None and not self._one_launch:
+                return self._scenario_estimate(self.current_scenario).seconds, False
+            estimate = self._estimate
+            if estimate is None or not estimate.known:
+                return None, False
+            return estimate.seconds, estimate.lower_bound
+        except Exception as exc:  # noqa: BLE001
+            self._report_progress_error(exc)
+            return None, False
+
     def _scenario_estimate(self, name: str) -> ScenarioEstimate:
         if self._estimate is not None:
             for item in self._estimate.scenarios:
@@ -273,7 +296,7 @@ class Series:
             else:
                 now = timing._clock()
                 started = self._scenario_t0 if self._scenario_t0 is not None else now
-                elapsed = now - started
+                elapsed = now - started - (game_queue.waited() - self._scenario_waited)
                 total += max(0.0, current.seconds - elapsed)
                 known.append(current)
         for name in remaining:

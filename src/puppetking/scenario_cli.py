@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from . import __version__
+from . import __version__, game_queue
 from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .extras import missing_screen_modules
 from .report import RunInfo, StepTiming, TestRecord, format_duration, write_report
@@ -323,7 +323,7 @@ class _Runner:
 
     def run(self, game_class: type[Game], series: Series, *, failure_save: bool) -> None:
         """Run the scenario. Raises ``_NotPassed`` or ``_Stop`` when it did not pass."""
-        started = time.monotonic()
+        started = time.monotonic() - game_queue.waited()
         self.info.started_at = datetime.now().astimezone()
         self.info.series = series.name
         try:
@@ -345,7 +345,8 @@ class _Runner:
                 raise _Stop from exc
             result = self._play(game, failure_save)
         finally:
-            self.info.total_seconds = time.monotonic() - started
+            # Without the wait for other programs.
+            self.info.total_seconds = time.monotonic() - game_queue.waited() - started
             self._write_report()
         if not result.ok:
             raise _NotPassed

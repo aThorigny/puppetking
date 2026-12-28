@@ -264,6 +264,8 @@ Compressing two saves of these sizes (22 December 2026, one run each, a game ope
 }
 ```
 
+- **Settings that the game changes by itself** (24 December 2026, CK3 1.21.2, Windows, one laptop, one case) `[T]`: a game opened without a save, then ended by force less than 30 s later, had rewritten `pdx_settings.txt`. The values of `hud_skin`, `map_table_style`, and `paper_map_style` were then `"DEFAULT"`, instead of `"default"`, `"map_table_style_western"`, and `"paper_map_style_western"`. Nobody had touched the settings.
+
 ## Not Yet Measured `[?]`
 
 The following behaviors are plausible or partially inferred, and remain to be measured in-game on a live session:

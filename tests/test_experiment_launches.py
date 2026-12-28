@@ -139,6 +139,18 @@ def test_a_failed_launch_that_left_a_backup_stops_the_experiment(run, launcher) 
     assert "run-001-1/_guardian_backup" in result.stopped
 
 
+def test_a_game_that_is_not_free_stops_the_experiment_without_a_failed_run(run) -> None:
+    class GameBusy(RuntimeError):
+        pass
+
+    def busy(folder: Path):
+        raise GameBusy("in use by another script")
+
+    result = run({"a": busy})
+    assert result.runs == []
+    assert "in use by another script" in result.stopped and "to continue" in result.stopped
+
+
 def test_a_refused_launch_is_only_a_failed_run(run) -> None:
     def refused(folder: Path):
         raise RuntimeError("CK3 is already running")

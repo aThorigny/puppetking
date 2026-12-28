@@ -39,6 +39,16 @@ def _own_app_data(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("appdata")))
 
 
+@pytest.fixture(autouse=True)
+def _never_wait_for_the_game(monkeypatch):
+    """A test that would wait for its turn in the queue fails at once."""
+
+    def refuse(seconds):
+        raise AssertionError("this test waits for the game: see game_queue")
+
+    monkeypatch.setattr("puppetking.game_queue._sleep", refuse)
+
+
 class FakeWatcher:
     """Stands for the process that restores the files after a sudden stop."""
 

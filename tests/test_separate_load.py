@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from puppetking import load_check, separate_load
+from puppetking import game, load_check, separate_load
 from puppetking.guardian import Report
 from puppetking.mods import ModDescriptorError
 from puppetking.separate_load import (
@@ -25,6 +25,11 @@ def _mod(player: Path, name: str, extra: str = "", path: str | None = None) -> N
     folder.mkdir(parents=True, exist_ok=True)
     text = f'version="1"\nname="{name.title()}"\n{extra}\npath="{path or f"mod/{name}"}"\n'
     (player / "mod" / f"{name}.mod").write_text(text, encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _game_is_free(monkeypatch):
+    monkeypatch.setattr(game, "is_game_running", lambda: False)
 
 
 def _tree(root: Path) -> dict[str, bytes]:

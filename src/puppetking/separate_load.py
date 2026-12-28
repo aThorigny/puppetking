@@ -197,11 +197,25 @@ def load_separately(
     ``run_dir`` must not exist: it receives ``error.log`` and ``debug.log``. The path of the
     temporary user folder is replaced with a label in the returned errors.
     """
-    from .load_check import check_load
+    from .game import game_turn
 
     run_dir, player_dir, mods = Path(run_dir).resolve(), Path(player_dir), tuple(mods)
     if run_dir.is_relative_to(player_dir.resolve()):
         raise ValueError(f"the output folder cannot be inside the CK3 user folder: {run_dir}")
+    # Until the player's files are compared: another program could change them.
+    with game_turn():
+        return _load(run_dir, player_dir, mods, disabled_dlcs, timeout)
+
+
+def _load(
+    run_dir: Path,
+    player_dir: Path,
+    mods: tuple[ModInfo, ...],
+    disabled_dlcs: Iterable[str],
+    timeout: float,
+) -> LoadCheckResult:
+    from .load_check import check_load
+
     before, log_before = _playset_bytes(player_dir), _log_stamp(player_dir)
     run_dir.mkdir(parents=True)
     user = run_dir / "user"

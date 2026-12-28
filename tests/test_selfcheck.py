@@ -314,7 +314,8 @@ def test_launch_failure(bench):
 
 def test_player_files_are_not_judged_while_a_game_is_open(bench, monkeypatch):
     bench.launch_error = game_mod.PilotError("CK3 is already running")
-    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    answers = iter([False])  # free when its turn comes, then open
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: next(answers, True))
     _, lines, _ = bench.run()
     assert _states(lines)["files"] == "not tried"
 
@@ -479,6 +480,16 @@ def test_another_user_folder_and_console_key(bench, monkeypatch, tmp_path):
     assert bench.launches[0]["console_scancode"] == 0x2B
     assert "campaign.ck3 (missing)" in lines["files"]  # that folder is the one compared
     assert "Jane" not in text
+
+
+def test_ctrl_c_while_another_program_plays(bench, monkeypatch):
+    def interrupted(*args, **options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(game_mod, "game_turn", interrupted)
+    code, _, text = bench.run()
+    assert code == 130 and "was not launched" in text
+    assert bench.launches == []
 
 
 def test_a_refused_user_folder_launches_nothing(bench, monkeypatch, tmp_path):
