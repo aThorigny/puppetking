@@ -68,6 +68,6 @@ Run `python -m puppetking doctor` to inspect your active Windows keyboard layout
 ## See Also
 
 - [Documentation Index](README.md)
-- [Getting Started](getting-started.md)
+- [Getting Started: The Console Does Not Open](getting-started.md#the-console-does-not-open)
 - [API Reference (`Game.launch`, `Game.shortcut`)](api.md#game)
 - [Measured Game Facts](measured-facts.md)

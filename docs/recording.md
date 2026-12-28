@@ -10,7 +10,7 @@ See also [Testing a Mod Without Writing Code](scenarios.md) (the file format), [
 
 ## Record
 
-1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](getting-started.md#which-saves-work)), and close the game.
+1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](saves.md#which-saves-work)), and close the game.
 2. Start the recording:
 
    ```bash

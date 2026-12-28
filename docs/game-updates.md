@@ -8,7 +8,7 @@ After an update, a failed test can come from Puppet King, from your mod, or from
 
 ## For Mod Authors
 
-The examples use the save `MyMod_Test_1066_09_15` and the mod `mod/my_mod.mod`: replace them with yours. Use a throwaway, non-Ironman save (see [Which Saves Work](getting-started.md#which-saves-work)), and close the game before each command. Run every command from the same folder, the one that holds your pytest configuration file: pytest writes the results files there.
+The examples use the save `MyMod_Test_1066_09_15` and the mod `mod/my_mod.mod`: replace them with yours. Use a throwaway, non-Ironman save (see [Which Saves Work](saves.md#which-saves-work)), and close the game before each command. Run every command from the same folder, the one that holds your pytest configuration file: pytest writes the results files there.
 
 ### Before the Update
 
@@ -40,7 +40,7 @@ Do these four steps in order. Each one relies on the one before.
 python -m puppetking selfcheck --save MyMod_Test_1066_09_15
 ```
 
-It launches the game once and says, step by step, what works (see [Check that everything works in the game](getting-started.md#check-that-everything-works-in-the-game)). The mods of your current mod list are loaded too: to leave them out of this check, first choose a playset without mods in the game's launcher, and use a save made without them.
+It launches the game once and says, step by step, what works (see [Check that everything works in the game](setup-checks.md#check-that-everything-works-in-the-game)). The mods of your current mod list are loaded too: to leave them out of this check, first choose a playset without mods in the game's launcher, and use a save made without them.
 
 | Result | What it means |
 |---|---|

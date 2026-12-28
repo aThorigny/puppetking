@@ -2,7 +2,7 @@
 
 A **scenario** is a small text file that describes a test: the save to start from, what to do in the game, and what must be true afterwards. Puppet King reads it, launches the game, runs the steps, checks the values, writes a report, and puts your files back. No Python needed.
 
-See also [Getting Started](getting-started.md) (installation, first run), [Testing a Mod with pytest](pytest.md) (tests written in Python), and the [Documentation Index](README.md).
+See also [Getting Started](getting-started.md) (from the installation to a first result), [Testing a Mod with pytest](pytest.md) (tests written in Python), and the [Documentation Index](README.md).
 
 ## Let Puppet King Write the First Test
 
@@ -12,7 +12,7 @@ The quickest start: name your mod and a save, and Puppet King writes a test that
 python -m puppetking init --mod mod/my_mod.mod --save "MyMod_Test_1066_09_15"
 ```
 
-- Not sure of the names? `python -m puppetking init` lists your mods, and [`python -m puppetking saves`](getting-started.md#list-your-saves) lists your saves.
+- Not sure of the names? `python -m puppetking init` lists your mods, and [`python -m puppetking saves`](saves.md#list-your-saves) lists your saves.
 - The file is named after the mod, here `my_mod.ck3test.toml`, and goes to the current folder, or to `--output FOLDER`. An existing file is never replaced.
 - If your mod needs other mods, repeat `--mod` in load order, with your mod last.
 - `--user-dir FOLDER` uses another CK3 user folder. Give the same option to `run`: the command shown at the end already has it.
@@ -23,7 +23,7 @@ Nothing is launched: the last line printed is the command that runs the test. It
 
 To write the file yourself:
 
-1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](getting-started.md#which-saves-work)), and close the game.
+1. Prepare a **throwaway save** that is not Ironman (see [Which Saves Work](saves.md#which-saves-work)), and close the game.
 2. Create a text file whose name ends with `.ck3test.toml`, for example `gold_event.ck3test.toml`:
 
    ```toml

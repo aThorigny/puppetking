@@ -12,7 +12,7 @@ The `[pytest]` extra adds pytest itself; the plugin is part of every `puppetking
 
 The plugin ships with Puppet King 0.2.0 and later.
 
-Puppet King runs on Windows only (see the [prerequisites](getting-started.md#prerequisites)). Run `python -m puppetking doctor` once to check your setup (see [Getting Started](getting-started.md)).
+Puppet King runs on Windows only (see the [prerequisites](getting-started.md#before-you-start)). Run `python -m puppetking doctor` once to check your setup (see [Getting Started](getting-started.md)).
 
 ## Prepare a Throwaway Save
 
