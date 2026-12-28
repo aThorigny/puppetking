@@ -176,6 +176,10 @@ class ErrorLogProbe:
                 raise PilotError(f"the game reported an error in a date probe: {line}")
         return answers
 
+    def flush(self, timeout: float) -> None:
+        """Send a command without effect, so that the game writes the lines it holds back."""
+        self._ask(secrets.token_hex(4), [], timeout)
+
     # --- date ---
     def between(self, days: Sequence[int], timeout: float) -> DateRange | None:
         """Return the range of the date among ``days``, or ``None`` if it is outside them."""
