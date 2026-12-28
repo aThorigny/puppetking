@@ -56,10 +56,10 @@ Runnable scripts demonstrating Puppet King workflows. `pip` does not install the
 - [`mod/pk_sample`](mod/pk_sample) — A small mod of 30 events, some that work and some with a mistake planted in them, to try the commands that need a mod. Copy the content of `examples/mod` (the folder and `pk_sample.mod`) to `<CK3 user directory>\mod\` first, then:
 
   ```bash
-  python -m puppetking events --mod mod/pk_sample.mod
+  python -m puppetking try-events --mod mod/pk_sample.mod --save "MyThrowaway_1066_09_15"
   ```
 
-  See [`docs/mods.md`](../docs/mods.md#listing-the-events-of-a-mod).
+  See [`docs/mods.md`](../docs/mods.md#looking-at-the-window-of-every-event).
 - [`pytest/test_my_mod.py`](pytest/test_my_mod.py) — Three pytest tests that share one running game: one checks the console reply to `tick_day`, one advances a week and saves (the save's date is checked), and one starts from the reloaded starting save (`fresh_save`, needs the screen extra). Install `pip install "puppetking[pytest,screen]"`, then:
 
   ```bash

@@ -2,7 +2,7 @@
 
 Crusader Kings III runs once per computer. When several scripts, terminals, or AI agents use Puppet King on the same computer, they take the game **one after the other, in the order they asked**. You always come first: a game that you started yourself is never closed, and you can reserve the game.
 
-There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, the [MCP server](mcp.md#when-the-game-is-in-use), and the commands `run`, `record`, `watch`, `selfcheck`, `errors`, and `find-mod`.
+There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, the [MCP server](mcp.md#when-the-game-is-in-use), and the commands `run`, `record`, `watch`, `selfcheck`, `errors`, `find-mod`, and `try-events`.
 
 The queue covers one computer and one Windows account. It knows nothing about another computer.
 

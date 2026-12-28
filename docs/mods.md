@@ -221,6 +221,62 @@ This lists every event found in the `events` folder of the mod, with its file an
 
 The command exits with code `0`, `1` if a file could not be read to its end, or `2` if the mod was not found. It does not check that the events work: use ck3-tiger for that.
 
+## Looking at the Window of Every Event
+
+```bash
+python -m puppetking try-events --mod mod/my_mod.mod --save "MyThrowaway_1066_09_15"
+```
+
+This launches the game, fires each event of the mod once from the console, keeps an image of each window that opens, and closes it with a click on an option. At the end, open `puppetking-results/events/events-001.md`: it lists the events, with a link to each image, so that an empty text or a wrong portrait can be found.
+
+**The results do not say whether an event is good or broken.** An event fired on its own misses what its caller would give it, such as a second character. On a published mod, 228 of the 234 errors written by its events came from that, and nothing in `error.log` tells them from real mistakes ([measured](measured-facts.md#mods-and-error-log-t)). In the same way, an event without an error can still be wrong.
+
+### Before You Start
+
+- Install the screen extra: `pip install "puppetking[screen]"`. The game must be in English.
+- Use a throwaway, non-Ironman save with a played character. The options that are clicked change the game, so the save is loaded again every 8 events; nothing is written over it.
+- Leave the computer alone: the mouse is borrowed for a moment for each window, then left on the date of the game, at the bottom right, even if it was on another screen. When the game closes, it goes back where it was, also on another screen, unless you moved it. If you use it, the run waits until it has not moved for 10 seconds, for 30 minutes at most. `Pause` or `Ctrl+C` ends the run and keeps the results.
+- Count about 30 seconds per event once the game is loaded (`[T]` 30.2 s, one mod on one laptop). The number of events and the estimate are shown before the launch. Start with a few events: `--only town` for a namespace, `--only town.4` for one event.
+
+### The Results
+
+| In the results | Meaning |
+|---|---|
+| To check | The game wrote at least one error while this event was fired or its window closed. It may be a bug, or only come from the missing caller. |
+| No error written | Nothing more than that. |
+| Not fired | The game does not know this event, did not answer, or closed. The reason is given. |
+| Not reached | The run stopped before this event. |
+| Not closed | The window came back after a click, or was still there after the clicks. The save is loaded again before the next event. |
+| `ERROR:[...]` in a text | The text names a character or a place that does not exist here. It often comes from the missing caller: 5 windows out of 21 in the same measurement. |
+
+A hidden event opens no window of its own. When a window is seen all the same, the results say that another event opened it. An event whose options are all refused opens no window either, and the results say so. Errors written while the game was loading are listed apart, once.
+
+### Files and Options
+
+Each run writes `events-NNN.md` and `.json` (for other tools) after each event, with the next free number: no run replaces another one. The images are in `captures`; keep that folder next to these files. **The images show the game and the mod: look at them before you share them.** [`clean`](disk-space.md) can remove old captures.
+
+| Option | Effect |
+|---|---|
+| `--only NAME` | Only this event or this namespace (repeat for several) |
+| `--always-load mod/BASE.mod` | Also load a mod that this one needs (repeat for several) |
+| `--no-captures` | Keep no image; the windows are still read and closed |
+| `--output FOLDER` | Another folder than `puppetking-results/events` |
+| `--option`, `--user-dir`, `--console-scancode`, `--wait` | As for [`selfcheck`](api.md) |
+
+The command exits with code `0` when the run went to its end, whatever the errors, `1` when it stopped before, `2` when it was refused and nothing was launched, `3` when the game was still in use after `--wait`, or `130` after Ctrl+C.
+
+### What It Does Not Do
+
+- It clicks the lowest option first, and never tries the others once the window is closed.
+- It does not check the conditions of the events: the console fires an event even when they are false.
+- Every event is fired for the played character. An event that expects a title or a province gets the wrong scope, and the results say so.
+- It does not isolate the events from each other. Between two loads of the save, an event finds what the ones before it left, such as a variable. An error that depends on this can appear in one run and not in the next, because the save is not always loaded again at the same place ([measured](measured-facts.md#mods-and-error-log-t)). To look into such an error, fire the events that it needs in the same run, with `--only` for each of them.
+- At most 8 windows opened one after the other are followed for one event.
+- The map behind the windows can show another place for the first events than for the next ones: it can scroll while the game is launched, before the pointer is moved. This changes nothing in the windows.
+- The options are found by their place on the screen, measured in a 1366×768 window and in 1920×1080 full screen with the English interface `[T]`. Other window sizes and interface scales are not measured `[?]`.
+
+To try the command without your own mod, copy the content of [`examples/mod`](../examples/README.md) to the `mod` folder of your CK3 user directory: this small mod has events that work and events with a mistake planted in them.
+
 ## Limits
 
 - **Base-game errors are not filtered.** The base game already writes errors to `error.log`. Compare `game.errors()` before and after an action rather than expecting an empty list; Puppet King does not filter known errors. `--ck3-fail-on-mod-loading-errors` only keeps the loading errors that name a file inside a requested mod's folder, with `in file: "..."` or with `file: ... line: ...` for a script that was running. An error made inside a base-game file is kept when a script of the mod led there, unless the mod replaces that script of the base game. A line that a file of the mod writes with the `error_log` effect counts as an error. Other line formats such as localization or GUI errors are not measured `[?]`.

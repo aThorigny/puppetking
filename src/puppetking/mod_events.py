@@ -13,7 +13,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -35,8 +35,11 @@ from .user_folder import folder_argument
 DEFAULT_TYPE = "character_event"
 DEFAULT_SCOPE = "character"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]+\.[0-9]+")
+_TEXT_RE = re.compile(r'^[ \t]*([\w.\-]+):\d*[ \t]*"(.*)"', re.MULTILINE)
+_FORMAT_RE = re.compile(r"#[\w;]+ |#!")
 _NOT_EVENTS = ("scripted_trigger", "scripted_effect")
 _SHOWN_FIELDS = ("type", "hidden", "scope")
+_TITLE_FIELDS = ("title", "opening")  # a letter has an opening instead of a title
 # A block whose name has no dot is an event with a wrong name only if it holds one of these.
 _EVENT_FIELDS = {*_SHOWN_FIELDS, "title", "desc", "option", "immediate"}
 
@@ -46,7 +49,8 @@ class ModEvent:
     """An event as written in a file of the mod.
 
     ``usable`` is False when ``id`` is not a namespace, a dot, and a number: such a text must
-    never be typed in the console.
+    never be typed in the console. ``title`` is the key of its title in the localization files,
+    or None when it has none, or one that depends on conditions.
     """
 
     id: str
@@ -56,6 +60,7 @@ class ModEvent:
     hidden: bool = False
     scope: str = DEFAULT_SCOPE
     usable: bool = True
+    title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +190,7 @@ class _Reader:
                 and last.text == "="
                 and last.kind == _TOK_OP
                 and before is not None
-                and before.text in _SHOWN_FIELDS
+                and before.text in (*_SHOWN_FIELDS, *_TITLE_FIELDS)
             ):
                 fields[before.text] = token.text
             before, last = last, token
@@ -202,6 +207,7 @@ class _Reader:
                 hidden=fields.get("hidden") == "yes",
                 scope=fields.get("scope", DEFAULT_SCOPE),
                 usable=_IDENTIFIER.fullmatch(name.text) is not None,
+                title=fields.get("title") or fields.get("opening"),
             )
         )
 
@@ -238,6 +244,27 @@ def read_events(folder: Path) -> ModEvents:
         if problem is not None:
             found.problems.append(FileProblem(file, problem))
     return found
+
+
+def read_titles(
+    folder: Path, events: Iterable[ModEvent], language: str = "english"
+) -> dict[str, str]:
+    """Titles of ``events`` in the localization files of the mod, by identifier.
+
+    The formatting codes of the game are left out. A title that is not in the mod is missing.
+    """
+    events = list(events)
+    wanted = {event.title for event in events if event.title is not None}
+    texts: dict[str, str] = {}
+    for path in sorted((Path(folder) / "localization").rglob(f"*_l_{language}.yml")):
+        try:
+            content = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        for match in _TEXT_RE.finditer(content):
+            if match[1] in wanted:
+                texts[match[1]] = _FORMAT_RE.sub("", match[2]).strip()
+    return {event.id: texts[event.title] for event in events if texts.get(event.title or "")}
 
 
 def _relative(path: Path, folder: Path) -> str:

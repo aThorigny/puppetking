@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from puppetking.mod_events import read_events
+from puppetking.mod_events import read_events, read_titles
 
 UTF8_BOM = b"\xef\xbb\xbf"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -131,6 +131,8 @@ def test_sample_mod_can_be_read_to_its_end():
     found = read_events(folder)
     assert found.problems == [] and found.duplicates() == {}
     assert len(found.events) == 30 and all(event.usable for event in found.events)
+    shown = [event for event in found.events if not event.hidden]
+    assert set(read_titles(folder, shown)) == {event.id for event in shown}
     # The game ignores a localization file without this mark.
     for path in (*folder.rglob("*.yml"), *folder.rglob("events/*.txt")):
         assert path.read_bytes().startswith(UTF8_BOM), path.name

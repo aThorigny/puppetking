@@ -3224,9 +3224,11 @@ class _FakeReloadMouse:
         self.loans: list[tuple[str, tuple[int, int] | None]] = []
         self.clicks: list[tuple[int, int]] = []
         self.scrolls: list[tuple[int, int, int]] = []
+        self.rest: tuple[int, int] | None = None
 
     @contextmanager
-    def borrow(self, reason: str, max_duration: float = 3.0, *, park=None):
+    def borrow(self, reason: str, max_duration: float = 3.0, *, park=None, always_park=False):
+        assert always_park == (self.rest is not None and park == self.rest)
         self.loans.append((reason, park))
         mouse_ref = self
 
@@ -3302,6 +3304,19 @@ def _game_for_reload(
     fake_screen.mouse = game.mouse
     monkeypatch.setattr(game, "_probe_date", lambda timeout=30: probe_date)
     return game, debug_log_path
+
+
+def test_reload_leaves_the_pointer_at_its_place_of_rest(tmp_path, monkeypatch):
+    def _on_click(click_num: int, _x: int, _y: int) -> None:
+        if click_num == 3:
+            with debug_log_path.open("a", encoding="utf-8") as f:
+                f.write("[00:05:00] Setting idler 'Load Save'\n")
+                f.write("[00:05:04] Setting idler 'In Game'\n")
+
+    game, debug_log_path = _game_for_reload(tmp_path, monkeypatch, on_click=_on_click)
+    game._pointer_rest = game.mouse.rest = (1610, 1056)
+    game.reload()
+    assert [park for _, park in game.mouse.loans] == [None, None, (1610, 1056)]
 
 
 def test_reload_success(tmp_path, monkeypatch):

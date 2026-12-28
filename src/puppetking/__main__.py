@@ -2,8 +2,8 @@
 
 These commands launch the game: ``run``, once for each scenario file, ``watch``, once and
 then when a change needs it, ``record``, once to record a new one, ``selfcheck``, once to
-check that everything works, ``errors`` and ``find-mod``, to load mods, and ``mcp``, when the
-connected AI agent asks for it.
+check that everything works, ``errors`` and ``find-mod``, to load mods, ``try-events``, to
+fire the events of a mod, and ``mcp``, when the connected AI agent asks for it.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from . import (
     selfcheck,
     support_file,
     tiger_cli,
+    try_events,
     watch_cli,
 )
 from .console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
@@ -484,6 +485,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     mod_cli.add_commands(subparsers)
     mod_events.add_command(subparsers)
+    _add_launch_options(try_events.add_command(subparsers))
     tiger_cli.add_command(subparsers)
     queue_cli.add_command(subparsers)
     args = parser.parse_args(args_in)
@@ -522,6 +524,8 @@ def main(argv: list[str] | None = None) -> int:
         return mod_cli.run_command(args)
     if args.command == "events":
         return mod_events.run_command(args)
+    if args.command == "try-events":
+        return try_events.run_command(args)
     if args.command == "tiger":
         return tiger_cli.run_command(args)
     if args.command == "queue":

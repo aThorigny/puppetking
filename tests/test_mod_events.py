@@ -49,7 +49,7 @@ def test_what_is_read_of_each_event(mod):
         "town.3 = { scope = landed_title hidden = no }\n",
     )
     assert read_events(mod).events == [
-        ModEvent("town.1", "events/a.txt", 3, type="letter_event"),
+        ModEvent("town.1", "events/a.txt", 3, type="letter_event", title="town.1.t"),
         ModEvent("town.2", "events/a.txt", 7, hidden=True),
         ModEvent("town.3", "events/a.txt", 8, scope="landed_title"),
     ]
@@ -213,6 +213,7 @@ def test_json_holds_the_same_list(mod):
         "hidden": True,
         "scope": "character",
         "usable": True,
+        "title": None,
     }
     assert [event["usable"] for event in data["events"]] == [True, False]
     assert data["problems"] == [{"file": "events/a.txt", "message": "line 3: '{' never closed"}]
@@ -247,3 +248,31 @@ def test_an_unknown_user_folder_is_refused(mod, tmp_path):
     code, out, err = _run(mod, "--user-dir", str(tmp_path / "absent"))
     assert (code, out) == (2, "")
     assert "CK3 user folder not found" in err
+
+
+def test_titles_come_from_the_localization_of_the_mod(mod):
+    _write(
+        mod,
+        "town.1 = { title = town.1.t }\n"
+        "town.2 = { type = letter_event opening = town.2.o }\n"
+        "town.3 = { title = { first_valid = { desc = town.3.a } } }\n"
+        "town.4 = { title = base_game_key }\n"
+        "town.5 = { }\n",
+    )
+    texts = mod / "localization" / "english" / "town_l_english.yml"
+    texts.parent.mkdir(parents=True)
+    texts.write_text(
+        'l_english:\n town.1.t:0 "The #high Old#! Mill" # note\n town.2.o: "Dear lord,"\n'
+        ' town.3.a:0 "One of several"\n',
+        encoding="utf-8-sig",
+    )
+    (texts.parent / "town_l_french.yml").write_text('l_french:\n town.1.t:0 "Le moulin"\n')
+    events = read_events(mod).events
+    assert [event.title for event in events] == [
+        "town.1.t",
+        "town.2.o",
+        None,
+        "base_game_key",
+        None,
+    ]
+    assert mod_events.read_titles(mod, events) == {"town.1": "The Old Mill", "town.2": "Dear lord,"}
