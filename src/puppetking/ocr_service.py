@@ -21,9 +21,42 @@ import sys
 _MSG_DEPS = 'optional dependency missing: pip install "puppetking[screen]"'
 _event_loop: asyncio.AbstractEventLoop | None = None
 
+# Windows OCR language tag -> locale of the Windows capability that reads it
+# (``Language.OCR~~~<locale>~0.0.1.0``). Only the names written in the documentation of
+# Microsoft are here: for any other language, the message says how to find the name.
+_PACK_LOCALES: dict[str, str] = {
+    "en": "en-US",
+    "fr": "fr-FR",
+    "es": "es-ES",
+}
+
 
 class _MissingDependencyError(Exception):
     pass
+
+
+class _MissingLanguageError(Exception):
+    pass
+
+
+def missing_language_message(language: str) -> str:
+    """Say that Windows cannot read ``language``, and how to install its OCR pack.
+
+    ``winocr`` always names the English pack, whatever the language.
+    """
+    locale = _PACK_LOCALES.get(language)
+    if locale is not None:
+        action = f'run: Add-WindowsCapability -Online -Name "Language.OCR~~~{locale}~0.0.1.0"'
+    else:
+        action = (
+            "find the name of the pack with: Get-WindowsCapability -Online | "
+            f"Where-Object {{ $_.Name -Like 'Language.OCR*~{language.split('-')[0]}-*' }}; "
+            'then run: Add-WindowsCapability -Online -Name "<name found>"'
+        )
+    return (
+        f"Windows cannot read text in the language '{language}': its OCR language pack is not "
+        f"installed. In PowerShell opened as an administrator, {action}"
+    )
 
 
 def _read_exact(stream, size: int) -> bytes:
@@ -65,6 +98,8 @@ def serve(stdin, stdout, recognize_fn) -> None:
             lines = recognize_fn(pil_image)
         except _MissingDependencyError:
             _write_response(stdout, {"error": _MSG_DEPS})
+        except _MissingLanguageError as exc:
+            _write_response(stdout, {"error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             _write_response(stdout, {"error": f"{type(exc).__name__}: {exc}"})
         else:
@@ -91,6 +126,8 @@ def recognize(image, language: str = "en") -> list[tuple[str, tuple[int, int, in
         import winocr
     except ImportError as exc:
         raise _MissingDependencyError(_MSG_DEPS) from exc
+    if not winocr.OcrEngine.is_language_supported(winocr.Language(language)):
+        raise _MissingLanguageError(missing_language_message(language))
     if _event_loop is None or _event_loop.is_closed():
         _event_loop = asyncio.new_event_loop()
     result = _event_loop.run_until_complete(

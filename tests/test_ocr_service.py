@@ -9,10 +9,12 @@ import struct
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 
+from puppetking import ocr_service
 from puppetking import screen as screen_mod
 from puppetking.game import PilotError
 from puppetking.screen import OcrService, Screen
@@ -368,3 +370,91 @@ while True:
             service_no_boxes.read_boxes(image_mod.new("RGB", (40, 20)))
     finally:
         service_no_boxes.close()
+
+
+# --- missing Windows OCR language pack (issue #371) --------------------------
+
+ENGLISH_PACK = 'Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"'
+
+
+def _fake_winocr(monkeypatch, installed: set[str]) -> list[str]:
+    """Install a ``winocr`` that reads ``installed`` and always names the English pack."""
+    read: list[str] = []
+
+    def _supported(tag: str) -> bool:
+        return tag in installed
+
+    def _recognize_pil(_image, tag):
+        assert _supported(tag), ENGLISH_PACK
+        read.append(tag)
+        return types.SimpleNamespace(lines=[types.SimpleNamespace(text="Charger", words=[])])
+
+    async def _to_coroutine(value):
+        return value
+
+    fake = types.SimpleNamespace(
+        Language=str,
+        OcrEngine=types.SimpleNamespace(is_language_supported=_supported),
+        recognize_pil=_recognize_pil,
+        to_coroutine=_to_coroutine,
+    )
+    monkeypatch.setitem(sys.modules, "winocr", fake)
+    return read
+
+
+def _reply_in(language: str) -> dict[str, object]:
+    stdout = io.BytesIO()
+    ocr_service.serve(
+        io.BytesIO(_png_packet(8, 8)),
+        stdout,
+        lambda image: ocr_service.recognize(image, language=language),
+    )
+    return json.loads(stdout.getvalue())
+
+
+@pytest.fixture
+def _own_event_loop(monkeypatch):
+    monkeypatch.setattr(ocr_service, "_event_loop", None)
+    yield
+    if ocr_service._event_loop is not None:
+        ocr_service._event_loop.close()
+
+
+@pytest.mark.parametrize(
+    ("language", "locale"),
+    [
+        ("en", "en-US"),
+        ("fr", "fr-FR"),
+        ("es", "es-ES"),
+    ],
+)
+def test_a_missing_language_names_its_own_pack(monkeypatch, language, locale):
+    _fake_winocr(monkeypatch, installed=set())
+    error = str(_reply_in(language)["error"])
+    assert f"'{language}'" in error
+    assert "administrator" in error
+    assert f'Add-WindowsCapability -Online -Name "Language.OCR~~~{locale}~0.0.1.0"' in error
+    assert "AssertionError" not in error
+
+
+@pytest.mark.parametrize(
+    ("language", "start"),
+    [("de", "de"), ("ru", "ru"), ("ko", "ko"), ("zh-Hans", "zh"), ("pt", "pt")],
+)
+def test_an_unconfirmed_pack_name_is_looked_up_not_guessed(monkeypatch, language, start):
+    _fake_winocr(monkeypatch, installed={"en"})
+    error = str(_reply_in(language)["error"])
+    assert f"'{language}'" in error
+    assert "administrator" in error
+    assert (
+        "Get-WindowsCapability -Online | "
+        f"Where-Object {{ $_.Name -Like 'Language.OCR*~{start}-*' }}" in error
+    )
+    assert "Language.OCR~~~" not in error
+
+
+@pytest.mark.usefixtures("_own_event_loop")
+def test_an_installed_language_is_read(monkeypatch):
+    read = _fake_winocr(monkeypatch, installed={"en", "fr"})
+    assert _reply_in("fr") == {"lines": ["Charger"], "boxes": [[0, 0, 0, 0]]}
+    assert read == ["fr"]
