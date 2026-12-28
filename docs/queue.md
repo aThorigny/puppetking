@@ -2,7 +2,7 @@
 
 Crusader Kings III runs once per computer. When several scripts, terminals, or AI agents use Puppet King on the same computer, they take the game **one after the other, in the order they asked**. You always come first: a game that you started yourself is never closed, and you can reserve the game.
 
-There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, the [MCP server](mcp.md#when-the-game-is-in-use), and the commands `run`, `record`, `selfcheck`, `errors`, and `find-mod`.
+There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, the [MCP server](mcp.md#when-the-game-is-in-use), and the commands `run`, `record`, `watch`, `selfcheck`, `errors`, and `find-mod`.
 
 The queue covers one computer and one Windows account. It knows nothing about another computer.
 
@@ -94,6 +94,7 @@ Not tried: a person who plays and quits, a second computer, a computer that slee
 
 ## Limits
 
+- `watch` keeps the game open between two changes of the mod: the others wait until you stop it, or until 30 minutes without a change. When it must launch the game again, it takes a new turn: the programs that were waiting go first.
 - Puppet King 0.4 and earlier do not know the queue: they refuse to start while a game runs, they do not wait, and they do not see your reservation. A game that they started is treated like yours. Update Puppet King in every Python environment that uses it.
 - Programs that start the game without Puppet King are treated like you: never closed, and waited for.
 - The two minutes after your game are counted by the program that was waiting for it. A program that you start after you quit, or that was further back when the first one gave up, does not wait for them. To be sure, reserve the game.

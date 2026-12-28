@@ -110,6 +110,10 @@ class WatchedGame(FakeGame):
         return Report()
 
 
+class GameBusy(RuntimeError):
+    pass
+
+
 class Bench:
     """What happens while the command waits: one action each time it sleeps, then Ctrl+C."""
 
@@ -150,9 +154,11 @@ class Bench:
     def launch_scan(self) -> list[str]:
         return [path.relative_to(self.folder).as_posix() for path in self.folder.rglob("*.txt")]
 
-    def launch(self, save, *, output, ai, mods, options, user_dir, console_scancode):
+    def launch(self, save, *, output, ai, mods, options, user_dir, console_scancode,
+               wait):
         self.launches.append({"save": save, "ai": ai, "mods": mods, "options": options,
-                              "user_dir": user_dir, "console_scancode": console_scancode})
+                              "user_dir": user_dir, "console_scancode": console_scancode,
+                              "wait": wait})
         if self.launch_error is not None:
             raise self.launch_error
         self.games.append(WatchedGame(self, output, mods))
@@ -190,6 +196,7 @@ def bench(tmp_path, monkeypatch) -> Bench:
     module = types.ModuleType("puppetking.game")
     module.Game = made
     module.PilotError = UserFolderError
+    module.GameBusy = GameBusy
     module.launch_user_dir = lambda wanted, options: choose_user_folder(
         wanted, options, find=lambda: made.user, default=lambda: made.user
     )
@@ -220,6 +227,7 @@ def test_a_change_runs_the_scenario_again_in_the_same_game(bench):
             "options": ("-debug_mode",),
             "user_dir": None,
             "console_scancode": 0x2B,
+            "wait": 3600.0,
         }
     ]
     assert runs(out) == ["PASSED Gold event (run 1)", "PASSED Gold event (run 2)"]
@@ -638,6 +646,13 @@ def test_a_game_that_does_not_start(bench):
     assert out.endswith("Stopped: the game did not start: no window.\n")
 
 
+def test_a_game_still_in_use_has_its_own_exit_code(bench):
+    bench.launch_error = GameBusy("not free after 60 min")
+    code, out, _err = bench.watch()
+    assert code == 3
+    assert out.endswith("Stopped: the game did not start: not free after 60 min.\n")
+
+
 @pytest.mark.parametrize(
     ("source", "message"),
     [
@@ -679,6 +694,7 @@ def test_command_line(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "watch", lambda file, **options: asked.update(options, file=file) or 0)
     line = ["watch", "a.ck3test.toml", "--restart", "--output", "o", "--option=-x"]
     line += ["--save", "s", "--user-dir", str(tmp_path), "--console-scancode", "0x2B"]
+    line += ["--wait", "1.5"]
     assert main(line) == 0
     assert asked == {
         "file": "a.ck3test.toml",
@@ -688,4 +704,5 @@ def test_command_line(monkeypatch, tmp_path):
         "save": "s",
         "user_dir": str(tmp_path),
         "console_scancode": 0x2B,
+        "wait": 90.0,
     }

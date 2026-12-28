@@ -23,6 +23,7 @@ from . import __version__
 from .console_key import DEFAULT_CONSOLE_SCANCODE
 from .error_groups import signature
 from .extras import SCREEN_INSTALL, missing_screen_modules
+from .game_queue import DEFAULT_WAIT, EXIT_BUSY
 from .mods import ModDescriptorError, mod_dir, mod_errors, split_entries
 from .mod_refresh import _LOG_TIME, _places
 from .report import RunInfo, TestRecord, format_duration, write_report
@@ -112,6 +113,7 @@ class _Watch:
         user_dir: str | Path | None,
         folder_in_use: Path,
         console_scancode: int,
+        wait: float,
         restart: bool,
         out: TextIO,
         err: TextIO,
@@ -124,6 +126,7 @@ class _Watch:
         self.user_dir = user_dir
         self.folder = folder_in_use
         self.console_scancode = console_scancode
+        self.wait = wait
         self.restart = restart
         self.out = out
         self.err = err
@@ -139,6 +142,8 @@ class _Watch:
         self.doubts: list[str] = []  # files with a mistake from before the watch
         self.last_errors: dict[str, str] = {}  # errors of the scripts in the last run
         self.failed = False  # the game did not start, or did not close
+        self.launched = False
+        self.busy = False  # the first launch gave up waiting for the game
 
     def say(self, line: str) -> None:
         _write_line(self.out, line)
@@ -176,7 +181,7 @@ class _Watch:
     # --- one game ------------------------------------------------------------
     def session(self, scenario: Scenario) -> None:
         """Launch the game and run the scenario until the game must be launched again."""
-        from .game import Game, PilotError
+        from .game import Game, GameBusy, PilotError
 
         folder = self.root / _folder_name(scenario)
         self.say("Starting the game...")
@@ -189,12 +194,14 @@ class _Watch:
                 options=self.options,
                 user_dir=self.user_dir,
                 console_scancode=self.console_scancode,
+                wait=self.wait,
             )
         except Exception as exc:
+            self.busy = isinstance(exc, GameBusy) and not self.launched
             self.failed = True
             raise _End(f"the game did not start: {exc}") from exc
         try:
-            self.fresh = True
+            self.launched = self.fresh = True
             self.known_errors = None
             self.last_errors = {}
             self.check_brackets(game)
@@ -561,6 +568,7 @@ def watch(
     options: Sequence[str] = (),
     user_dir: str | Path | None = None,
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE,
+    wait: float = DEFAULT_WAIT,
     restart: bool = False,
     out: TextIO | None = None,
     err: TextIO | None = None,
@@ -570,7 +578,8 @@ def watch(
 
     Returns ``0`` when the watch ended normally, whatever the results: Ctrl+C, the game was
     closed, or nothing changed for 30 minutes. Returns ``1`` when the game did not start or
-    did not close, and ``2`` when something was refused and nothing was launched.
+    did not close, ``2`` when something was refused and nothing was launched, and ``3`` when
+    the game was still in use after ``wait`` seconds, before the first launch.
     """
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -596,6 +605,7 @@ def watch(
         user_dir=user_dir,
         folder_in_use=Path(folder_in_use),
         console_scancode=console_scancode,
+        wait=wait,
         restart=restart,
         out=out,
         err=err,
@@ -622,6 +632,8 @@ def watch(
         state.say(f"Stopped: {exc}.")
     except KeyboardInterrupt:
         state.say("Stopped.")
+    if state.busy:
+        return EXIT_BUSY
     return EXIT_FAILED if state.failed else 0
 
 
@@ -672,5 +684,6 @@ def run_command(args: argparse.Namespace) -> int:
         options=args.option,
         user_dir=args.user_dir,
         console_scancode=args.console_scancode,
+        wait=args.wait,
         restart=args.restart,
     )
