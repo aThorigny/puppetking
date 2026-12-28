@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
+from .. import game_queue
+from ..estimate import format_duration
 from ..guardian import needs_restore, played_since
 from . import keeper as keeper_mod
 from .policy import Policy, PolicyError
@@ -45,6 +47,17 @@ class Backend(Protocol):
     def is_running(self) -> bool: ...
 
     def is_another_running(self, pid: int) -> bool: ...
+
+    def wait_for_game(
+        self,
+        policy: Policy,
+        *,
+        what: str,
+        on_news: Callable[[game_queue.Waiting], None],
+        stop: Callable[[], bool],
+    ) -> game_queue.Turn:
+        """Wait for the turn of this program; raise as :func:`puppetking.game_queue.take`."""
+        ...
 
     def launch(
         self,
@@ -73,6 +86,8 @@ class Operation:
         self.cancel_requested = False
         self.forced = False
         self.finished = threading.Event()
+        #: Why the game is not free, while a launch waits for its turn.
+        self.in_the_way: game_queue.Waiting | None = None
         self._action = action
 
     @property
@@ -258,7 +273,7 @@ class AgentSession:
             if self.game is not None:
                 raise SessionError("a game is already running: call close_game first")
             return self.submit(
-                "launch_game", f"launch {save}", lambda: self._launch(save, ai, mods)
+                "launch_game", f"launch {save}", lambda: self._launch_in_turn(save, ai, mods)
             )
 
     def _recover(self) -> dict[str, Any]:
@@ -291,6 +306,50 @@ class AgentSession:
                 folder.mkdir(parents=True)
                 return folder
         raise SessionError("could not create a session folder")
+
+    def _launch_in_turn(self, save: str, ai: bool, mods: tuple[str, ...]) -> dict[str, Any]:
+        # Once launched, the game itself keeps the turn until it is closed.
+        with self._wait_for_game(save):
+            return self._launch(save, ai, mods)
+
+    def _wait_for_game(self, save: str) -> game_queue.Turn:
+        """Wait until no other program and no player uses the game."""
+        op = self.current
+        assert op is not None  # noqa: S101  type narrowing, runs inside an operation
+        news: game_queue.Waiting | None = None
+
+        def on_news(waiting: game_queue.Waiting) -> None:
+            nonlocal news
+            news = op.in_the_way = waiting
+
+        try:
+            return self.backend.wait_for_game(
+                self.policy,
+                what=f"an AI agent (save {save})",
+                on_news=on_news,
+                stop=lambda: self.control.cancelled() or self._is_agent_silent(),
+            )
+        except game_queue.Stopped:
+            if self.control.cancelled():
+                raise SessionError("no longer waiting for the game") from None
+            raise SessionError(
+                "stopped waiting for the game: no request for "
+                f"{self.policy.idle_minutes:g} minutes. Call launch_game again if needed"
+            ) from None
+        except game_queue.GameInUse:
+            # Without the names: the scripts and saves of others are not for the agent.
+            reason = "The game is in use" if news is None else news.message(names=False)
+            waited = self.policy.wait_minutes * 60
+            after = f" after {format_duration(waited)}" if waited else ""
+            raise SessionError(
+                f"{reason} It was not free{after}, so nothing was launched or changed. Call "
+                "launch_game again later, or ask the person"
+            ) from None
+        finally:
+            op.in_the_way = None
+
+    def _is_agent_silent(self) -> bool:
+        return time.monotonic() - self._last_use > self.policy.idle_minutes * 60
 
     def _launch(self, save: str, ai: bool, mods: tuple[str, ...]) -> dict[str, Any]:
         self._refuse_leftovers()
@@ -433,6 +492,7 @@ class AgentSession:
         keeper, self.keeper = self.keeper, None
         if keeper is not None:
             keeper.leave()
+        game_queue.give_up_turn()  # game.close() did not reach its end
         raise SessionError(message) from cause
 
     def _write_record(self, folder: Path) -> None:
@@ -474,8 +534,7 @@ class AgentSession:
                 self._write_record(self.folder)
             if self.game is None or self._pending_close is not None or self._stopping.is_set():
                 return
-            now = time.monotonic()
-            if now - self._opened > self.policy.max_session_minutes * 60:
+            if time.monotonic() - self._opened > self.policy.max_session_minutes * 60:
                 self._request_close(
                     f"time limit of {self.policy.max_session_minutes:g} minutes reached"
                 )
@@ -483,7 +542,7 @@ class AgentSession:
                 return
             elif self.game.process.poll() is not None:
                 self._request_close("the game exited by itself")
-            elif now - self._last_use > self.policy.idle_minutes * 60:
+            elif self._is_agent_silent():
                 self._request_close(f"no request for {self.policy.idle_minutes:g} minutes")
 
     def minutes_left(self) -> float | None:

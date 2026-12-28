@@ -2,7 +2,7 @@
 
 Crusader Kings III runs once per computer. When several scripts, terminals, or AI agents use Puppet King on the same computer, they take the game **one after the other, in the order they asked**. You always come first: a game that you started yourself is never closed, and you can reserve the game.
 
-There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, and the commands `run`, `record`, `selfcheck`, `errors`, and `find-mod`.
+There is nothing to install or to start. Every launch goes through the queue: `Game.launch()`, `check_load()`, `compare_launches()`, pytest, the [MCP server](mcp.md#when-the-game-is-in-use), and the commands `run`, `record`, `selfcheck`, `errors`, and `find-mod`.
 
 The queue covers one computer and one Windows account. It knows nothing about another computer.
 
@@ -18,6 +18,7 @@ The game is free: going on.
 - The time left comes from the [timing journal](timing.md): it is known for a series that has already passed once, and "not known" otherwise.
 - After one hour, the program gives up with `GameBusy`, and nothing was launched or changed. The time during which the computer sleeps does not count. In Python, `Game.launch(..., wait=600)` waits 10 minutes, and `wait=0` does not wait.
 - The commands take `--wait MINUTES`, and pytest takes `--ck3-wait MINUTES`; `0` does not wait. A command that gave up returns the exit code `3`, so that a script can tell a game in use from a failed test. With pytest, the tests that need the game are in error, as for any launch that failed.
+- An AI agent that asks for the game through the MCP server is told why it waits, for how long, and how to give up. See [When the Game Is in Use](mcp.md#when-the-game-is-in-use).
 - A mistake that would refuse the launch, such as an unknown save, is reported at once and not after the wait.
 - The time spent waiting is left out of the durations in the journal, the estimates, and the reports.
 

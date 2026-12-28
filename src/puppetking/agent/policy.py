@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..console_key import DEFAULT_CONSOLE_SCANCODE, check_console_scancode
 from ..console_rules import EXIT_COMMANDS, LOAD_COMMANDS, SAVE_COMMANDS
+from ..game_queue import DEFAULT_WAIT
 
 
 class PolicyError(ValueError):
@@ -68,6 +69,7 @@ class Policy:
     idle_minutes: float = 15
     max_saves: int = 20
     call_seconds: float = 40
+    wait_minutes: float = DEFAULT_WAIT / 60
     console_scancode: int = DEFAULT_CONSOLE_SCANCODE
     user_dir: Path | None = None
     _commands: frozenset[str] = field(init=False, repr=False)
@@ -89,6 +91,8 @@ class Policy:
         ):
             if not 0 < value < float("inf"):
                 raise PolicyError(f"{label} must be a number above 0")
+        if not 0 <= self.wait_minutes < float("inf"):
+            raise PolicyError("wait minutes must be a number, 0 or more")
         try:
             check_console_scancode(self.console_scancode)
         except ValueError as exc:

@@ -11,6 +11,7 @@ from agent_fakes import START, make_user_dir, player_files
 pytest.importorskip("winreg", reason="Game needs Windows")
 
 from puppetking import game as game_mod  # noqa: E402
+from puppetking import game_queue  # noqa: E402
 from puppetking import keys as keys_mod  # noqa: E402
 from puppetking.agent import driver  # noqa: E402
 from puppetking.agent import keeper as keeper_mod  # noqa: E402
@@ -147,7 +148,10 @@ def test_a_session_with_the_real_game_class(session, machine, watchers):
     assert finish(session.submit("run_command", "command", command)) == "ok"
     finish(session.submit("advance_days", "advance", lambda: game.advance(3)))
     assert game.date == "1066.9.18"
+    (line,) = game_queue.read().entries
+    assert (line.state, line.what) == ("playing", f"an AI agent (save {START})")
     assert finish(session.close("test"))["anomalies"] == []
+    assert game_queue.read().entries == ()
     assert KEEPERS[0].events == [77, "done"]
     assert watchers == []  # the keeper alone restores the files
 
@@ -206,6 +210,8 @@ def test_a_reload_waits_for_an_ordinary_cancellation(session, machine, monkeypat
 
 def test_a_running_game_is_refused(session, monkeypatch):
     monkeypatch.setattr(driver, "is_game_running", lambda: True)
+    monkeypatch.setattr(game_mod, "is_game_running", lambda: True)
+    object.__setattr__(session.policy, "wait_minutes", 0)
     with pytest.raises(SessionError, match="already running"):
         finish(session.launch(START, False, ()))
     assert GameBackend(session.policy).is_running()

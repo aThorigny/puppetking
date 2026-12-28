@@ -16,7 +16,7 @@ from types import SimpleNamespace
 if __name__ == "__main__":  # a keeper started by Windows itself does not get PYTHONPATH
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from puppetking import dates
+from puppetking import dates, game_queue
 from puppetking.agent import keeper
 from puppetking.agent.policy import Policy
 from puppetking.agent.session import Control
@@ -87,6 +87,23 @@ def another_fake_game_runs(marker: Path, pid: int) -> bool:
 def end_fake_game(marker: Path, pid: int) -> None:
     os.kill(pid, 9)  # TerminateProcess on Windows
     marker.unlink(missing_ok=True)
+
+
+def another_program_plays(what: str = "secret_script.py (save PrivateCampaign)") -> int:
+    """Add another program to the queue of the game, playing; return the number of its line."""
+    now = time.time()
+    with game_queue._changing() as change:
+        entry = game_queue.Entry(
+            id=change.new_id(),
+            state=game_queue.PLAYING,
+            what=what,
+            since=now - 60,
+            started=now - 60,
+            process=ProcessId.current(),
+            expected=600,
+        )
+        change.entries.append(entry)
+    return entry.id
 
 
 class FakeScreen:
@@ -200,6 +217,17 @@ class FakeBackend:
 
     def is_another_running(self, pid: int) -> bool:
         return another_fake_game_runs(self.marker, pid)
+
+    def wait_for_game(self, policy: Policy, *, what, on_news, stop) -> game_queue.Turn:
+        return game_queue.take(
+            what,
+            is_game_running=self.is_running,
+            is_another_running=self.is_another_running,
+            wait=policy.wait_minutes * 60,
+            say=lambda line: None,
+            on_news=on_news,
+            stop=stop,
+        )
 
     def launch(self, policy: Policy, control: Control, *, save, folder, ai, mods) -> FakeGame:
         self.launches.append({"save": save, "ai": ai, "mods": mods, "folder": folder})

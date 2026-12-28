@@ -83,6 +83,8 @@ def test_person_can_add_a_command_but_not_a_forbidden_one(tmp_path):
         {"max_session_minutes": float("inf")},
         {"idle_minutes": float("nan")},
         {"call_seconds": 0},
+        {"wait_minutes": -1},
+        {"wait_minutes": float("nan")},
     ],
 )
 def test_invalid_limits(tmp_path, changes):

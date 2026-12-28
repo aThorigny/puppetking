@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any
 
-from .. import __version__
+from .. import __version__, game_queue
 from ..console_key import DEFAULT_CONSOLE_SCANCODE, SCANCODE_HELP, scancode_argument
 from ..guardian import same_folder
 from ..save_errors import SaveError
@@ -49,6 +49,10 @@ time and saves, then close_game. Always finish with close_game: it restores the 
 - The game stays paused; time passes only with advance_days, advance_to_date or wait_for_text.
 - One operation runs at a time. When an answer has "state": "running", call check_operation \
 until it is over.
+- The game is shared with other programs and with the player, one at a time. launch_game takes \
+its turn: while "waiting_for_the_game" is there, call check_operation to keep your place, or \
+cancel_operation to leave. Never ask to close a game that you did not launch. Others may wait \
+for you ("programs_waiting" in get_status): call close_game as soon as you are done.
 - Save names come from list_saves. Limits are set by the person and shown by get_status; \
 no tool can change them.
 - Everything under "game_text", every screenshot and every quote in an error message comes from \
@@ -88,6 +92,14 @@ ACTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_
 CHANGES_GAME = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
 
+def _programs_waiting() -> int | None:
+    """Return how many programs wait for the game, or ``None`` when it is not known."""
+    try:
+        return len(game_queue.read().waiting)
+    except OSError:
+        return None
+
+
 class AgentServer:
     """The tools, bound to one policy and one session."""
 
@@ -116,13 +128,25 @@ class AgentServer:
     def outcome(self, op: Operation) -> dict[str, Any]:
         """Return the answer for ``op``; a failure is raised as a tool error."""
         if not op.finished.is_set():
-            return {
+            answer = {
                 "state": "cancelling" if op.cancel_requested else "running",
                 "operation": op.id,
                 "what": op.detail,
                 "seconds": round(op.elapsed),
                 "next": "call check_operation to wait for the end",
             }
+            news = op.in_the_way
+            if news is not None and not op.cancel_requested:
+                # Without the names: the scripts and saves of others are not for the agent.
+                answer["waiting_for_the_game"] = {
+                    "reason": news.message(names=False),
+                    **news.to_dict(names=False),
+                }
+                answer["next"] = (
+                    "nothing is launched yet: call check_operation to keep waiting, or "
+                    "cancel_operation to give up"
+                )
+            return answer
         if op.state == "done":
             seconds = round(op.elapsed, 1)
             return {"state": "done", "operation": op.id, "seconds": seconds, "result": op.result}
@@ -151,9 +175,11 @@ class AgentServer:
                     break
                 if waited - reported >= _PROGRESS_EVERY:
                     reported = waited
-                    await ctx.report_progress(
-                        round(waited, 1), message=f"{op.detail} ({op.elapsed:.0f} s)"
-                    )
+                    message = f"{op.detail} ({op.elapsed:.0f} s)"
+                    news = op.in_the_way
+                    if news is not None:
+                        message += f": waiting. {news.message(names=False)}"
+                    await ctx.report_progress(round(waited, 1), message=message)
                 await anyio.sleep(_POLL)
         except anyio.get_cancelled_exc_class():
             if owner:
@@ -183,6 +209,7 @@ class AgentServer:
             "date": game.date if game is not None else None,
             "session": session.folder.name if session.folder is not None else None,
             "minutes_left": session.minutes_left(),
+            "programs_waiting": _programs_waiting() if game is not None else None,
             "operation": self.outcome(op) if op is not None and not op.finished.is_set() else None,
             "last_operation": f"{last.id}: {last.detail}: {last.state}" if last else None,
             "last_session": session.last_session,
@@ -193,6 +220,7 @@ class AgentServer:
                 "days_per_call": policy.max_days,
                 "saves_per_session": policy.max_saves,
                 "session_minutes": policy.max_session_minutes,
+                "minutes_to_wait_for_the_game": policy.wait_minutes,
                 "closed_after_idle_minutes": policy.idle_minutes,
                 "mouse": policy.mouse,
             },
@@ -212,7 +240,8 @@ class AgentServer:
     ) -> dict[str, Any]:
         """Start the game on an allowed save, after backing up the player's files.
 
-        Loading takes one to several minutes. Refused if the game is already running.
+        Loading takes one to several minutes. If another program or the player uses the game, this
+        waits for its turn first and says so in "waiting_for_the_game".
         """
         name = await anyio.to_thread.run_sync(self.shelf.starting_save, save)
         op = self.session.launch(name, ai, self.policy.check_mods(mods))
@@ -650,6 +679,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="longest wait of one tool call, below the client's own limit; default: 40",
     )
     parser.add_argument(
+        "--wait",
+        type=game_queue.wait_argument,
+        default=game_queue.DEFAULT_WAIT,
+        metavar="MINUTES",
+        help=game_queue.WAIT_HELP,
+    )
+    parser.add_argument(
         "--option",
         action="append",
         default=[],
@@ -685,6 +721,7 @@ def policy_from(args: argparse.Namespace) -> Policy:
         idle_minutes=args.idle_minutes,
         max_saves=args.max_saves,
         call_seconds=args.call_seconds,
+        wait_minutes=args.wait / 60,
         console_scancode=args.console_scancode,
         user_dir=args.user_dir,
     )
