@@ -8,6 +8,97 @@ While the major version is `0`, the public API may change between minor releases
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+Results you can trust, patch after patch: your files come back even when a script is killed, questions to the game still get an answer when its log goes silent, each command is about 5 s faster, and new commands compare two cases or check that everything still works after a game update.
+
+### Before you upgrade from 0.3
+
+- **A launch is refused while an earlier run still has files to put back**, even with another output folder. The message gives the command to run: `python -m puppetking restore <output folder>`. `python -m puppetking doctor` lists these runs. Runs made by 0.3.1 or earlier are only noticed in their own output folder.
+- **A starting save outside `save games` is refused**, because it could not be put back after a sudden stop. Copy it into `save games` first.
+- **The game and Puppet King must use the same CK3 user folder.** A launch is refused with `-userdir=` or `CK3_USER_DIR` alone when they name different folders, with a relative, repeated, or badly written `-userdir=`, and with a folder that does not exist. Use the new `user_dir=`, `--user-dir`, or `--ck3-user-dir` instead: one option for both.
+- **A launch that stays on the main menu raises `PilotError`** after about one minute on the menu, or more on a slow computer, instead of `LogTimeout` after 10 minutes. If you answer a message of the game by hand at that point, you now have about one minute.
+- **`Game.run("save ...")` is refused after a command that the game did not confirm**, with `PilotError`, because what is left of that command could change the name of the save. Use `Game.save("<name>")`: it first checks that the console line is empty.
+- **`Pause` pressed right after the last click of a mouse loan raises `MouseRefused`**, also from `Game.reload`. Before, it was only written in `pilot_log.txt`.
+- **`Guardian.resume` raises `ValueError`** when `snapshot.json` is not valid, as in 0.3.1.
+- **New files.** Each game test run writes `results.json` next to `report.md`, and keeps the one of the run before. While your files are not back yet, a small record stays in `%LOCALAPPDATA%\puppetking\sessions`.
+- **Time estimates are too long at first**: they come from your older, slower runs.
+
+### Added
+
+#### Your files after a sudden stop
+
+- When your script is killed, for example by closing its terminal, your saves, settings, and mod list come back by themselves once the game is closed. The game is left open. See [When Python Is Killed](docs/safety.md#when-python-is-killed).
+- `python -m puppetking restore <output folder>` puts back your files after a run that was stopped abruptly. It shows the plan first; add `--apply` to do it.
+
+#### Experiments
+
+- `compare` runs several cases several times from the same save, and shows the difference with an interval. It gives no conclusion when some runs are copies of each other. If you use the mouse, it waits, for up to 30 minutes per run. `compare_launches` compares cases that need different mods. See the [guide](docs/experiments.md).
+- `measure_speed` gives the speed of the game in days per second.
+- A refused mouse loan raises the new `MouseRefused`, a subclass of `PilotError`.
+
+#### The day of a game update
+
+- `python -m puppetking selfcheck` launches the game once and says, step by step, what works.
+- `python -m puppetking compare-runs OLD NEW` shows which tests changed between two pytest runs, for example before and after an update.
+- `python -m puppetking doctor`, `pilot_log.txt`, and the head of a pytest run show the version of the game, and say when Puppet King was never measured on it.
+- A [guide](docs/game-updates.md): what to keep before an update, and which checks to run after it, in which order.
+
+#### Your folder and your keyboard
+
+- `Game.launch(user_dir=...)`, `--user-dir` for `run`, `record`, and `mcp`, and `--ck3-user-dir` for pytest: choose the CK3 user folder with one option.
+- `--console-scancode` for `run` and `record`, and `--ck3-console-scancode` for pytest, for keyboards whose console key is not the one left of `1`.
+
+#### Other
+
+- The reports say from which step the game stopped writing to `debug.log`, so that a missing console reply is not taken for a bug of your mod.
+- Python 3.13 and 3.14 are tested and listed as supported.
+
+### Changed
+
+- Console commands are about 5 s faster each, measured on one laptop: Puppet King empties the console line faster.
+- Questions to the running game (`is_true`, `value`, `values`, `explain`) are answered through `error.log`, so they still work when the game stops writing to `debug.log`.
+- When `debug.log` is silent, everything that needs it (reply checks, speed measures, recordings) says so, and fails in seconds instead of waiting for the whole timeout each time.
+- `Game.close()`, `check_load`, and `restore` share one lock per backup. If another process already restored the files, `Game.close()` changes nothing and `game.report.already_restored` is true.
+- The temporary files that a stopped run left in the `run` folder are deleted when your files are restored.
+
+### Fixed
+
+#### Your files
+
+- Two protected saves with the same name (the starting save in a subfolder, and an autosave) each get their own content back.
+- Saves you make in your own game after an interrupted run stay in `save games`, and a later run never replaces them. Files changed long after the game of a run had ended are kept in the output folder instead of being overwritten.
+- One file that cannot be read no longer stops the restoration of the others, and a read-only file no longer keeps the backup from being deleted.
+- When Windows cannot say whether CK3 is running, nothing is launched and nothing is restored, and the message says why.
+- A launch that fails early always puts the mod list back, and no longer leaves a damaged backup that prevents the next launches.
+- A launch is refused when `save games` is a link to a drive that is not connected.
+- The check of a `save` command tells apart names such as `strasse` and `straße`.
+- Pressing Ctrl+C twice while a save is loading no longer leaves the game open and your files not restored.
+- MCP server: when the client is closed or killed, or the server is killed, the game is closed and your files come back at once, not at the next start of the server. The server no longer restores on its own when a save was copied or renamed after the interruption.
+
+#### The game and the results
+
+- When the game stays on its main menu because the save cannot be loaded, for example with Steam closed, the launch fails after about one minute on the menu, or more on a slow computer, and says which DLCs are missing, instead of a plain timeout after 10 minutes. This was tried once in the game with Steam closed; the wait in that case was made shorter since, which was checked without the game.
+- `Game.reload()` no longer gives up when the load menu is still too dark for the save name to be read: it looks at a second image, then closes the menus and tries once more. **Load** is still never clicked before the name is read.
+- `Game.reload()` reads a save name such as `pk_lab` over more parts of the map seen through the load menu, instead of refusing the save. When a name stays unclear, the error says what to change. This was measured on images of the menu; the new reading has not been needed in the game yet.
+- Screen captures no longer fill the memory during a long run: about 3 GB was kept after 1,000 captures. The fix was measured on Windows, but not with the game open.
+- A damaged save, scenario file, error baseline, or JSON file of an earlier session gives a clear message in more cases, and does not stop the recovery of the other sessions.
+
+### Known issues
+
+- CK3 crashed once right after a reload, for an unknown reason; the next 9 reloads worked. Puppet King said that the game had exited, and the player files were back.
+- How long the game stays on its main menu before it loads a very large save, or with a big mod, was not measured. In 59 launches on one laptop, it was 12 s at most; a launch is stopped after 60 s or more.
+- Some parts of the map behind the load menu can still make `Game.reload()` refuse a save whose name has an `l`, and probably an `i` or a `1`. It never clicks **Load** in that case. Prefer a name without these characters, such as `demo`.
+- On some computers, `pilot_log.txt` says that Windows may end the process that restores your files together with the terminal, although the files do come back.
+- The return of the files after a sudden stop was tried in the real game with Python killed, the console window closed, and Windows Terminal closed, with one or two tries each, and once with the game left from its menu by a program that imitated the player. Not tried: the terminal of an editor, signing out, and a computer that shuts down. In these cases, use `restore`.
+- `python -m puppetking record` has not been tried in the real game yet.
+- The MCP server is still experimental: its sudden stops were tried once each, with one client, and a crash of the game only with a simulated game. If everything is killed at once, your files may come back only at the next start of the server.
+- `compare` waiting for the mouse, and stopping with `Pause`, were tried once in the game with a program that imitated the mouse and the key, not with a person.
+- The faster commands were measured on one laptop, not on a second computer. The time saved over a whole run of tests was not measured.
+- `compare_launches` was not tried in the real game, and `find-mod` not on a real crash.
+- Why CK3 stops writing to `debug.log` is not known. `measure_speed` needs this log and fails when it is silent.
+- Multiplayer sessions are not detected: never use Puppet King in one.
+
 ## [0.3.1] - 2026-12-23
 
 A small release with fixes only. Everyone who uses 0.3.0 should upgrade.
@@ -204,7 +295,8 @@ First public release.
 - Documentation index (`docs/README.md`), getting started guide (`docs/getting-started.md`), API reference (`docs/api.md`), FAQ (`docs/faq.md`), and examples index (`examples/README.md`).
 - GitHub issue template configuration (`.github/ISSUE_TEMPLATE/config.yml`) and `[project.urls]` metadata in `pyproject.toml`.
 
-[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/aThorigny/puppetking/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/aThorigny/puppetking/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/aThorigny/puppetking/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/aThorigny/puppetking/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aThorigny/puppetking/compare/v0.1.1...v0.2.0

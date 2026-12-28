@@ -147,7 +147,7 @@ And, if needed:
 |---|---|
 | `{ reply_contains = "ticked" }`, `{ reply_equals = "..." }` | The console replied this to the `run` of the same step. |
 | `{ screen_contains = "My Event" }` | This text is on the screen within 10 seconds. |
-| `{ no_new_errors = true }` | The game wrote nothing in `error.log` since the scenario started. The base game writes errors of its own, so this can fail without your mod. |
+| `{ no_new_errors = true }` | The game wrote nothing in `error.log` since the scenario started. The base game writes errors of its own, so this can fail without your mod: on CK3 1.21.2 with the AI on, it wrote 8 lines during each of two advances of 360 days `[T]`. After a long advance, use `no_mod_errors` instead. |
 | `{ no_mod_errors = true }` | `error.log` has no error about a file of your `mods` since the game was launched: neither while loading, nor while one of their scripts ran. An error already reported by an earlier `no_mod_errors` check of the same scenario is not counted again; the same mistake made again later is. A line that they write with the `error_log` effect counts too. |
 
 A reply check that fails with `could not be checked: debug.log is silent` says nothing about your mod: the game [stopped writing console replies](api.md#gameresponse), usually until it is launched again. Run the scenario again. Each scenario file has its own launch, so checks that read replies are safer in a short file, before any long advance. To check a result after a long advance, prefer a value read from a save.
@@ -158,7 +158,7 @@ A reply check that fails with `could not be checked: debug.log is silent` says n
 python -m puppetking run gold_event.ck3test.toml stress_event.ck3test.toml
 ```
 
-You can give several files, or a folder. All files are checked before the first launch, then each one gets **its own launch of the game** and its own folder in `puppetking-results/`, with a `report.md`. The [HTML report](report.md) and its step-by-step replay are written only when pytest runs the scenarios. Loading takes one to two minutes per file.
+You can give several files, or a folder. All files are checked before the first launch, then each one gets **its own launch of the game** and its own folder in `puppetking-results/`, with a `report.md`. The [HTML report](report.md) and its step-by-step replay are written only when pytest runs the scenarios. Loading takes one to three minutes per file.
 
 | Option | Meaning |
 |---|---|
