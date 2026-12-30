@@ -242,12 +242,23 @@ def test_a_client_that_gives_up_cancels_its_own_operation_only(run, user_dir):
     run(scenario, backend=backend)
 
 
+async def launch_and_wait_for_a_turn(agent):
+    """Launch, and return the first answer that says why the game is not launched yet.
+
+    On a slow computer, the first answers can come before the queue of the game was read.
+    """
+    answer = await agent("launch_game", save=START)
+    while answer["state"] == "running" and "waiting_for_the_game" not in answer:
+        answer = await agent("check_operation")
+    return answer
+
+
 def test_an_agent_is_told_why_it_waits(run, monkeypatch):
     monkeypatch.setattr(game_queue, "_sleep", lambda seconds: time.sleep(0.01))
     other = another_program_plays()
 
     async def scenario(agent, server):
-        answer = await agent("launch_game", save=START)
+        answer = await launch_and_wait_for_a_turn(agent)
         assert answer["state"] == "running" and "cancel_operation" in answer["next"]
         waiting = answer["waiting_for_the_game"]
         assert "in use by another program for 1 min" in waiting["reason"]
@@ -277,15 +288,20 @@ def test_the_calm_after_the_player_is_not_said_to_be_free(run, user_dir, monkeyp
     monkeypatch.setattr(backend, "is_running", lambda: playing[0] or game_runs())
 
     async def scenario(agent, server):
-        answer = await agent("launch_game", save=START)
+        answer = await launch_and_wait_for_a_turn(agent)
         assert answer["waiting_for_the_game"]["opened_by_the_player"] is True
         playing[0] = False
         while (answer := await agent("check_operation"))["waiting_for_the_game"][
             "opened_by_the_player"
         ]:
             pass
+        assert answer["waiting_for_the_game"]["seconds_to_wait"] == 120
         clock[0] += 60
-        answer = await agent("check_operation")
+        # The next answer can come before the queue is read again.
+        while (answer := await agent("check_operation"))["waiting_for_the_game"][
+            "seconds_to_wait"
+        ] == 120:
+            pass
         waiting = answer["waiting_for_the_game"]
         assert waiting["free"] is False and waiting["seconds_to_wait"] == 60
         clock[0] += 60
